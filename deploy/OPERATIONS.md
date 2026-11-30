@@ -56,6 +56,44 @@ Then open `http://localhost:3000/setup` with the setup code from
 as `agentome:local`, so this works without access to the registry and never takes the name of
 a release.
 
+It builds the server only. With [places](#places-on-the-server), the launcher, the guard, the
+egress proxy and the image of a place come from the release, so a place can run another version
+than the server. To run them from the source too, give them the local images:
+
+```yaml
+# compose.local.yaml
+services:
+  place-launcher:
+    image: agentome:local
+  docker-guard:
+    image: agentome:local
+  place-egress:
+    image: agentome:local
+```
+
+```sh
+# .env
+COMPOSE_FILE=compose.yaml:compose.override.yaml:compose.local.yaml
+COMPOSE_PROFILES=places
+AGENTOME_PLACE_LAUNCHER_URL=http://place-launcher:8080
+AGENTOME_PLACE_IMAGE=agentome-place:local
+# and AGENTOME_PLACE_RUNTIME: see Places on the server, gVisor
+```
+
+and build the places' image, which `up --build` does not, then start:
+
+```sh
+docker build --target seat -t agentome-place:local .
+docker compose up -d --build
+```
+
+Not with `docker compose build`, and not under the name `agentome-seat:local`, which Compose builds
+for the server seat: Compose puts labels of its own into what it builds, and the docker guard
+refuses a place that carries them.
+
+With the server seat and no places, `place-egress` alone needs the local image in
+`compose.local.yaml`, and the profile `server-seat` builds the seat with `up --build`.
+
 ### Where the images come from
 
 The releases are on Docker Hub: `docker.io/agentome/agentome` and, for agents on the server,
@@ -165,13 +203,26 @@ Keep the backup until the next update: going back to the release before may need
   docker compose pull && docker compose up -d
   ```
 
-- **In a checkout:** `git pull && docker compose up -d --build`, from the source.
+- **In a checkout**, from the source. The backup goes outside the checkout, whose files the
+  build reads. The `docker build` is for places (see
+  [From the repository](#from-the-repository)), which otherwise keep the image built before.
+
+  ```sh
+  (umask 077; docker compose exec -T app agentome backup > ../agentome-$(date +%F).tar.gz)
+  git pull
+  docker build --target seat -t agentome-place:local .
+  docker compose up -d --build
+  ```
 
 ### What an update interrupts
 
 The server's container is made anew and applies its migrations on start, forward only, before it
 reports healthy; `agentome logs` shows the progress. People see the app away for that time, a few
 seconds when there is little to migrate, and stay signed in.
+
+With places, the launcher, the guard and the egress proxy are made anew with it. So are PostgreSQL
+and Caddy when the update finds a newer image of their version or the release changes their
+settings; the database and the certificates are in volumes and stay.
 
 A run on a person's computer goes on: its worker waits for the server and reports again. A run in
 a place or on the server seat may be lost, since the server and the egress proxy come back at
