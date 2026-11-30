@@ -6,6 +6,23 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-11-30
+
+An update takes a backup first, and says how to go back. The database does not change, and
+neither do the server and the web app.
+
+### Changed
+
+- `agentome update` of the install script backs the database up into `backups/before-update-<time>.tar.gz` of the server's folder before anything else, and updates nothing when that fails; `--no-backup` goes without. The last ten of these stay. It prints the version, where the backup is and how to go back, also when the new release does not start, in place of the address of the setup. It works from your next update on: the command you have already takes the new script. The `agentome` program of npm does the same.
+- `agentome backup` of the install script has the time in the file's name, backs up a stopped server too, and refuses a link, a device or a folder in the file's place.
+- After an install, the script says how to show the secret key, to keep a copy of it.
+- OPERATIONS and the guide say where a backup goes, that the installation ID, and so a license made out to it, comes from the secret key, how to put the key back, and that `docker compose down -v` needs a backup and a copy of the key.
+- OPERATIONS: an installation from the repository with places runs the launcher, the guard, the egress proxy and the places' image from the source too, and how to update it.
+
+### Fixed
+
+- A backup that fails no longer empties the file of that name: it is written beside it and put in its place once it is whole. If you took two backups on one day with an earlier release, check that the file is not empty.
+
 ## [0.4.5] - 2026-11-30
 
 Sign-in with Keycloak works from `.env` alone, and the documentation describes an update step by
@@ -292,7 +309,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/agentome-ai/agentome/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/agentome-ai/agentome/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/agentome-ai/agentome/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/agentome-ai/agentome/compare/v0.4.2...v0.4.3

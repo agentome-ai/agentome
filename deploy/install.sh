@@ -11,13 +11,13 @@
 #
 # It downloads compose.yaml, .env.example and deploy/Caddyfile of the release it names, writes
 # .env, turns gVisor on for places when Docker has it, pulls the images, starts them and prints
-# the address of the first-run setup. Run again in the same folder, it updates to its release and
-# keeps .env and the Caddyfile. AGENTOME_INSTALL_BASE replaces where the files come from, for a
-# mirror.
+# the address of the first-run setup. Run again in the same folder, it backs the database up into
+# backups/, updates to its release and keeps .env and the Caddyfile. AGENTOME_INSTALL_BASE replaces
+# where the files come from, for a mirror.
 set -eu
 
 # The release this script installs; the release commit sets it with compose.yaml's.
-RELEASE=0.4.5
+RELEASE=0.4.6
 
 usage() {
   cat <<'EOF'
@@ -30,6 +30,7 @@ Usage: curl -fsSL https://agentome.ai/install.sh | sh -s -- [options]
   --places            run people's agents here, in places on the server (the default)
   --no-places         no places: agents run on people's computers or the server seat
   --version <x.y.z>   another release than this script's
+  --no-backup         update without the backup that comes first
   --yes               ask nothing; what no flag says takes its default
   --help              this text
 
@@ -225,9 +226,10 @@ Usage: agentome <command>
   status                  what runs, the version and the address
   start | stop | restart  the server and its services
   logs [service]          follow the server's log (app by default)
-  update [--version x.y.z]
-                          to the latest release, or the one named; .env keeps your settings
-  backup [file]           the database, to agentome-<date>.tar.gz or the file named
+  update [--version x.y.z] [--no-backup]
+                          a backup into the server's backups/, then the latest release, or the
+                          one named; .env keeps your settings
+  backup [file]           the database, to agentome-<time>.tar.gz here or the file named
   restore <file>          the database from a backup; the server stops meanwhile
   setup-code              the code the first admin types at /setup
   reset-password <email>  a one-time link that sets a new password for an account
@@ -269,8 +271,25 @@ case $command in
     curl -fsSL "${AGENTOME_INSTALL_URL:-https://agentome.ai/install.sh}" | sh -s -- --yes "$@"
     ;;
   backup)
-    file=$(from_here "${1:-agentome-$(date +%F).tar.gz}")
-    (umask 077 && docker compose exec -T app agentome backup </dev/null >"$file")
+    file=$(from_here "${1:-agentome-$(date +%F-%H%M%S).tar.gz}")
+    [ -d "$(dirname "$file")" ] || fail "no such folder: $(dirname "$file")"
+    # What it is moved over at the end must be a file: never a device or a link such as /dev/stdout.
+    if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+      fail "$file is not a plain file"
+    fi
+    # Under another name until it is whole: a backup that fails leaves the file there was.
+    part=$file.$$.part
+    trap 'rm -f "$part"' EXIT
+    trap 'exit 1' INT TERM HUP
+    # A server that is stopped or does not start is backed up from a container of its own.
+    if docker compose exec -T app true </dev/null >/dev/null 2>&1; then
+      set -- exec -T app
+    else
+      set -- run --rm -T app
+    fi
+    (umask 077 && docker compose "$@" agentome backup </dev/null >"$part") && gzip -t "$part" ||
+      fail "the backup failed, and $file was not written"
+    mv -f "$part" "$file"
     printf 'Backed up to %s. Keep the secret key apart from it: agentome.ai/docs/deploy/\n' "$file"
     ;;
   restore)
@@ -307,10 +326,35 @@ EOF
   command_path=$bindir/agentome
 }
 
+# The database before an update, by the command just written. It fails, and nothing was changed.
+back_up() {
+  say 'A backup of the database first.'
+  archive=$(pwd)/backups/before-update-$(date +%F-%H%M%S).tar.gz
+  if ! { (umask 077 && mkdir -p backups) && "$command_path" backup "$archive"; }; then
+    fail 'no backup, so nothing was updated. Put right what it says above, or update without one:
+  agentome update --no-backup'
+  fi
+}
+
+# The last ten backups made before an update stay; what the admin named themselves is theirs.
+prune_backups() {
+  set -- backups/before-update-*.tar.gz
+  while [ $# -gt 10 ]; do
+    [ "$(pwd)/$1" = "$archive" ] || rm -f "$1"
+    shift
+  done
+}
+
+# Whether the setup is complete, so that an update does not send the admin to /setup again.
+set_up() {
+  [ "$(docker compose exec -T app node -e "fetch('http://localhost:3000/api/setup')
+    .then((r) => r.json()).then((s) => console.log(s.completed))" </dev/null 2>/dev/null)" = true ]
+}
+
 # Called on the last line: under `curl | sh` nothing runs before the whole script is in, and
 # no command reads the rest of the script from the pipe.
 main() {
-  dir='' domain='' local=0 port='' places='' version=$RELEASE yes=0
+  dir='' domain='' local=0 port='' places='' version=$RELEASE yes=0 backup=1 named=''
   while [ $# -gt 0 ]; do
     case $1 in
       --dir) [ $# -ge 2 ] || fail '--dir needs a folder'; dir=$2; shift ;;
@@ -320,6 +364,7 @@ main() {
       --places) places=y ;;
       --no-places) places=n ;;
       --version) [ $# -ge 2 ] || fail '--version needs a release, such as 0.3.0'; version=$2; shift ;;
+      --no-backup) backup=0 ;;
       --yes | -y) yes=1 ;;
       --help | -h) usage; exit 0 ;;
       *) usage >&2; fail "unknown option $1" ;;
@@ -394,7 +439,6 @@ main() {
     fi
   fi
 
-  say "Downloading Agentome $version into $dir"
   mkdir -p "$dir/deploy"
   cd "$dir"
 
@@ -406,6 +450,26 @@ main() {
   if [ -n "$running" ] && [ "$running" != "$(pwd -P)" ] && [ "$running" != "$(pwd)" ]; then
     fail "Agentome already runs on this machine from $running: run this there to update it, or set COMPOSE_PROJECT_NAME for a second installation"
   fi
+  # The volume's project: compose takes the name from .env as well.
+  [ -n "${COMPOSE_PROJECT_NAME:-}" ] || [ "$updating" = 0 ] || named=$(env_value COMPOSE_PROJECT_NAME)
+  project=${named:-$project}
+  install_command
+  archive='' back=''
+  # Nothing to keep where the database was never made: an install that stopped early, run again.
+  if [ "$updating" = 1 ] && {
+    docker volume inspect "${project}_agentome-postgres" >/dev/null 2>&1 ||
+      [ -n "$(docker compose ps -aq app 2>/dev/null)" ]
+  }; then
+    before=$(env_value AGENTOME_VERSION)
+    [ -z "$before" ] || [ "$before" = "$version" ] || back="agentome update --version $before"
+    if [ "$backup" = 1 ]; then
+      back_up
+    else
+      say 'No backup first, as you chose.'
+    fi
+  fi
+
+  say "Downloading Agentome $version into $dir"
   download compose.yaml
   download .env.example
   if [ -f deploy/Caddyfile ]; then
@@ -450,16 +514,32 @@ main() {
   docker compose pull || fail 'cannot pull the images from Docker Hub; check that this machine
   reaches docker.io, or set --version to a release that exists'
   docker compose up -d --wait --wait-timeout 180 ||
-    fail 'not healthy after three minutes: see docker compose logs app'
+    fail "not healthy after three minutes: see docker compose logs app${archive:+
+The backup is $archive}${back:+
+To go back: $back}"
   url=$(docker compose exec -T app printenv AGENTOME_PUBLIC_URL </dev/null)
-  code=$(docker compose exec -T app agentome setup-code </dev/null)
   say ''
-  say "Agentome is running. Open ${url%/}/setup to create the administrator, with the setup code $code"
+  if set_up; then
+    say "Agentome $version is running at $url"
+  else
+    code=$(docker compose exec -T app agentome setup-code </dev/null)
+    say "Agentome is running. Open ${url%/}/setup to create the administrator, with the setup code $code"
+    say "Keep a copy of the secret key in a password manager: no backup works without it, nor a"
+    say "license. It prints with:"
+    say "  cd '$(pwd)' && docker compose exec -T app cat /data/secrets/secret.key"
+  fi
+  if [ -n "$archive" ]; then
+    prune_backups
+    say "The database as it was before is in $archive"
+  fi
+  if [ -n "$back" ]; then
+    say "To go back: $back"
+    [ -z "$archive" ] || say "and, where the changelog says that the database changed: agentome restore '$archive'"
+  fi
   if [ -n "$domain" ]; then
     say "For HTTPS, $domain must point at this machine, with ports 80 and 443 open to Let's Encrypt."
     say 'Inside a company network, use the company'"'"'s certificate: agentome.ai/docs/deploy/'
   fi
-  install_command
   say ''
   say "The agentome command runs this server from anywhere: agentome status, agentome update,"
   say 'agentome backup, agentome logs; agentome help lists them all.'

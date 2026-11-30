@@ -155,17 +155,18 @@ An update, each time:
 1. Read what is new in the [changelog](../CHANGELOG.md), in every release after yours: one that
    needs something from you, or changes the database, says so at its top.
 2. Pick a time when little runs (see [What an update interrupts](#what-an-update-interrupts)).
-3. Take a backup and update, with the `agentome` command the install script wrote:
+3. Update, with the `agentome` command the install script wrote:
 
    ```sh
-   agentome backup
    agentome update
    ```
 
    `agentome update` goes to the latest release, `agentome update --version X.Y.Z` to the one
-   named. It downloads that release's `compose.yaml`, pulls the images, starts them, and returns
-   once the server is healthy; it takes no backup of its own. At the end it prints the address
-   of the setup, as after an install: an installation that is set up needs nothing from it.
+   named. It first backs the database up into `backups/` of the server's folder, as
+   `before-update-<time>.tar.gz`, and updates nothing when that fails; it keeps the last ten of
+   these. Then it downloads the release's `compose.yaml`, pulls the images, starts them, returns
+   once the server is healthy, and prints where the backup is and how to go back. A stopped server
+   is backed up as well; `--no-backup` updates without one, when the database is out of reach.
 
 4. Check it: `agentome status` shows the new version and the server `healthy`, and Admin →
    Installation → Version the same. Sign in and give an agent a small task.
@@ -182,12 +183,11 @@ Keep the backup until the next update: going back to the release before may need
 
   ```sh
   cd /srv/agentome
-  (umask 077; docker compose exec -T app agentome backup > agentome-$(date +%F).tar.gz)
   curl -fsSL https://agentome.ai/install.sh | sh -s -- --yes
   ```
 
 - **Installed with `npx agentome install`:** the program updates to its own release, so get its
-  newer one first. It takes the backup itself, into the server's `backups/`.
+  newer one first. It takes the same backup, and refuses when it cannot.
 
   ```sh
   npm install -g agentome@latest
@@ -202,6 +202,8 @@ Keep the backup until the next update: going back to the release before may need
   # in .env: AGENTOME_VERSION=X.Y.Z
   docker compose pull && docker compose up -d
   ```
+
+  It takes no backup: take one first ([Backing up and restoring](#backing-up-and-restoring)).
 
 - **In a checkout**, from the source. The backup goes outside the checkout, whose files the
   build reads. The `docker build` is for places (see
@@ -328,13 +330,13 @@ the database, which its changelog says.
 agentome update --version X.Y.Z
 ```
 
-**It changed the database:** go back, then restore the backup you took before the update. What
-people did since that backup is lost, so take another one first if you may want to look at it.
+**It changed the database:** go back, then restore the backup the update took, whose path it
+printed. What people did since that backup is lost; going back takes a backup of it too, if you
+want to look at it.
 
 ```sh
-agentome backup after-update.tar.gz
 agentome update --version X.Y.Z
-agentome restore agentome-2026-10-21.tar.gz
+agentome restore /srv/agentome/backups/before-update-2026-10-21-090000.tar.gz
 ```
 
 A computer or a place connected after that backup has to be connected again. Without the
@@ -352,7 +354,22 @@ in a password manager or a vault:
 docker compose exec -T app cat /data/secrets/secret.key
 ```
 
-(With `AGENTOME_SECRET_KEY` or `AGENTOME_SECRET_KEY_FILE` the key is already yours to keep.)
+(With `AGENTOME_SECRET_KEY` or `AGENTOME_SECRET_KEY_FILE` the key is already yours to keep.) The
+installation ID comes from the key too: an installation that lost its key gets another ID, and a
+license made out to the old one is refused there.
+
+With the install script, the `agentome` command takes a backup from any folder:
+
+```sh
+agentome backup                                        # ./agentome-<time>.tar.gz
+agentome backup /srv/backups/before-update.tar.gz      # the file you name
+```
+
+Without a name it writes `agentome-<time>.tar.gz` into the folder you run it from, and prints the
+path. A file you name is replaced, only once the backup is whole: one that fails leaves the file
+there was. (The program of `npx agentome install` writes into the server's `backups/` instead.)
+With the server stopped, the script's command backs it up all the same. Without either command, in
+the server's folder:
 
 ```sh
 (umask 077; docker compose exec -T app agentome backup > agentome-$(date +%F).tar.gz)
@@ -377,8 +394,16 @@ age -d -i backup-key.txt agentome-2026-10-21.tar.gz.age | docker compose run --r
 A restore replaces the database with that of the archive, and keeps the secret key of this
 machine, which must be the one the database was made with: put the kept copy in
 `/data/secrets/secret.key` (or `AGENTOME_SECRET_KEY`) on a new machine first, or the server
-refuses to start. A backup made before 0.2.1 also holds the data directory, the key in it,
-and restores both. Stop the server first, so that nothing writes in between:
+refuses to start. From a file `secret.key`, with the server stopped:
+
+```sh
+docker compose run --rm -T --no-deps --entrypoint sh app \
+  -c 'umask 077; mkdir -p /data/secrets; cat > /data/secrets/secret.key' < secret.key
+```
+
+With the key and the backup the installation is the one it was, its ID and license included. A
+backup made before 0.2.1 also holds the data directory, the key in it, and restores both. Stop the
+server first, so that nothing writes in between:
 
 ```sh
 docker compose stop app
@@ -1138,7 +1163,7 @@ volume, then the server starts again:
 ```sh
 kubectl -n agentome scale deploy/agentome --replicas=0
 kubectl -n agentome run agentome-restore --rm -i --restart=Never \
-  --image=docker.io/agentome/agentome:0.4.5 --override-type=strategic --overrides='
+  --image=docker.io/agentome/agentome:0.4.6 --override-type=strategic --overrides='
 {"spec": {"securityContext": {"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000,
     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
   "containers": [{"name": "agentome-restore", "envFrom": [{"secretRef": {"name": "agentome"}}],
@@ -1181,4 +1206,6 @@ its own means instead; the secret key is what the server adds to it.
 
 `docker compose down` stops and removes the containers and keeps the volumes, so a later
 `docker compose up -d` carries on where it stopped. `docker compose down -v` also deletes
-the volumes: the database and the secret key are gone for good, so take a backup first.
+the volumes: the database and the secret key are gone for good. Before it, take a backup and keep a
+copy of the key: a backup alone cannot be used again, since it does not hold the key
+([Backing up and restoring](#backing-up-and-restoring)).

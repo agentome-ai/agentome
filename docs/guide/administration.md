@@ -160,10 +160,10 @@ To update:
 
 1. Read what is new in the [changelog](../../CHANGELOG.md).
 2. Pick a time when little runs: an agent's run on the server may be lost.
-3. On the server, take a backup and update:
+3. On the server, update. It backs the database up into the server's `backups/` first, and updates
+   nothing when that fails:
 
    ```sh
-   agentome backup
    agentome update
    ```
 
@@ -179,9 +179,19 @@ update it. Other ways to update, Kubernetes, and how to roll back, are in [Updat
 A backup is one `.tar.gz` with the database. The server's secret key is not in it, so that a backup
 that leaked opens none of the integrations' tokens: keep a copy of the key once, apart from the
 backups, in a password manager or a vault (`docker compose exec -T app cat /data/secrets/secret.key`).
-A restore on another machine needs it in place first.
+A restore on another machine needs it in place first. The installation ID comes from the key as
+well: without the key, a license made out to this installation no longer fits.
+`docker compose down -v` deletes the database and the key.
 
-Take one, while the server runs:
+Take one, while the server runs, with the install script's command:
+
+```sh
+agentome backup
+```
+
+It writes `agentome-<time>.tar.gz` into the folder you run it from and prints the path;
+`agentome backup <file>` writes the file you name. An update takes one of its own, into the
+server's `backups/`, and keeps the last ten of those. Without the command, in the server's folder:
 
 ```sh
 (umask 077; docker compose exec -T app agentome backup > agentome-$(date +%F).tar.gz)

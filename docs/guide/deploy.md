@@ -131,8 +131,8 @@ loop a public address back inside, give the name an internal record, or an alias
 
 The install script's `agentome` command does these from any folder on the server:
 
-- **Updates:** `agentome backup`, then `agentome update`, when little runs: a run on the server may
-  be lost. Places are made anew from the new image when they next wake. See [Updating](../../deploy/OPERATIONS.md#updating).
+- **Updates:** `agentome update`, which takes a backup first, when little runs: a run on the server
+  may be lost. Places are made anew from the new image when they next wake. See [Updating](../../deploy/OPERATIONS.md#updating).
 - **Backups:** `agentome backup` writes the database; keep the secret key apart from it. See
   [Backing up and restoring](../../deploy/OPERATIONS.md#backing-up-and-restoring).
 - **A key that may have leaked:** `agentome rotate-key` seals every secret under a new one. See

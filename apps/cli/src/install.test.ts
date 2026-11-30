@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -17,7 +17,9 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function fakes(options: { volume?: boolean; failUp?: boolean } = {}) {
+function fakes(
+  options: { volume?: boolean; failUp?: boolean; failBackup?: boolean; emptyBackup?: boolean } = {},
+) {
   const ran: string[] = [];
   const fetched: string[] = [];
   const exec: Exec = async (command, args, opts) => {
@@ -30,7 +32,10 @@ function fakes(options: { volume?: boolean; failUp?: boolean } = {}) {
     if (line.endsWith('printenv AGENTOME_PUBLIC_URL'))
       return { code: 0, stdout: 'http://localhost:3300\n' };
     if (line.endsWith('agentome setup-code')) return { code: 0, stdout: 'K7QX-M2PH-ABCD\n' };
-    if (line.endsWith('agentome backup')) opts?.stdout?.write('the archive');
+    if (line.endsWith('agentome backup')) {
+      if (options.emptyBackup !== true) opts?.stdout?.write('the archive');
+      return { code: options.failBackup === true ? 1 : 0, stdout: '' };
+    }
     return { code: 0, stdout: '' };
   };
   const fetchImpl = (async (url: string) => {
@@ -140,6 +145,39 @@ describe("the server's admin", () => {
       'docker compose up -d --wait --wait-timeout 300',
     ];
     expect(ran.filter((line) => order.includes(line))).toEqual(order);
+  });
+
+  it('keeps the backup there was when one fails, and updates nothing', async () => {
+    const good = fakes();
+    const dir = join(root, 'agentome');
+    await install({ dir, version: '0.2.0', base }, good.deps);
+    const archive = await backup(dir, join(dir, 'backups', 'mine.tar.gz'), good.deps);
+    for (const options of [{ failBackup: true }, { emptyBackup: true }]) {
+      const { deps, ran } = fakes(options);
+      await expect(backup(dir, archive, deps)).rejects.toThrow(/was not written/);
+      await expect(update(dir, { version: '0.3.0', base }, deps)).rejects.toThrow(/backup failed/);
+      expect(ran).not.toContain('docker compose pull');
+    }
+    await expect(backup(dir, join(dir, 'backups'), good.deps)).rejects.toThrow(/not a plain file/);
+    expect(readFileSync(archive, 'utf8')).toBe('the archive');
+    expect(readdirSync(join(dir, 'backups'))).toEqual(['mine.tar.gz']);
+    expect(envValue(readFileSync(join(dir, '.env'), 'utf8'), 'AGENTOME_VERSION')).toBe('0.2.0');
+  });
+
+  it("keeps the last ten backups of updates and all of the admin's own, and says how to go back", async () => {
+    const { deps, said } = fakes();
+    const dir = join(root, 'agentome');
+    await install({ dir, version: '0.2.0', base }, deps);
+    const folder = join(dir, 'backups');
+    await backup(dir, undefined, deps);
+    for (let day = 10; day < 22; day++) {
+      writeFileSync(join(folder, `before-update-2026-01-${day}-12-00-00.tar.gz`), '');
+    }
+    await update(dir, { version: '0.3.0', base: base.replace('v0.2.0', 'v0.3.0') }, deps);
+    const left = readdirSync(folder);
+    expect(left.filter((name) => name.startsWith('before-update-'))).toHaveLength(10);
+    expect(left.filter((name) => name.startsWith('agentome-'))).toHaveLength(1);
+    expect(said).toContain('To go back: agentome update 0.2.0');
   });
 
   it('finds no server where there is none', () => {

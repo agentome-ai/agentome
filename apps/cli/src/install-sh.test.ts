@@ -1,15 +1,19 @@
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 // deploy/install.sh, the one line on agentome.ai, run by sh against a docker and a curl of the
@@ -24,11 +28,44 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+interface Fake {
+  runtimes?: string;
+  volume?: boolean;
+  runningFrom?: string;
+  /** What a backup does instead of writing the archive. */
+  backup?: string;
+  stopped?: boolean;
+  setUp?: boolean;
+}
+
+/** The docker the script and the command run: what it is asked goes to calls.log. */
+function fakeDocker(options: Fake) {
+  const bin = join(root, 'bin');
+  const log = join(root, 'calls.log');
+  writeFileSync(
+    join(bin, 'docker'),
+    `#!/bin/sh
+echo "docker $*" >> '${log}'
+case "$*" in
+  "info --format"*) printf '%s' '${options.runtimes ?? 'io.containerd.runc.v2 runc '}' ;;
+  "volume inspect"*) ${options.volume === true ? 'exit 0' : 'exit 1'} ;;
+  "ps --filter"*) printf '%s' '${options.runningFrom ?? ''}' ;;
+  *"printenv AGENTOME_PUBLIC_URL"*) echo 'https://agentome.example.com' ;;
+  *"setup-code"*) echo 'CODE-1234' ;;
+  "compose exec -T app true") ${options.stopped === true ? 'exit 1' : 'exit 0'} ;;
+  *"app node -e"*) echo '${String(options.setUp === true)}' ;;
+  *"agentome backup"*) ${options.backup ?? "echo 'THE-ARCHIVE' | gzip"} ;;
+esac
+exit 0
+`,
+  );
+  chmodSync(join(bin, 'docker'), 0o755);
+}
+
+const unpacked = (file: string) => gunzipSync(readFileSync(file)).toString('utf8');
+
 /** Runs the script in `root` with a fake docker and curl; what it said and what curl fetched. */
-function install(
-  args: string[],
-  options: { runtimes?: string; volume?: boolean; runningFrom?: string; cwd?: string } = {},
-) {
+function install(args: string[], options: Fake & { cwd?: string } = {}) {
   const bin = join(root, 'bin');
   const files = join(root, 'release');
   mkdirSync(bin, { recursive: true });
@@ -45,23 +82,8 @@ function install(
     join(bin, 'curl'),
     `#!/bin/sh\nurl=$2; out=$4; echo "curl $url" >> '${log}'\ncp "${files}/\${url#base/}" "$out"\n`,
   );
-  writeFileSync(
-    join(bin, 'docker'),
-    `#!/bin/sh
-echo "docker $*" >> '${log}'
-case "$*" in
-  "info --format"*) printf '%s' '${options.runtimes ?? 'io.containerd.runc.v2 runc '}' ;;
-  "volume inspect"*) ${options.volume === true ? 'exit 0' : 'exit 1'} ;;
-  "ps --filter"*) printf '%s' '${options.runningFrom ?? ''}' ;;
-  *"printenv AGENTOME_PUBLIC_URL"*) echo 'https://agentome.example.com' ;;
-  *"setup-code"*) echo 'CODE-1234' ;;
-  *"agentome backup"*) echo 'THE-ARCHIVE' ;;
-esac
-exit 0
-`,
-  );
+  fakeDocker(options);
   chmodSync(join(bin, 'curl'), 0o755);
-  chmodSync(join(bin, 'docker'), 0o755);
   const run = spawnSync('sh', [script, ...args], {
     cwd: options.cwd ?? root,
     encoding: 'utf8',
@@ -103,7 +125,7 @@ describe('deploy/install.sh', () => {
       runtimes: 'runc runsc runsc-docker ',
     });
     expect(done.code, done.out).toBe(0);
-    expect(value(done.env, 'AGENTOME_VERSION')).toBe('0.4.5');
+    expect(value(done.env, 'AGENTOME_VERSION')).toBe('0.4.6');
     expect(value(done.env, 'AGENTOME_PROXY_HOST')).toBe('agentome.example.com');
     expect(value(done.env, 'AGENTOME_PUBLIC_URL')).toBe('https://agentome.example.com');
     expect(value(done.env, 'COMPOSE_PROFILES')).toBe('proxy,places');
@@ -145,6 +167,72 @@ describe('deploy/install.sh', () => {
     expect(value(again.env, 'COMPOSE_PROFILES')).toBe('proxy,places');
     expect(again.env.match(/^COMPOSE_PROFILES=/gm)).toHaveLength(1);
     expect(again.out).toContain('Keeping deploy/Caddyfile as it is.');
+  });
+
+  it('backs the database up before an update, and says how to go back', () => {
+    const first = install(['--local', '--no-places']);
+    expect(first.calls).not.toContain('agentome backup');
+    expect(first.out).toContain('Keep a copy of the secret key');
+    const folder = join(root, 'agentome', 'backups');
+    const again = install(['--version', '0.9.9'], { volume: true, setUp: true });
+    expect(again.code, again.out).toBe(0);
+    const [made] = readdirSync(folder);
+    expect(made).toMatch(/^before-update-\d{4}-\d\d-\d\d-\d{6}\.tar\.gz$/);
+    expect(unpacked(join(folder, made ?? ''))).toBe('THE-ARCHIVE\n');
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    // Before the new release's files: a backup is the old release's.
+    const calls = again.calls.slice(first.calls.length);
+    expect(calls.indexOf('agentome backup')).toBeLessThan(calls.indexOf('curl base/compose.yaml'));
+    expect(again.out).toContain('Agentome 0.9.9 is running at https://agentome.example.com');
+    expect(again.out).toContain(join('agentome', 'backups', made ?? ''));
+    expect(again.out).toContain('To go back: agentome update --version 0.4.6');
+    expect(again.out).not.toContain('/setup');
+    expect(again.out).not.toContain('CODE-1234');
+  });
+
+  it('updates nothing when the backup fails, unless told to go without', () => {
+    install(['--local', '--no-places']);
+    const refused = install(['--version', '0.9.9'], { volume: true, backup: 'exit 1' });
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain('nothing was updated');
+    expect(value(refused.env, 'AGENTOME_VERSION')).toBe('0.4.6');
+    expect(readdirSync(join(root, 'agentome', 'backups'))).toEqual([]);
+    const told = install(['--version', '0.9.9', '--no-backup'], { volume: true, backup: 'exit 1' });
+    expect(told.code, told.out).toBe(0);
+    expect(value(told.env, 'AGENTOME_VERSION')).toBe('0.9.9');
+  });
+
+  it('backs a stopped server up from a container of its own, and skips one never started', () => {
+    install(['--local', '--no-places']);
+    const never = install([], {});
+    expect(never.code, never.out).toBe(0);
+    expect(existsSync(join(root, 'agentome', 'backups'))).toBe(false);
+    expect(never.out).toContain('with the setup code CODE-1234');
+    const stopped = install([], { volume: true, stopped: true });
+    expect(stopped.code, stopped.out).toBe(0);
+    expect(stopped.calls).toContain('docker compose run --rm -T app agentome backup');
+    // The database's volume is looked up by the project's name in .env too.
+    const env = join(root, 'agentome', '.env');
+    writeFileSync(env, `${readFileSync(env, 'utf8')}COMPOSE_PROJECT_NAME=corp\n`);
+    expect(install([], { volume: true }).calls).toContain(
+      'docker volume inspect corp_agentome-postgres',
+    );
+  });
+
+  it("keeps the last ten backups of updates, and all of the admin's own", () => {
+    install(['--local', '--no-places']);
+    const folder = join(root, 'agentome', 'backups');
+    mkdirSync(folder);
+    for (let day = 10; day < 22; day++) {
+      writeFileSync(join(folder, `before-update-2026-01-${day}-120000.tar.gz`), '');
+    }
+    writeFileSync(join(folder, 'agentome-2026-01-01.tar.gz'), '');
+    expect(install([], { volume: true, setUp: true }).code).toBe(0);
+    const left = readdirSync(folder).sort();
+    expect(left).toHaveLength(11);
+    expect(left).toContain('agentome-2026-01-01.tar.gz');
+    expect(left).not.toContain('before-update-2026-01-12-120000.tar.gz');
+    expect(left).toContain('before-update-2026-01-13-120000.tar.gz');
   });
 
   it('refuses a domain that is not one, and an unknown option', () => {
@@ -193,13 +281,33 @@ describe('deploy/install.sh', () => {
       });
     const status = run('status');
     expect(status.status, status.stderr).toBe(0);
-    expect(status.stdout).toContain('Version: 0.4.5');
+    expect(status.stdout).toContain('Version: 0.4.6');
     expect(status.stdout).toContain('Address: https://agentome.example.com');
     expect(run('setup-code').stdout).toContain('CODE-1234');
     // A backup lands where the admin is, not in the server's folder, and only they may read it.
     expect(run('backup', 'nightly.tar.gz').status).toBe(0);
-    expect(readFileSync(join(elsewhere, 'nightly.tar.gz'), 'utf8')).toBe('THE-ARCHIVE\n');
+    const archive = () => unpacked(join(elsewhere, 'nightly.tar.gz'));
+    expect(archive()).toBe('THE-ARCHIVE\n');
     expect(statSync(join(elsewhere, 'nightly.tar.gz')).mode & 0o777).toBe(0o600);
+    // Unnamed, it has the time in its name: a second one the same day leaves the first.
+    expect(run('backup').status).toBe(0);
+    expect(readdirSync(elsewhere).join()).toMatch(/agentome-\d{4}-\d\d-\d\d-\d{6}\.tar\.gz/);
+    // One that fails, or is cut short, leaves the file there was, and nothing beside it.
+    for (const failing of ['exit 1', 'echo THE-ARCHIVE | gzip | head -c 20', ':']) {
+      const before = readdirSync(elsewhere);
+      fakeDocker({ backup: failing });
+      const failed = run('backup', 'nightly.tar.gz');
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain('was not written');
+      expect(archive()).toBe('THE-ARCHIVE\n');
+      expect(readdirSync(elsewhere)).toEqual(before);
+    }
+    // Neither over a link or a folder, nor into a folder that is not there.
+    fakeDocker({});
+    symlinkSync('nightly.tar.gz', join(elsewhere, 'latest.tar.gz'));
+    expect(run('backup', 'latest.tar.gz').stderr).toContain('is not a plain file');
+    expect(run('backup', '/dev/null').stderr).toContain('is not a plain file');
+    expect(run('backup', 'nowhere/x.tar.gz').stderr).toContain('no such folder');
     // The launcher stops with the server for a new key, where places are on.
     expect(run('rotate-key').status).toBe(0);
     expect(readFileSync(join(root, 'calls.log'), 'utf8')).toContain(

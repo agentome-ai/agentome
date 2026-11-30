@@ -252,7 +252,7 @@ backups, updates and troubleshooting are in [deploy/OPERATIONS.md](deploy/OPERAT
 setting and its default is in [deploy/CONFIG.md](deploy/CONFIG.md); how a computer connects is in
 [apps/worker/README.md](apps/worker/README.md).
 
-**Updating.** On the server, `agentome backup`, then `agentome update`. Admin shows the version you
+**Updating.** On the server, `agentome update`, which takes a backup first. Admin shows the version you
 run and says when a newer release is out; what an update interrupts and how to go back are in
 [Updating](deploy/OPERATIONS.md#updating).
 
