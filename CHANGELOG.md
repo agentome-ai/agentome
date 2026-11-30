@@ -6,6 +6,21 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-11-30
+
+Sign-in with Keycloak works from `.env` alone, and the documentation describes an update step by
+step. The database does not change.
+
+### Changed
+
+- Updating and Rolling back in OPERATIONS say what an admin does each time: the `agentome` command, what an update interrupts, the place image's room on the disk, the other ways to update, and when going back needs the backup.
+- CONFIG has the steps of sign-in with Keycloak for Docker and Kubernetes, and says which settings `.env` reaches.
+- The README and the guide name Jira Cloud administration through jira-cloud-admin-mcp.
+
+### Fixed
+
+- With Docker Compose, `AGENTOME_KEYCLOAK_ISSUER`, `AGENTOME_KEYCLOAK_CLIENT_ID`, `AGENTOME_KEYCLOAK_CLIENT_SECRET` and `AGENTOME_PASSWORD_SIGN_IN` in `.env` reach the server. Before, `compose.yaml` did not pass them on, and nothing said so. If you passed them in `compose.local.yaml`, those lines may go.
+
 ## [0.4.4] - 2026-11-26
 
 A skill can bring its files, the Library becomes two pages, and runs have no limits unless you
@@ -277,7 +292,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/agentome-ai/agentome/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/agentome-ai/agentome/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/agentome-ai/agentome/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/agentome-ai/agentome/compare/v0.4.1...v0.4.2

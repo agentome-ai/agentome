@@ -154,17 +154,24 @@ and to how to update. Otherwise the row says **Up to date**.
 
 The check is made by your browser, which asks GitHub for the latest release at most once a day; the
 server itself asks nobody. To turn the check off, for an installation whose people must not reach
-outside, set `AGENTOME_UPDATE_CHECK=false` (see [Version](../../deploy/CONFIG.md#version)).
+outside, set `AGENTOME_UPDATE_CHECK=false` for the server (see [Configuration](../../deploy/CONFIG.md)).
 
 To update:
 
-1. Take a backup (see below).
-2. Set `AGENTOME_VERSION` to the new version in `.env`, or run the install script again.
-3. Run `docker compose pull && docker compose up -d`.
+1. Read what is new in the [changelog](../../CHANGELOG.md).
+2. Pick a time when little runs: an agent's run on the server may be lost.
+3. On the server, take a backup and update:
+
+   ```sh
+   agentome backup
+   agentome update
+   ```
+
+4. Check that `agentome status` shows the new version, and give an agent a small task.
 
 The server applies its database migrations on start, and your data stays in its volumes. After an
 update, Admin → Computers says which computers have an out-of-date worker, with the command to
-update it. Details, and how to roll back, are in [Updating](../../deploy/OPERATIONS.md#updating) and
+update it. Other ways to update, Kubernetes, and how to roll back, are in [Updating](../../deploy/OPERATIONS.md#updating) and
 [Rolling back](../../deploy/OPERATIONS.md#rolling-back).
 
 ## Backups and restore

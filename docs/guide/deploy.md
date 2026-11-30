@@ -73,8 +73,9 @@ By hand, or to see what it does:
    AGENTOME_PLACE_DOCKER_RUNTIME=runsc-docker
    ```
 
-5. If you want agents only on the server, and no person's computer to connect, add
-   `AGENTOME_COMPUTERS=false`.
+5. If you want agents only on the server, and no person's computer to connect, give
+   the `app` service `AGENTOME_COMPUTERS=false` in `compose.local.yaml`
+   ([Configuring](../../deploy/OPERATIONS.md#configuring)).
 
 With more than a dozen places, give Docker smaller address pools, which must not overlap the
 company's networks: see [Places on the server](../../deploy/OPERATIONS.md#places-on-the-server).
@@ -130,8 +131,8 @@ loop a public address back inside, give the name an internal record, or an alias
 
 The install script's `agentome` command does these from any folder on the server:
 
-- **Updates:** `agentome backup`, then `agentome update`; places are made anew from the new image
-  when they next wake. See [Updating](../../deploy/OPERATIONS.md#updating).
+- **Updates:** `agentome backup`, then `agentome update`, when little runs: a run on the server may
+  be lost. Places are made anew from the new image when they next wake. See [Updating](../../deploy/OPERATIONS.md#updating).
 - **Backups:** `agentome backup` writes the database; keep the secret key apart from it. See
   [Backing up and restoring](../../deploy/OPERATIONS.md#backing-up-and-restoring).
 - **A key that may have leaked:** `agentome rotate-key` seals every secret under a new one. See

@@ -31,15 +31,16 @@ person connects their computer with `agentome connect <code> <server>`.
 ### With the install script
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/agentome-ai/agentome/main/deploy/install.sh | sh
+curl -fsSL https://agentome.ai/install.sh | sh
 ```
 
-The script creates `./agentome` and downloads `compose.yaml` and `.env.example` into it, and
-`deploy/Caddyfile` if it is not there yet, from the repository's `main` branch. Then it pulls
-the release, starts it, waits until it is healthy and prints the address of the first-run setup
-and its setup code. Running it again updates `compose.yaml` and the images; your `.env` and the
-Caddyfile stay as they are. To download from somewhere else, such as a mirror, set
-`AGENTOME_INSTALL_BASE` to the address of the files.
+The script creates `./agentome` and downloads `compose.yaml` and `.env.example` of the latest
+release into it, and `deploy/Caddyfile` if it is not there yet. Then it pulls the images, starts
+them, waits until the server is healthy and prints the address of the first-run setup and its
+setup code. It also writes the `agentome` command, which runs this server from any folder
+(`agentome help`). Run again in the same folder, the script updates: see [Updating](#updating).
+To download from somewhere else, such as a mirror, set `AGENTOME_INSTALL_BASE` to the address of
+the files.
 
 ### From the repository
 
@@ -85,8 +86,9 @@ For anything `.env` cannot say, such as a Docker secret or another port mapping,
 COMPOSE_FILE=compose.yaml:compose.local.yaml
 ```
 
-Do not edit compose.yaml or compose.override.yaml: updates replace them. After a change,
-`docker compose up -d` recreates what the change affects.
+Do not edit compose.yaml or compose.override.yaml: updates replace them, and leave `.env` and
+compose.local.yaml as they are. After a change, `docker compose up -d` recreates what the change
+affects; `docker compose restart` does not read the change.
 
 ## License
 
@@ -106,20 +108,89 @@ the key is counted, never enforced.
 ## Updating
 
 Admin → Installation → Version says which version runs, and when a newer one is out
-([CONFIG.md](CONFIG.md#version)).
+([CONFIG.md](CONFIG.md#version)). An update keeps the database, `.env`, `compose.local.yaml` and
+the Caddyfile, and may skip releases. On Kubernetes, see
+[Updating on Kubernetes](#updating-on-kubernetes).
 
-1. Take a backup (see below).
-2. Choose the version: set `AGENTOME_VERSION=X.Y.Z` in `.env`, or run the install script
-   again, which downloads the newer `compose.yaml`.
-3. Pull and restart:
+An update, each time:
+
+1. Read what is new in the [changelog](../CHANGELOG.md), in every release after yours: one that
+   needs something from you, or changes the database, says so at its top.
+2. Pick a time when little runs (see [What an update interrupts](#what-an-update-interrupts)).
+3. Take a backup and update, with the `agentome` command the install script wrote:
 
    ```sh
-   docker compose pull && docker compose up -d
+   agentome backup
+   agentome update
    ```
 
-In a checkout, `git pull && docker compose up -d --build` does the same from the source. The
-new server applies its migrations on start, forward only, before it reports healthy;
-`docker compose logs -f app` shows the progress. Your data stays in the volumes.
+   `agentome update` goes to the latest release, `agentome update --version X.Y.Z` to the one
+   named. It downloads that release's `compose.yaml`, pulls the images, starts them, and returns
+   once the server is healthy; it takes no backup of its own. At the end it prints the address
+   of the setup, as after an install: an installation that is set up needs nothing from it.
+
+4. Check it: `agentome status` shows the new version and the server `healthy`, and Admin →
+   Installation → Version the same. Sign in and give an agent a small task.
+5. In Admin → Computers, look for "Worker out of date" (see
+   [The workers on people's computers](#the-workers-on-peoples-computers)).
+
+Keep the backup until the next update: going back to the release before may need it (see
+[Rolling back](#rolling-back)).
+
+### Other ways to update
+
+- **Without the `agentome` command** (an installation made before 0.4.0 may lack it): run the
+  install script again in the server's folder, which also writes the command.
+
+  ```sh
+  cd /srv/agentome
+  (umask 077; docker compose exec -T app agentome backup > agentome-$(date +%F).tar.gz)
+  curl -fsSL https://agentome.ai/install.sh | sh -s -- --yes
+  ```
+
+- **Installed with `npx agentome install`:** the program updates to its own release, so get its
+  newer one first. It takes the backup itself, into the server's `backups/`.
+
+  ```sh
+  npm install -g agentome@latest
+  agentome update
+  ```
+
+- **By hand:** download the release's `compose.yaml`, then set the version and start it. The
+  version alone is not enough: a release may add services and settings to `compose.yaml`.
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/agentome-ai/agentome/vX.Y.Z/compose.yaml -o compose.yaml
+  # in .env: AGENTOME_VERSION=X.Y.Z
+  docker compose pull && docker compose up -d
+  ```
+
+- **In a checkout:** `git pull && docker compose up -d --build`, from the source.
+
+### What an update interrupts
+
+The server's container is made anew and applies its migrations on start, forward only, before it
+reports healthy; `agentome logs` shows the progress. People see the app away for that time, a few
+seconds when there is little to migrate, and stay signed in.
+
+A run on a person's computer goes on: its worker waits for the server and reports again. A run in
+a place or on the server seat may be lost, since the server and the egress proxy come back at
+other addresses. What the run had committed and pushed stays, what it left uncommitted is saved
+at the agent's next run there, and the task can be run again. A run that ends this way says that
+it sent no heartbeat.
+
+A place gets the new release's image when it next wakes; one that is awake keeps the old one until
+it sleeps. The image is about 3.6 GB, and the first place to wake waits while it is pulled. Pull
+it ahead, and remove the old release's when no place uses it any more, or each update leaves
+another one on the disk:
+
+```sh
+docker pull docker.io/agentome/agentome-seat:X.Y.Z
+docker image ls agentome/agentome-seat
+docker image rm agentome/agentome-seat:<the old version>
+```
+
+Docker refuses to remove an image that a container still uses, a sleeping place's too.
 
 ### The workers on people's computers
 
@@ -159,8 +230,9 @@ cosign verify docker.io/agentome/agentome:<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and the same for `docker.io/agentome/agentome-seat`. Pin the digest it names in `compose.yaml`
-(`image: docker.io/agentome/agentome@sha256:…`) to run exactly what you checked.
+and the same for `docker.io/agentome/agentome-seat`. Pin the digest it names in
+`compose.local.yaml` (the service's `image: docker.io/agentome/agentome@sha256:…`) to run exactly
+what you checked. A pinned image stays through an update: pin the new one's digest first.
 
 Each image also carries what it was built from and what it holds: its build provenance (the
 repository, the commit and the workflow run) and a software bill of materials, which a scanner
@@ -196,14 +268,27 @@ On macOS `shasum -a 256 --ignore-missing -c SHA256SUMS` does the same.
 
 ## Rolling back
 
-Set `AGENTOME_VERSION` back to the previous version and run
-`docker compose pull && docker compose up -d`.
+Migrations only go forward, so what to do depends on whether the update you are undoing changed
+the database, which its changelog says.
 
-Migrations only go forward, so an older version does not know the tables that a newer one
-added. If the update you are undoing changed the schema (its changelog says so), restore
-the backup you took before the update instead, with the older version running. Until the
-first release, `v0.1.0`, the migrations are squashed into one, and pre-release builds do
-not roll back.
+**It did not change the database:** go back to the release before, and nothing is lost.
+
+```sh
+agentome update --version X.Y.Z
+```
+
+**It changed the database:** go back, then restore the backup you took before the update. What
+people did since that backup is lost, so take another one first if you may want to look at it.
+
+```sh
+agentome backup after-update.tar.gz
+agentome update --version X.Y.Z
+agentome restore agentome-2026-10-21.tar.gz
+```
+
+A computer or a place connected after that backup has to be connected again. Without the
+`agentome` command, download the older release's `compose.yaml`, set `AGENTOME_VERSION`, run
+`docker compose pull && docker compose up -d`, and restore as below.
 
 ## Backing up and restoring
 
@@ -1002,7 +1087,7 @@ volume, then the server starts again:
 ```sh
 kubectl -n agentome scale deploy/agentome --replicas=0
 kubectl -n agentome run agentome-restore --rm -i --restart=Never \
-  --image=docker.io/agentome/agentome:0.4.4 --override-type=strategic --overrides='
+  --image=docker.io/agentome/agentome:0.4.5 --override-type=strategic --overrides='
 {"spec": {"securityContext": {"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000,
     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
   "containers": [{"name": "agentome-restore", "envFrom": [{"secretRef": {"name": "agentome"}}],

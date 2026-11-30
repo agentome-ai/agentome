@@ -3,6 +3,12 @@
 Agentome reads its settings from environment variables. Every setting has a default, so a
 fresh install needs no `.env` file. An empty value counts as unset.
 
+With Docker Compose, a setting in `.env` reaches the server when `compose.yaml` names it: those
+in `.env.example`, and the places' (`AGENTOME_PLACE_…`, `AGENTOME_PLACES_MAX`,
+`AGENTOME_SERVICE_REGISTRIES`). Give any other one to the `app` service in `compose.local.yaml`
+([Configuring](OPERATIONS.md#configuring)). On Kubernetes a setting goes into
+`kustomization.yaml`, a secret one into the Secret.
+
 ## Server settings
 
 | Variable                             | Purpose                                                                                                                                                                                                                                                                                                                   | Default                                                                        |
@@ -131,24 +137,67 @@ network is the places' too. Leave it `false` when clients reach the server direc
 People can sign in with the company's Keycloak beside their passwords. Keycloak
 sign-in is part of Enterprise: it works while a license key holds and in its 14 days of
 grace; without one the server logs a warning at start and people sign in with their passwords.
-In the realm, create an OpenID Connect client for Agentome:
+Apply the key in Admin → License first. Then:
 
-- client authentication on (a confidential client), standard flow only;
-- valid redirect URI `<AGENTOME_PUBLIC_URL>/api/auth/callback/keycloak`;
-- the default scopes `openid`, `profile` and `email`.
+1. In the realm, create an OpenID Connect client for Agentome:
 
-Then set `AGENTOME_KEYCLOAK_ISSUER`, `AGENTOME_KEYCLOAK_CLIENT_ID` and
-`AGENTOME_KEYCLOAK_CLIENT_SECRET`, all three or none, and restart. Anyone the realm lets in gets
-an account on the first sign-in, as a member; who may come in is the realm's to say, and admins
+   - client authentication on (a confidential client), standard flow only;
+   - valid redirect URI `<AGENTOME_PUBLIC_URL>/api/auth/callback/keycloak`;
+   - the default scopes `openid`, `profile` and `email`.
+
+2. Give the server the three settings, all or none.
+
+   With Docker Compose, in `.env`, then `docker compose up -d`, which makes the server anew with
+   them; `docker compose restart` does not read `.env` again:
+
+   ```text
+   AGENTOME_KEYCLOAK_ISSUER=https://sso.acme.com/realms/acme
+   AGENTOME_KEYCLOAK_CLIENT_ID=agentome
+   AGENTOME_KEYCLOAK_CLIENT_SECRET=<the client's secret>
+   ```
+
+   The `compose.yaml` of 0.4.4 and earlier does not pass them on. There, add them to
+   `compose.local.yaml` too ([Configuring](OPERATIONS.md#configuring)); after an update to a
+   later release these lines may go:
+
+   ```yaml
+   services:
+     app:
+       environment:
+         AGENTOME_KEYCLOAK_ISSUER: ${AGENTOME_KEYCLOAK_ISSUER:-}
+         AGENTOME_KEYCLOAK_CLIENT_ID: ${AGENTOME_KEYCLOAK_CLIENT_ID:-}
+         AGENTOME_KEYCLOAK_CLIENT_SECRET: ${AGENTOME_KEYCLOAK_CLIENT_SECRET:-}
+         AGENTOME_PASSWORD_SIGN_IN: ${AGENTOME_PASSWORD_SIGN_IN:-}
+   ```
+
+   On Kubernetes, add the issuer and the client ID to the settings in `kustomization.yaml`
+   (`- AGENTOME_KEYCLOAK_ISSUER=https://…`), and the client's secret to the Secret `agentome`:
+
+   ```sh
+   kubectl -n agentome patch secret agentome --type merge \
+     -p '{"stringData": {"AGENTOME_KEYCLOAK_CLIENT_SECRET": "<the client secret>"}}'
+   kubectl apply -k deploy/kubernetes
+   kubectl -n agentome rollout restart deploy/agentome
+   ```
+
+3. Open the sign-in page: it offers **Sign in with Keycloak**. Without the button, no license key
+   holds or the settings did not reach the server:
+   `docker compose exec app printenv AGENTOME_KEYCLOAK_ISSUER` prints the issuer when they did.
+
+The server itself calls the issuer's address, so it must resolve and answer from the container.
+For a certificate of the company's own authority, see
+[A company certificate authority](OPERATIONS.md#a-company-certificate-authority).
+
+Anyone the realm lets in gets an account on the first sign-in, as a member; who may come in is the realm's to say, and admins
 are made in Admin → People. A disabled person stays out. Sign-in with a password stays, so an
 admin still gets in when Keycloak is down.
 
 To have everyone sign in through Keycloak, with the second factor the realm asks for (an OTP or
-WebAuthn in its Authentication flows), set `AGENTOME_PASSWORD_SIGN_IN=false` and restart. Do it
+WebAuthn in its Authentication flows), set `AGENTOME_PASSWORD_SIGN_IN=false` the same way. Do it
 once each admin has signed in with Keycloak at least once, so their accounts are joined: from then
 on the server takes no password, the sign-in page offers Keycloak alone, and invitations are not
 made or accepted, since people join through the realm. When Keycloak is down, or the license
-that covers it lapses, set it back to `true` and restart to let admins in with their passwords.
+that covers it lapses, set it back to `true` the same way to let admins in with their passwords.
 
 A Keycloak sign-in joins an account that has the same email only when both sides vouch for the
 address: Keycloak marks it verified, and here it is the first admin's or one an invitation was
@@ -208,6 +257,8 @@ not read them.
 | `AGENTOME_PROXY_HOST`        | The domain, without `https://`, that the `proxy` profile serves and gets a certificate for                                                                   | None; the proxy does not start without it |
 | `AGENTOME_LOG_LEVEL`         | Passed to the server                                                                                                                                         | `info`                                    |
 | `AGENTOME_OAUTH_RETURN_URL`  | Passed to the server                                                                                                                                         | `AGENTOME_PUBLIC_URL`                     |
+| `AGENTOME_KEYCLOAK_…`        | Passed to the server                                                                                                                                         | None                                      |
+| `AGENTOME_PASSWORD_SIGN_IN`  | Passed to the server                                                                                                                                         | `true`                                    |
 | `AGENTOME_INSTALL_BASE`      | Where `deploy/install.sh` downloads its files from                                                                                                           | `https://agentome.ai`                     |
 | `COMPOSE_PROFILES`           | Compose's own: `proxy` adds Caddy with HTTPS to every command                                                                                                | None                                      |
 | `COMPOSE_FILE`               | Compose's own: `compose.yaml:compose.local.yaml` adds a file of your own changes                                                                             | None                                      |
