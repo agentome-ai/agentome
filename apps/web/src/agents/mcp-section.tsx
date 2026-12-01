@@ -1,8 +1,10 @@
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { api, asApiError } from '../api';
+import { signIn } from '../library/mcp-servers';
 import type { McpServer } from '../library/skills-data';
+import { Button } from '../ui/button';
 import { Chip } from '../ui/chip';
 import { Combobox } from '../ui/combobox';
 import { FormError } from '../ui/field';
@@ -25,6 +27,13 @@ export function McpServersPicker(props: { agent: Agent; onSaved: (agent: Agent) 
     );
   }, []);
 
+  // Back from a sign-in that was started here: the section, not the top of the page.
+  const { hash } = useLocation();
+  const loaded = library !== undefined;
+  useEffect(() => {
+    if (loaded && hash === '#tools') document.getElementById('tools')?.scrollIntoView();
+  }, [hash, loaded]);
+
   async function save(ids: string[]) {
     if (pending) return;
     setPending(true);
@@ -33,6 +42,26 @@ export function McpServersPicker(props: { agent: Agent; onSaved: (agent: Agent) 
       await api(`/api/agents/${agent.id}/mcp`, { method: 'PUT', body: { servers: ids } });
       // The servers' tools come with the agent, each with its policy.
       props.onSaved(await api<Agent>(`/api/agents/${agent.id}`));
+    } catch (caught) {
+      setError(asApiError(caught).message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  // Without the person's sign-in the server refuses the agent, and only once it runs.
+  const unsigned = (library ?? []).filter(
+    (server) =>
+      server.auth === 'oauth' &&
+      !server.signedIn &&
+      agent.mcpServers.some((mine) => mine.id === server.id),
+  );
+
+  async function openSignIn(server: McpServer) {
+    setPending(true);
+    setError(undefined);
+    try {
+      await signIn(server.id, `/agents/${agent.id}#tools`);
     } catch (caught) {
       setError(asApiError(caught).message);
     } finally {
@@ -84,12 +113,28 @@ export function McpServersPicker(props: { agent: Agent; onSaved: (agent: Agent) 
             emptyText={
               library.length
                 ? 'The agent has every server of the library'
-                : 'No MCP servers in the library yet'
+                : 'No MCP servers yet. An admin adds them.'
             }
             onValueChange={(id) => void save([...ids, id])}
           />
         )}
       </div>
+      {unsigned.map((server) => (
+        <div key={server.id} className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="text-small text-ink-2">
+            You are not signed in to <code>{server.name}</code>: its tools refuse this agent until
+            you are.
+          </p>
+          <Button
+            size="sm"
+            disabled={pending}
+            aria-label={`Sign in to ${server.name}`}
+            onClick={() => void openSignIn(server)}
+          >
+            Sign in
+          </Button>
+        </div>
+      ))}
       {error && <FormError>{error}</FormError>}
     </div>
   );

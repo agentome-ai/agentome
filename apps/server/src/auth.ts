@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { deriveKey } from './derive.js';
 import {
   accounts,
@@ -25,6 +26,7 @@ import { AppError, withoutQueryParameters } from './errors.js';
 import { bearerToken, hashSecret } from './tokens.js';
 import { licenseRequired } from './license/service.js';
 import { afterPasswordReset } from './password-reset.js';
+import { mayComeIn, setRoleFromGroup } from './roles.js';
 
 // better-auth takes the client address, for its rate limit and the session record, from this
 // header only. The server sets it from request.ip and drops a value the client sent.
@@ -32,6 +34,10 @@ const clientIpHeader = 'x-agentome-client-ip';
 
 // Kept in a module of its own, which the config and the place launcher import without the rest.
 export { deriveKey };
+
+// What the realm says of the person whose sign-in is under way: better-auth shows the profile,
+// from the id_token it checked, before it knows whose account it is, and the session after.
+const keycloakSignIn = new AsyncLocalStorage<{ groups?: unknown }>();
 
 // Every option that better-auth would otherwise read from NODE_ENV is set here, so that
 // tests, development and production behave alike. `onResetToken` is for the `agentome
@@ -45,6 +51,13 @@ export function createAuth(
 ) {
   const { origin, protocol } = new URL(config.publicUrl);
   const secure = protocol === 'https:';
+  // What the realm says in the sign-in under way; outside of one, nobody is in any group.
+  const realmOf = () => ({
+    groups: keycloakSignIn.getStore()?.groups,
+    adminGroup: config.keycloak?.adminGroup,
+    userGroup: config.keycloak?.userGroup,
+    passwordSignIn: config.passwordSignIn,
+  });
   return betterAuth({
     appName: 'Agentome',
     // The origin only: the server answers at /api/auth even behind a proxy that adds a path.
@@ -61,6 +74,17 @@ export function createAuth(
       additionalFields: {
         role: { type: ['admin', 'member'], required: true, defaultValue: 'member', input: false },
         disabledAt: { type: 'date', required: false, input: false },
+      },
+      // Asked before an account is made, joined or signed in to, so that whoever the realm's
+      // groups leave out gets no account at all.
+      validateUserInfo: async ({ user, source }) => {
+        if (source.oauth?.providerId !== 'keycloak') return;
+        const asked = { userId: user.id, action: source.action };
+        if (await mayComeIn(db, asked, realmOf(), log)) return;
+        return {
+          error: 'not_in_group',
+          errorDescription: 'This Keycloak account is in no group that may use Agentome.',
+        };
       },
     },
     session: { modelName: 'sessions' },
@@ -117,6 +141,10 @@ export function createAuth(
                 message: 'This account is disabled. Ask an admin to enable it.',
               });
             }
+            // Before the session, so that its first request has the role already.
+            if (keycloakSignIn.getStore()) {
+              await setRoleFromGroup(db, session.userId, realmOf(), log);
+            }
           },
         },
       },
@@ -135,10 +163,25 @@ export function createAuth(
       // on. Turning it on, off, or making new backup codes asks for the password. Ten wrong
       // codes in a row lock the account for 15 minutes; a sign-in waits 10 minutes for its code.
       twoFactor({ issuer: 'Agentome', schema: { twoFactor: { modelName: 'twoFactors' } } }),
-      // Anyone the realm lets in joins on the first sign-in as a member: who may come in
-      // is Keycloak's to say, and admins are made here. Keycloak's own second factor applies.
+      // Anyone the realm lets in joins on the first sign-in as a member, unless the company named
+      // the group of those who may. Admins are made here, or by a group of the realm too.
+      // Keycloak's own second factor applies.
       ...(config.keycloak
-        ? [genericOAuth({ config: [keycloak({ ...config.keycloak, pkce: true })] })]
+        ? [
+            genericOAuth({
+              config: [
+                {
+                  ...keycloak({ ...config.keycloak, pkce: true }),
+                  requireIdTokenVerification: true,
+                  mapProfileToUser: (profile) => {
+                    const realm = keycloakSignIn.getStore();
+                    if (realm) realm.groups = profile.groups;
+                    return {};
+                  },
+                },
+              ],
+            }),
+          ]
         : []),
     ],
   });
@@ -395,8 +438,8 @@ export const authRoutes: FastifyPluginAsyncZod<{
   app.get('/api/auth/callback/keycloak', { schema: { hide: true } }, async (request, reply) => {
     if (!(await keycloakAllowed())) return reply.redirect('/login?error=keycloak');
     const url = new URL(request.url, publicUrl);
-    const response = await auth.handler(
-      new Request(url, { method: 'GET', headers: webHeaders(request) }),
+    const response = await keycloakSignIn.run({}, () =>
+      auth.handler(new Request(url, { method: 'GET', headers: webHeaders(request) })),
     );
     const location = response.headers.get('location');
     forwardCookies(response.headers, reply);

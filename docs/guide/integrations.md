@@ -219,8 +219,10 @@ If Jira refuses a step, the task shows the error, and later steps try again.
 
 ## MCP servers
 
-Any remote MCP server can give agents more tools: a tracker, a wiki, a database. You add it once in
-**MCP servers** in the sidebar, then give it to agents.
+Any remote MCP server can give agents more tools: a tracker, a wiki, a database. An admin adds it
+once in **MCP servers** in the sidebar, then everyone gives it to their own agents. A member signs in
+to a shared server, checks it again and picks it for their agents; adding a server, changing its
+address or token, and sharing it are for admins.
 
 ### Add a server
 
@@ -233,8 +235,11 @@ Any remote MCP server can give agents more tools: a tracker, a wiki, a database.
    - **A token**: paste it in **Token**. Agentome sends it as `Authorization: Bearer` and the token.
      Another scheme, such as Basic, can be typed whole. The token is optional.
    - **OAuth in the browser**: each person signs in with their own account.
-5. Describe **What it does**, so others know when to use it.
-6. Select **Add server**, or **Add and sign in** for OAuth.
+5. Under **Who can use it**, pick **Everyone** or **Only me**. With OAuth it is **Everyone** until you
+   change it: each person signs in as themselves. With a token it is **Only me**: shared, everyone's
+   agents call the server with that one token.
+6. Describe **What it does**, so others know when to use it.
+7. Select **Add server**, or **Add and sign in** for OAuth.
 
 Agentome checks the server and lists its tools, a line each; click a tool to read all of what it
 says it does, and past eight tools **Filter tools** finds one.
@@ -249,20 +254,24 @@ token.
 
 ### Share it and give it to agents
 
-A new server can be used only by the person who added it. An admin can select **Share with
-everyone** in its menu, and then everyone can give it to their agents.
+A server added for **Only me** can be used only by the admin who added it, until they select **Share
+with everyone** in its menu. Then everyone can give it to their agents.
 
 To give a server to an agent, open the agent's **Tools & policies** and pick it in **Add an MCP
 server**. Its tools then appear under its name, and each asks first until you set it otherwise.
 
-The server's menu also has **Check again**, to read its tools again after it changed, and
-**Delete**.
+The server's menu also has **Check again**, to read its tools again after it changed, and, for
+whoever added it and for admins once it is shared, **Delete**.
+
+Servers that members added for themselves before this was the admins' still work. Their author can
+check and delete them, and an admin adds them anew to change them.
 
 ### OAuth sign-in per person
 
 With **OAuth in the browser**, each person signs in once with **Sign in** on the server's page in
 **MCP servers**, and their agents use their account. A person who has not signed in sees **Not signed
-in**, and the server lists its tools after they sign in.
+in**, and the server lists its tools after they sign in. An agent's **Tools & policies** says so too,
+with a **Sign in** that comes back to the agent.
 
 Sign-ins are personal. When an agent passes to another owner, the new owner signs in again to the
 servers it uses.
@@ -284,7 +293,7 @@ edit fields while every permission change waits for you.
    each call brings its own.
 2. Make an API token for a Jira administrator's account at
    [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens).
-3. In **MCP servers**, select **Add an MCP server**:
+3. As an admin, in **MCP servers**, select **Add an MCP server**:
    - **Address**: `http://<host>:8080/mcp?site=<your site>.atlassian.net`.
    - **Sign-in**: **A token**, typed whole as `Basic ` and the base64 of `email:api-token`.
 4. Add its three skills from its repository's `skills` folder with **Upload a skill folder**:
@@ -339,21 +348,129 @@ The server needs a seat that runs the agents. An admin starts it once; see
 
 ## Sign-in with Keycloak
 
-Needs a license key.
+Needs a license key: without one the server logs a warning at start and people sign in with their
+passwords. It works while the key holds and in its 14 days of grace.
 
-People can sign in with the company's Keycloak, beside their passwords. An admin creates a client
-for Agentome in the realm and sets three settings on the server; see
-[Keycloak](../../deploy/CONFIG.md#keycloak).
+People sign in with the company's Keycloak, beside their passwords or instead of them, and groups of
+the realm can say who may come in and who is an admin.
 
-Once it is on:
+### Set it up
 
-- The sign-in page offers **Sign in with Keycloak**.
-- Anyone the realm lets in gets an account on their first sign-in, as a member. Who may come in is
-  the realm's to say.
-- A disabled person stays out, whatever the realm says.
-- Sign-in with a password stays, so an admin can still get in when Keycloak is down.
+1. Apply the license key in Admin → License.
+2. In the realm, open **Clients** and create an OpenID Connect client, such as `agentome`:
+   - **Client authentication** on, **Standard flow** alone;
+   - **Valid redirect URIs**: `<AGENTOME_PUBLIC_URL>/api/auth/callback/keycloak`;
+   - the default client scopes stay: `profile` and `email` are needed.
 
-Without a license key, people sign in with their passwords.
+   Its secret is on the **Credentials** tab.
+
+3. Give the server three settings, all or none. With Docker Compose, put them in `.env`:
+
+   ```text
+   AGENTOME_KEYCLOAK_ISSUER=https://sso.acme.com/realms/acme
+   AGENTOME_KEYCLOAK_CLIENT_ID=agentome
+   AGENTOME_KEYCLOAK_CLIENT_SECRET=<the client's secret>
+   ```
+
+   and run `docker compose up -d`, which makes the server anew with them. `docker compose restart`
+   does not read `.env` again. The issuer is the one the realm gives itself, as `issuer` at
+   `<issuer>/.well-known/openid-configuration`.
+
+   On Kubernetes, add the issuer and the client ID to the settings in `kustomization.yaml`
+   (`- AGENTOME_KEYCLOAK_ISSUER=https://…`), and the secret to the Secret `agentome`:
+
+   ```sh
+   kubectl -n agentome patch secret agentome --type merge \
+     -p '{"stringData": {"AGENTOME_KEYCLOAK_CLIENT_SECRET": "<the client secret>"}}'
+   kubectl apply -k deploy/kubernetes
+   kubectl -n agentome rollout restart deploy/agentome
+   ```
+
+4. Open the sign-in page: it offers **Sign in with Keycloak**.
+
+The server itself calls the issuer's address, so it must resolve and answer from the container. For a
+certificate of the company's own authority, see
+[A company certificate authority](../../deploy/OPERATIONS.md#a-company-certificate-authority).
+
+### Groups of users and admins
+
+There are two roles, member and admin. Without groups, anyone the realm lets in gets an account on
+their first sign-in, as a member, and admins are made in Admin → People. With groups:
+
+| In the realm the person is in | In Agentome            |
+| ----------------------------- | ---------------------- |
+| the group of admins           | comes in, as an admin  |
+| the group of users            | comes in, as a member  |
+| both                          | comes in, as an admin  |
+| neither                       | is refused, no account |
+
+1. In the realm, open **Groups** and make the two, such as `users` and `admins` in a group
+   `agentome`. Put people in them. Include yourself in `admins`: your own role follows the group too.
+2. Open **Clients**, `agentome`, **Client scopes**, `agentome-dedicated`. Select **Configure a new
+   mapper** (**Add mapper**, **By configuration** where there is one already) and **Group
+   Membership**. Give it a name, and:
+   - **Token Claim Name**: `groups`;
+   - **Full group path** and **Add to ID token** on.
+3. To check it before anyone depends on it, open **Client scopes** of the client, **Evaluate**, pick a
+   person and see **Generated ID token**: `groups` lists `/agentome/admins` or `/agentome/users`.
+4. Add the settings beside the other three, and run `docker compose up -d`:
+
+   ```text
+   AGENTOME_KEYCLOAK_ADMIN_GROUP=/agentome/admins
+   AGENTOME_KEYCLOAK_USER_GROUP=/agentome/users
+   ```
+
+   On Kubernetes, add them to the settings in `kustomization.yaml`.
+
+Each works without the other. With the group of admins alone, anyone the realm lets in is at least a
+member. With the group of users alone, roles stay as Admin → People has them, and everyone, admins
+too, must be in it: check the path and the mapper first, since with a wrong one no admin with
+Keycloak alone gets in.
+
+- A group is compared by its whole path: a subgroup, or a group of the same name elsewhere, is not it.
+- A token without the claim counts as in no group, since that is what a person in no group brings.
+- Groups are read at each sign-in through Keycloak. Taken out of the group of admins, a person is a
+  member from that sign-in on, also when it is refused. Until then, and for whoever does not try, a
+  session, an API token, a computer and a password go on. To take everything away at once, use
+  **Disable** in Admin → People; **Make member** takes the role alone.
+- **Make admin** and **Make member** hold until the person's next sign-in through Keycloak, when there
+  is a group of admins.
+- A sign-in with a password asks no group.
+- With a group of admins, the last admin who can sign in stays one and comes in, with a warning in the
+  server's log: a wrong path takes the role from the others, not from the last. Put it right, and they
+  are admins again at their next sign-in. An admin who has a password and never came through Keycloak
+  comes in with the password.
+
+### Keycloak alone, without passwords
+
+To have everyone sign in through Keycloak, with the second factor the realm asks for (an OTP or
+WebAuthn in its **Authentication** flows), set `AGENTOME_PASSWORD_SIGN_IN=false` the same way. Do it
+once each admin has signed in through Keycloak at least once, so their accounts are joined. From then
+on the server takes no password, the sign-in page offers Keycloak alone, and invitations are not made
+or accepted.
+
+When Keycloak is down, or the license that covers it lapses, set it back to `true`: whoever has a
+password here comes in with it. Where a group makes the admins, keep one who has a password in it, the
+first admin for one, so that an admin is among them.
+
+### People who have a password already
+
+A Keycloak sign-in joins an account of the same email only when both sides vouch for the address:
+Keycloak has it as **Email verified**, and here it is the first admin's or one an invitation was made
+out to. An account made from an open invitation, or whose owner changed its email, keeps its password
+only, and its owner is told so. A disabled person stays out, whatever the realm says. Signing out of
+Agentome does not sign a person out of Keycloak.
+
+### When it does not work
+
+| What you see                                                               | What it is                                                                                                                                                                                             |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| No **Sign in with Keycloak** on the sign-in page                           | No license key holds, or the settings did not reach the server: `docker compose exec app printenv AGENTOME_KEYCLOAK_ISSUER` prints the issuer when they did                                            |
+| Keycloak says **Invalid parameter: redirect_uri**                          | The redirect URI of the client is not `<AGENTOME_PUBLIC_URL>/api/auth/callback/keycloak`, or `AGENTOME_PUBLIC_URL` is not the address people open                                                      |
+| **in no group that may use Agentome**                                      | The person is in neither group, the path in the setting is not the group's, or the token has no `groups`: check the mapper with **Evaluate**. The server's log says whether the claim came (`"claim"`) |
+| **An account with your email exists, but its address was never confirmed** | See [People who have a password already](#people-who-have-a-password-already)                                                                                                                          |
+| An admin came in as a member                                               | They are not in the group of admins by its exact path, **Full group path** is off, or the mapper is missing                                                                                            |
+| The server does not start: **must be the path of the group from the root** | The group's setting is not a path: it begins with `/` and has no `/` at its end                                                                                                                        |
 
 ## n8n
 

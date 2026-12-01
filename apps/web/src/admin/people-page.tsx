@@ -31,6 +31,8 @@ type Confirmation = {
   title: string;
   description: string;
   action: string;
+  /** Only what takes something away is in red. */
+  variant?: 'primary' | 'danger';
   run: () => Promise<unknown>;
 };
 
@@ -61,6 +63,9 @@ export function PeoplePage() {
 
   const setDisabled = (person: Person, disabled: boolean) =>
     api(`/api/users/${person.id}`, { method: 'PATCH', body: { disabled } }).then(load);
+
+  const setRole = (person: Person, role: Role) =>
+    api(`/api/users/${person.id}`, { method: 'PATCH', body: { role } }).then(load);
 
   async function enable(person: Person) {
     try {
@@ -127,12 +132,41 @@ export function PeoplePage() {
                     <Computer seats={seats?.filter((seat) => seat.owner.id === person.id) ?? []} />
                   </TableCell>
                   <TableCell data-menu className="py-0 pr-2 text-right">
-                    {/* Nobody disables themselves: the installation keeps an admin who can sign in. */}
+                    {/* Nobody disables or demotes themselves: the installation keeps an admin. */}
                     {person.id !== me.id && (
                       <RowMenu label={`Actions for ${person.name}`}>
                         <M.DropdownMenuItem onSelect={() => setHanding(person)}>
                           Transfer agents
                         </M.DropdownMenuItem>
+                        {person.role === 'member' ? (
+                          <M.DropdownMenuItem
+                            onSelect={() =>
+                              setConfirmation({
+                                title: `Make ${person.name} an admin?`,
+                                description: `${person.name} can manage people, connections, models and everything else in Admin, and so can the API tokens they already have. If they sign in with a password, they set up a code from an authenticator app before they continue.`,
+                                action: 'Make admin',
+                                variant: 'primary',
+                                run: () => setRole(person, 'admin'),
+                              })
+                            }
+                          >
+                            Make admin
+                          </M.DropdownMenuItem>
+                        ) : (
+                          <M.DropdownMenuItem
+                            onSelect={() =>
+                              setConfirmation({
+                                title: `Make ${person.name} a member?`,
+                                description: `${person.name} no longer manages anything in Admin, and the invitations they created and nobody used stop working. Their agents, tasks and computers stay.`,
+                                action: 'Make member',
+                                variant: 'primary',
+                                run: () => setRole(person, 'member'),
+                              })
+                            }
+                          >
+                            Make member
+                          </M.DropdownMenuItem>
+                        )}
                         {seats?.some(
                           (seat) =>
                             seat.owner.id === person.id &&
@@ -365,7 +399,11 @@ function ConfirmDialog(props: { confirmation?: Confirmation; onDone: () => void 
           <D.DialogClose asChild>
             <Button variant="quiet">Cancel</Button>
           </D.DialogClose>
-          <Button variant="danger" disabled={pending} onClick={confirm}>
+          <Button
+            variant={props.confirmation?.variant ?? 'danger'}
+            disabled={pending}
+            onClick={confirm}
+          >
             {props.confirmation?.action}
           </Button>
         </D.DialogFooter>

@@ -39,7 +39,7 @@ A new agent starts with these defaults:
 
 - **Open a change request**, **Reply on a change request** and **Comment on the Jira issue** ask first,
   since other people read what they produce, and it could carry what the agent read.
-- Every tool of an MCP server you added asks first, since nobody has checked what it does.
+- Every tool of an MCP server you gave the agent asks first, since nobody has checked what it does.
 - Everything else is allowed.
 
 A call that waits holds its run: the run shows as waiting for approval, and goes on as soon as

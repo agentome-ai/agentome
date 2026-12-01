@@ -39,7 +39,9 @@ import {
 } from './mcp-oauth.js';
 
 // The library's MCP servers: catalog_items of kind mcp, one row per server, changed in
-// place. A person adds one for themself (private), an admin shares it (org). The Authorization
+// place. An admin adds one, for everyone (org) or for themself (private); everyone signs in to the
+// shared ones and gives them to their own agents. Members added servers of their own once: those
+// still work and can be deleted, and nobody changes them. The Authorization
 // header is encrypted like a host token and no answer carries it. The tools the server listed
 // at its last check are kept, so an agent's policies and its runs see them without a call.
 
@@ -232,6 +234,20 @@ export const mcpLibraryRoutes: FastifyPluginAsyncZod<{
     await db.update(catalogItems).set({ spec }).where(eq(catalogItems.id, id));
     return summaryOf(await rowFor(db, id, userId), userId);
   };
+  // A check waits on the server it asks, and an admin may move it meanwhile: the answer is kept
+  // only while the address is the one that gave it, and touches nothing else of the settings.
+  const saveTools = async (id: string, url: string, tools: RemoteTool[], userId: string) => {
+    const listed = JSON.stringify({ tools, checkedAt: new Date().toISOString() });
+    const kept = await db
+      .update(catalogItems)
+      .set({ spec: sql`${catalogItems.spec} || ${listed}::jsonb` })
+      .where(and(eq(catalogItems.id, id), sql`${catalogItems.spec}->>'url' = ${url}`))
+      .returning({ id: catalogItems.id });
+    if (kept.length === 0) {
+      throw new AppError('bad_request', 'The server was changed meanwhile. Try again.');
+    }
+    return summaryOf(await rowFor(db, id, userId), userId);
+  };
   const asServer = (row: Row) => ({
     id: row.id ?? '',
     name: row.name ?? '',
@@ -256,21 +272,29 @@ export const mcpLibraryRoutes: FastifyPluginAsyncZod<{
   app.post(
     '/api/library/mcp',
     {
+      onRequest: app.requireAdmin,
       schema: {
         summary:
-          'Adds an MCP server for the person, once it answers with its tools; one that signs in with OAuth is listed once someone signs in',
+          'Adds an MCP server, for everyone or for the admin alone, once it answers with its tools; one that signs in with OAuth is listed once someone signs in',
         body: z.object({
           name: ServerName,
           url: ServerUrl,
           description: z.string().trim().max(500).default(''),
           auth: z.enum(['header', 'oauth']).default('header'),
           authorization: Authorization.optional(),
+          visibility: z
+            .enum(['org', 'private'])
+            .optional()
+            .describe(
+              'Who can give it to their agents. Left out: everyone with OAuth, where each person signs in; the admin alone with a token, which all would share',
+            ),
         }),
         response: { 201: Summary },
       },
     },
     async (request, reply) => {
       const { name, url, description, auth, authorization } = request.body;
+      const visibility = request.body.visibility ?? (auth === 'oauth' ? 'org' : 'private');
       if (auth === 'oauth' && authorization) {
         throw new AppError('validation_failed', 'A server that signs in with OAuth takes no token');
       }
@@ -314,7 +338,8 @@ export const mcpLibraryRoutes: FastifyPluginAsyncZod<{
           version: '1',
           spec,
           ownerUserId: request.user.id,
-          visibility: 'private',
+          visibility,
+          approvedBy: visibility === 'org' ? request.user.id : null,
         })
         .returning({ id: catalogItems.id });
       return reply
@@ -343,8 +368,9 @@ export const mcpLibraryRoutes: FastifyPluginAsyncZod<{
   app.patch(
     '/api/library/mcp/:id',
     {
+      onRequest: app.requireAdmin,
       schema: {
-        summary: "Changes the person's own server; null removes its Authorization header",
+        summary: "Changes the admin's own server; null removes its Authorization header",
         params: IdParams,
         body: z.object({
           url: ServerUrl.optional(),
@@ -362,14 +388,6 @@ export const mcpLibraryRoutes: FastifyPluginAsyncZod<{
         throw new AppError('forbidden', 'Only its author changes a server');
       const old = specOf(row.spec);
       const { url = old.url, description = old.description, authorization } = request.body;
-      // Shared, it is everyone's agents' tool, on an admin's word for its address: only an admin
-      // moves it, or its author once it is theirs alone again.
-      if (url !== old.url && row.visibility === 'org' && request.user.role !== 'admin') {
-        throw new AppError(
-          'forbidden',
-          'This server is shared with everyone: an admin changes its address, or makes it yours alone first',
-        );
-      }
       // Its header goes only to the address it was entered for.
       if (url !== old.url && authorization === undefined && old.authorization) {
         throw new AppError(
@@ -427,16 +445,11 @@ export const mcpLibraryRoutes: FastifyPluginAsyncZod<{
     },
     async (request) => {
       const row = await rowFor(db, request.params.id, request.user.id);
-      const old = specOf(row.spec);
       const tools = await check(
         remoteFor(db, key, asServer(row), request.user.id, fetchImpl),
         fetchImpl,
       );
-      return save(
-        request.params.id,
-        { ...old, tools, checkedAt: new Date().toISOString() },
-        request.user.id,
-      );
+      return saveTools(request.params.id, specOf(row.spec).url, tools, request.user.id);
     },
   );
 
@@ -526,7 +539,7 @@ export const mcpLibraryRoutes: FastifyPluginAsyncZod<{
           remoteFor(db, key, { ...server, spec: fresh }, userId, fetchImpl),
           fetchImpl,
         );
-        await save(server.id, { ...fresh, tools, checkedAt: new Date().toISOString() }, userId);
+        await saveTools(server.id, fresh.url, tools, userId);
         return back({ mcpSignedIn: server.name });
       } catch (caught) {
         if (caught instanceof AppError || caught instanceof RemoteError) {

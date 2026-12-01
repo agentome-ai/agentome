@@ -1,7 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../app';
 import { admin, answer, failure, mockApi } from '../test-api';
 import type { Agent } from './agents-data';
@@ -559,6 +559,68 @@ describe("the agent's MCP servers", () => {
     expect(
       within(policy).getByRole('radio', { name: 'Ask owner' }).getAttribute('aria-checked'),
     ).toBe('true');
+  });
+});
+
+describe('a server the person has not signed in to', () => {
+  const jira = (signedIn: boolean) => ({
+    id: 'm2',
+    name: 'jira',
+    description: '',
+    url: 'https://mcp.acme.com/jira',
+    hasAuthorization: false,
+    auth: 'oauth',
+    signedIn,
+    tools: [],
+    checkedAt: new Date().toISOString(),
+    owner: { id: 'u9', name: 'Ilya' },
+    visibility: 'org',
+  });
+  const held = { ...agent, mcpServers: [{ id: 'm2', name: 'jira' }] };
+
+  afterEach(() => {
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('opens its sign-in from the settings, and comes back to them', async () => {
+    let signedIn = false;
+    const { router, user } = renderEditor({
+      [`GET ${url}`]: held,
+      'GET /api/library/mcp': () => ({ json: { servers: [jira(signedIn)] } }),
+      'POST /api/library/mcp/m2/sign-in': { url: 'https://sso.acme.com/authorize?state=x' },
+    });
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    const section = await screen.findByRole('region', { name: 'Tools & policies' });
+    await user.click(await within(section).findByRole('button', { name: 'Sign in to jira' }));
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledWith('https://sso.acme.com/authorize?state=x'),
+    );
+    // The server's callback knows the servers' page alone; from there the browser goes back.
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    signedIn = true;
+    await act(() => router.navigate('/mcp-servers?mcpSignedIn=jira'));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${agent.id}`));
+    expect(router.state.location.hash).toBe('#tools');
+    await screen.findByRole('region', { name: 'Tools & policies' });
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Sign in to jira' })).toBeNull();
+    // Said once: the next sign-in, started on the servers' page, stays there.
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('stays with the server when the sign-in failed', async () => {
+    const { router } = renderEditor({
+      [`GET ${url}`]: held,
+      'GET /api/library/mcp': { servers: [jira(false)] },
+      'GET /api/library/mcp/m2/agents': { agents: [] },
+    });
+    sessionStorage.setItem('agentome-mcp-return', `/agents/${agent.id}#tools`);
+    await act(() => router.navigate('/mcp-servers?mcpError=The+sign-in+was+cancelled'));
+    expect(await screen.findByText(/The sign-in was cancelled/)).toBeTruthy();
+    expect(sessionStorage.length).toBe(0);
   });
 });
 

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { ApiError, api, asApiError } from '../api';
 import { useMe } from '../session';
 import { Button } from '../ui/button';
 import { FormError } from '../ui/field';
-import { AddServerDialog, ServerPane, serverNote } from './mcp-servers';
+import { AddServerDialog, ServerPane, serverNote, takeReturn } from './mcp-servers';
 import { FILTER_FROM, ListFilter, ListItem, ListPage, ListPageState, matches, Pane } from './pane';
 import type { McpServer } from './skills-data';
 
@@ -14,6 +14,8 @@ import type { McpServer } from './skills-data';
  */
 export function ServersPage() {
   const me = useMe();
+  const admin = me.role === 'admin';
+  const navigate = useNavigate();
   const [servers, setServers] = useState<McpServer[] | ApiError>();
   const [adding, setAdding] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -30,16 +32,25 @@ export function ServersPage() {
   // How an OAuth sign-in went: the server's callback comes back with it in the address, said
   // once and then taken out of the address.
   const [notice, setNotice] = useState<{ signedIn?: string; error?: string }>();
+  const left = useRef(false);
   useEffect(() => {
+    if (left.current) return;
     const signedIn = params.get('mcpSignedIn') ?? undefined;
     const error = params.get('mcpError') ?? undefined;
     if (!signedIn && !error) return;
+    // Started from an agent's settings, it ends there; a refusal is said here, with the server.
+    const from = takeReturn();
+    if (signedIn && from) {
+      left.current = true;
+      void navigate(from, { replace: true });
+      return;
+    }
     setNotice({ signedIn, error });
     const next = new URLSearchParams(params);
     next.delete('mcpSignedIn');
     next.delete('mcpError');
     setParams(next, { replace: true });
-  }, [params, setParams]);
+  }, [params, setParams, navigate]);
 
   const pick = (id?: string) => setParams(id ? { server: id } : {});
 
@@ -65,9 +76,11 @@ export function ServersPage() {
             <span className="text-small text-ink-3 tabular-nums">
               {servers.length} {servers.length === 1 ? 'server' : 'servers'}
             </span>
-            <Button size="sm" variant="quiet" onClick={() => setAdding(true)}>
-              Add an MCP server
-            </Button>
+            {admin && (
+              <Button size="sm" variant="quiet" onClick={() => setAdding(true)}>
+                Add an MCP server
+              </Button>
+            )}
           </>
         }
         list={
@@ -128,7 +141,9 @@ export function ServersPage() {
             <p className="text-ink-3">
               {named
                 ? 'This server is not here any more. Pick another from the list.'
-                : 'No MCP servers yet. Add a remote one, then give it to an agent from its Tools & policies.'}
+                : admin
+                  ? 'No MCP servers yet. Add a remote one, then give it to an agent from its Tools & policies.'
+                  : 'No MCP servers yet. An admin adds them, then you give one to your agent from its Tools & policies.'}
             </p>
           </Pane>
         )}

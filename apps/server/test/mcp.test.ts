@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   agents,
+  catalogItems,
   createDb,
   type Db,
   eq,
@@ -734,13 +735,13 @@ describe('the Jira issue of a task', () => {
   });
 });
 
-async function stranger() {
+async function stranger(email = 'sam@example.com') {
   const invitation = await asAdmin('POST', '/api/invitations', {});
   const invite = invitation.json<{ url: string }>().url.split('/invite/')[1];
   const accepted = await app.inject({
     method: 'POST',
     url: `/api/invitations/${invite}/accept`,
-    payload: { name: 'Sam Stranger', email: 'sam@example.com', password: 'a long enough password' },
+    payload: { name: 'Sam Stranger', email, password: 'a long enough password' },
   });
   return cookieOf(accepted);
 }
@@ -1399,6 +1400,8 @@ describe('a library MCP server that signs in with OAuth', () => {
   const sent: (string | undefined)[] = [];
   const grants: string[] = [];
   // On, the server refuses every token, as one that ended the sign-in on its side.
+  /** Run once, before the server's next answer. */
+  let meanwhile: (() => Promise<void>) | undefined;
   let refuse = false;
   let fake: Server;
   let base: string;
@@ -1495,6 +1498,8 @@ describe('a library MCP server that signs in with OAuth', () => {
           ) {
             return void response.writeHead(401).end();
           }
+          const change = meanwhile;
+          meanwhile = undefined;
           const server = new McpServer({ name: 'jira', version: '1' });
           server.registerTool(
             'get_issue',
@@ -1507,8 +1512,8 @@ describe('a library MCP server that signs in with OAuth', () => {
           );
           const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
           response.on('close', () => void transport.close());
-          return void server
-            .connect(transport)
+          return void Promise.resolve(change?.())
+            .then(() => server.connect(transport))
             .then(() =>
               transport.handleRequest(request, response, body ? JSON.parse(body) : undefined),
             );
@@ -1619,6 +1624,123 @@ describe('a library MCP server that signs in with OAuth', () => {
 
     await client.close();
     await finish(runId, token);
+  });
+
+  it('is added and changed by admins; a member signs in as themself and gives it to their agent', async () => {
+    const cookie = await stranger('pat@example.com');
+    const asMember = (
+      method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+      url: string,
+      payload?: object,
+    ) => app.inject({ method, url, payload, headers: { cookie } });
+    const body = { name: 'shared-jira', url: `${base}/mcp`, auth: 'oauth' };
+    const refused = await asMember('POST', '/api/library/mcp', body);
+    expect(refused.statusCode).toBe(403);
+
+    const added = await asAdmin('POST', '/api/library/mcp', body);
+    const server = added.json<{ id: string; visibility: string }>();
+    // Each person signs in as themself, so it is everyone's from the start.
+    expect(server.visibility).toBe('org');
+    const alone = await asAdmin('POST', '/api/library/mcp', {
+      ...body,
+      name: 'my-jira',
+      visibility: 'private',
+    });
+    expect(alone.json()).toMatchObject({ visibility: 'private' });
+    const shown = async () =>
+      (await asMember('GET', '/api/library/mcp')).json<{
+        servers: { id: string; name: string; signedIn: boolean; tools: object[] }[];
+      }>().servers;
+    expect((await shown()).map((one) => one.name)).toContain('shared-jira');
+    expect((await shown()).map((one) => one.name)).not.toContain('my-jira');
+
+    const changes = await asMember('PATCH', `/api/library/mcp/${server.id}`, { description: 'x' });
+    expect(changes.statusCode).toBe(403);
+    expect((await asMember('POST', `/api/library/mcp/${server.id}/share`)).statusCode).toBe(403);
+    expect((await asMember('DELETE', `/api/library/mcp/${server.id}`)).statusCode).toBe(403);
+
+    // The member's agent, with the member's own sign-in: the admin's is not signed in by it.
+    const agent = await asMember('POST', '/api/agents', { name: 'Product helper' });
+    const agentId = agent.json<{ id: string }>().id;
+    const given = await asMember('PUT', `/api/agents/${agentId}/mcp`, { servers: [server.id] });
+    expect(given.statusCode).toBe(200);
+    const started = await asMember('POST', `/api/library/mcp/${server.id}/sign-in`);
+    const state = new URL(started.json<{ url: string }>().url).searchParams.get('state');
+    await app.inject({
+      method: 'GET',
+      url: `/api/library/mcp/oauth/callback?code=the-code&state=${state}`,
+    });
+    expect((await shown()).find((one) => one.id === server.id)).toMatchObject({
+      signedIn: true,
+      tools: [{ name: 'get_issue' }],
+    });
+    const admins = (await asAdmin('GET', '/api/library/mcp')).json<{
+      servers: { id: string; signedIn: boolean }[];
+    }>().servers;
+    expect(admins.find((one) => one.id === server.id)?.signedIn).toBe(false);
+
+    // A server a member added before this rule: it works and can be deleted, not changed.
+    const [old] = await db
+      .insert(catalogItems)
+      .values({
+        kind: 'mcp',
+        name: 'old-own',
+        version: '1',
+        spec: {
+          url: `${base}/mcp`,
+          description: '',
+          auth: 'oauth',
+          authorization: null,
+          tools: [],
+          checkedAt: new Date().toISOString(),
+        },
+        ownerUserId: agent.json<{ owner: { id: string } }>().owner.id,
+        visibility: 'private',
+      })
+      .returning({ id: catalogItems.id });
+    const own = old?.id ?? '';
+    const both = await asMember('PUT', `/api/agents/${agentId}/mcp`, { servers: [server.id, own] });
+    expect(both.statusCode).toBe(200);
+    expect(
+      (await asMember('PATCH', `/api/library/mcp/${own}`, { url: 'https://else.example/mcp' }))
+        .statusCode,
+    ).toBe(403);
+    expect((await asMember('DELETE', `/api/library/mcp/${own}`)).statusCode).toBe(204);
+    for (const id of [server.id, alone.json<{ id: string }>().id]) {
+      expect((await asAdmin('DELETE', `/api/library/mcp/${id}`)).statusCode).toBe(204);
+    }
+  });
+
+  it('keeps a server with a token to the admin who added it, until they say everyone', async () => {
+    const plain = { url: `${base}/mcp`, authorization: 'Bearer token-1' };
+    const own = await asAdmin('POST', '/api/library/mcp', { ...plain, name: 'own-token' });
+    expect(own.json()).toMatchObject({ visibility: 'private' });
+    const shared = await asAdmin('POST', '/api/library/mcp', {
+      ...plain,
+      name: 'shared-token',
+      visibility: 'org',
+    });
+    expect(shared.json()).toMatchObject({ visibility: 'org' });
+    for (const added of [own, shared]) {
+      await asAdmin('DELETE', `/api/library/mcp/${added.json<{ id: string }>().id}`);
+    }
+  });
+
+  it("keeps an admin's new address when a check of the old one answers after it", async () => {
+    const plain = { name: 'moved', url: `${base}/mcp`, authorization: 'Bearer token-1' };
+    const { id } = (await asAdmin('POST', '/api/library/mcp', plain)).json<{ id: string }>();
+    const moved = { url: 'https://new.example/mcp', authorization: 'sealed', description: 'moved' };
+    meanwhile = async () => {
+      await db
+        .update(catalogItems)
+        .set({ spec: sql`${catalogItems.spec} || ${JSON.stringify(moved)}::jsonb` })
+        .where(eq(catalogItems.id, id));
+    };
+    const checked = await asAdmin('POST', `/api/library/mcp/${id}/check`);
+    expect(checked.statusCode).toBe(400);
+    const [row] = await db.select().from(catalogItems).where(eq(catalogItems.id, id));
+    expect(row?.spec).toMatchObject(moved);
+    expect((await asAdmin('DELETE', `/api/library/mcp/${id}`)).statusCode).toBe(204);
   });
 
   it('adds no server that does not say how to sign in to it', async () => {

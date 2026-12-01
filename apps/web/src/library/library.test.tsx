@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../app';
-import { admin, failure, mockApi } from '../test-api';
+import { admin, member, failure, mockApi } from '../test-api';
 import { authorizationOf } from './mcp-servers';
 
 const skill = (id: string, name: string, owner: string, visibility: string) => ({
@@ -311,6 +311,7 @@ describe('the MCP servers', () => {
       url: 'https://mcp.acme.com/mcp',
       description: '',
       auth: 'header',
+      visibility: 'private',
       authorization: 'Bearer s3cret',
     });
     expect(listed('MCP servers')).toEqual(['tracker1 tool']);
@@ -361,6 +362,58 @@ describe('the MCP servers', () => {
     expect((await pane('metrics')).queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 
+  it('says that one token speaks for everyone, before it is shared', async () => {
+    const { calls, user } = renderServers({
+      'GET /api/library/mcp': { servers: [] },
+      'POST /api/library/mcp': { ...tracker, visibility: 'org' },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Add an MCP server' }));
+    const add = within(screen.getByRole('dialog', { name: 'Add an MCP server' }));
+    await user.type(add.getByLabelText('Name'), 'tracker');
+    await user.type(add.getByLabelText('Address'), 'https://mcp.acme.com/mcp');
+    await user.click(add.getByRole('combobox', { name: 'Who can use it' }));
+    await user.click(await screen.findByRole('option', { name: 'Everyone' }));
+    expect(add.getByText('Everyone’s agents call it with this one token.')).toBeTruthy();
+    await user.click(add.getByRole('button', { name: 'Add server' }));
+    expect(calls.find((call) => call.route === 'POST /api/library/mcp')?.body).toMatchObject({
+      visibility: 'org',
+    });
+  });
+
+  it('lets a member sign in to a shared server, and neither add nor change one', async () => {
+    const jira = {
+      ...tracker,
+      id: 'm2',
+      name: 'jira',
+      auth: 'oauth',
+      signedIn: false,
+      tools: [],
+      owner: { id: 'u9', name: 'Ilya' },
+      visibility: 'org',
+    };
+    // Added by the member before adding became the admins': it works, and can be deleted.
+    const old = { ...tracker, owner: { id: member.id, name: member.name } };
+    const { user } = renderServers({
+      'GET /api/me': member,
+      'GET /api/library/mcp': { servers: [jira, old] },
+    });
+    expect(await (await pane('jira')).findByRole('button', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add an MCP server' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions for jira' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: /^tracker/ }));
+    expect((await pane('tracker')).queryByRole('button', { name: 'Edit' })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'More actions for tracker' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Check again',
+      'Delete',
+    ]);
+  });
+
+  it('tells a member of an empty list that an admin adds servers', async () => {
+    renderServers({ 'GET /api/me': member, 'GET /api/library/mcp': { servers: [] } });
+    expect(await screen.findByText(/No MCP servers yet. An admin adds them/)).toBeTruthy();
+  });
+
   it('deletes a server after asking', async () => {
     const { calls, user } = renderServers({
       'GET /api/library/skills': { skills: [] },
@@ -392,10 +445,15 @@ describe('the MCP servers', () => {
     await user.click(await screen.findByRole('option', { name: 'OAuth in the browser' }));
     // No token for a server each person signs in to.
     expect(within(add).queryByLabelText('Token')).toBeNull();
+    // Everyone signs in as themself, so it is for everyone unless the admin says otherwise.
+    expect(within(add).getByRole('combobox', { name: 'Who can use it' }).textContent).toBe(
+      'Everyone',
+    );
     await user.click(within(add).getByRole('button', { name: 'Add and sign in' }));
     expect(calls.find((call) => call.route === 'POST /api/library/mcp')?.body).toMatchObject({
       name: 'jira',
       auth: 'oauth',
+      visibility: 'org',
     });
     expect(calls.find((call) => call.route === 'POST /api/library/mcp')?.body).not.toHaveProperty(
       'authorization',

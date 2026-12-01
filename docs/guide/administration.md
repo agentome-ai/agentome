@@ -60,8 +60,25 @@ The link works once and expires in 7 days. It is shown only once. The person ope
 name, email and a password of at least 12 characters, and is in. Until then the invitation is under
 **Pending invitations**, where its menu has **Revoke**: the link stops working at once.
 
-With Keycloak sign-in, people do not need an invitation: their first sign-in makes them a member
+With Keycloak sign-in, people do not need an invitation: their first sign-in makes their account, and
+groups of the realm can say who may come in and who is an admin
 (see [Sign-in with Keycloak](integrations.md#sign-in-with-keycloak)).
+
+### Change a person's role
+
+Open the person's menu and select **Make admin** or **Make member**. It applies at once, without a
+new sign-in.
+
+- A new admin who signs in with a password sets up a code from an authenticator app before they
+  continue. API tokens they already have act as an admin too.
+- A former admin keeps their agents, tasks and computers. The invitations they created and nobody
+  used stop working. A server seat they connected goes on taking runs: if the machine is theirs, revoke the
+  seat in Admin → Computers. Any admin can.
+
+You cannot change your own role: another admin does it, so the installation always keeps an admin.
+
+With Keycloak, a group of the realm can decide who is an admin at each sign-in; see
+[Groups of users and admins](integrations.md#groups-of-users-and-admins).
 
 ### Disable a person
 

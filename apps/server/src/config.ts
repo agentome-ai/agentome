@@ -68,6 +68,13 @@ const OptionalLimit = z.preprocess(
 const DEFAULT_DATABASE_URL = 'postgres://agentome:agentome@localhost:5432/agentome';
 
 // Every setting is documented in deploy/CONFIG.md; keep the two in step.
+// A Keycloak group by its whole path: a bare name could be a subgroup's that somebody else manages,
+// or a role of the realm.
+const GroupPath = z
+  .string()
+  .trim()
+  .regex(/^\/.*[^/]$/, 'must be the path of the group from the root, such as /agentome/admins');
+
 const Env = z.object({
   AGENTOME_DATABASE_URL: DatabaseUrl.optional(),
   AGENTOME_DATABASE_URL_FILE: z.string().optional(),
@@ -130,6 +137,10 @@ const Env = z.object({
     .transform((value) => value?.replace(/\/$/, '')),
   AGENTOME_KEYCLOAK_CLIENT_ID: z.string().trim().min(1).optional(),
   AGENTOME_KEYCLOAK_CLIENT_SECRET: z.string().trim().min(1).optional(),
+  // The realm's groups that decide who is an admin here and who may come in at all; unset, admins
+  // are made in People and the realm lets in whom it likes.
+  AGENTOME_KEYCLOAK_ADMIN_GROUP: GroupPath.optional(),
+  AGENTOME_KEYCLOAK_USER_GROUP: GroupPath.optional(),
   // `false` turns signing in with a password off, so that everyone signs in through Keycloak and
   // its second factor; Keycloak must be set. Turned off, the server takes no password, and an
   // invitation is not how people join.
@@ -358,14 +369,22 @@ function readKeycloak(values: z.infer<typeof Env>) {
   const issuer = values.AGENTOME_KEYCLOAK_ISSUER;
   const clientId = values.AGENTOME_KEYCLOAK_CLIENT_ID;
   const clientSecret = values.AGENTOME_KEYCLOAK_CLIENT_SECRET;
-  if (issuer === undefined && clientId === undefined && clientSecret === undefined)
+  const adminGroup = values.AGENTOME_KEYCLOAK_ADMIN_GROUP;
+  const userGroup = values.AGENTOME_KEYCLOAK_USER_GROUP;
+  if (issuer === undefined && clientId === undefined && clientSecret === undefined) {
+    if (adminGroup !== undefined || userGroup !== undefined) {
+      throw new ConfigError(
+        'AGENTOME_KEYCLOAK_ADMIN_GROUP and AGENTOME_KEYCLOAK_USER_GROUP need Keycloak: set AGENTOME_KEYCLOAK_ISSUER, AGENTOME_KEYCLOAK_CLIENT_ID and AGENTOME_KEYCLOAK_CLIENT_SECRET',
+      );
+    }
     return undefined;
+  }
   if (issuer === undefined || clientId === undefined || clientSecret === undefined) {
     throw new ConfigError(
       'AGENTOME_KEYCLOAK_ISSUER, AGENTOME_KEYCLOAK_CLIENT_ID and AGENTOME_KEYCLOAK_CLIENT_SECRET go together: set all three or none',
     );
   }
-  return { issuer, clientId, clientSecret };
+  return { issuer, clientId, clientSecret, adminGroup, userGroup };
 }
 
 // Without the trailing newline that files from Docker secrets and editors usually end with.

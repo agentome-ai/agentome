@@ -95,6 +95,39 @@ describe('Admin, People', () => {
     expect(calls.map((call) => call.route)).toContain('DELETE /api/invitations/i1');
   });
 
+  it('makes a member an admin and an admin a member, after asking', async () => {
+    const second = { ...admin, id: 'u3', name: 'Dana Admin', email: 'dana@acme.com' };
+    const { calls, user } = renderPeople({
+      'GET /api/users': {
+        users: [
+          ...people.users,
+          { ...second, disabledAt: null, createdAt: '2026-10-03T09:00:00Z' },
+        ],
+      },
+      'PATCH /api/users/u2': { ...member, role: 'admin', disabledAt: null },
+      'PATCH /api/users/u3': failure(403, 'forbidden'),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Actions for Bob Member' }));
+    expect(screen.queryByRole('menuitem', { name: 'Make member' })).toBeNull();
+    await user.click(screen.getByRole('menuitem', { name: 'Make admin' }));
+    const promote = screen.getByRole('dialog', { name: 'Make Bob Member an admin?' });
+    expect(promote.textContent).toContain('API tokens');
+    await user.click(within(promote).getByRole('button', { name: 'Make admin' }));
+    expect(calls.find((call) => call.route === 'PATCH /api/users/u2')?.body).toEqual({
+      role: 'admin',
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Dana Admin' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Make member' }));
+    const demote = screen.getByRole('dialog', { name: 'Make Dana Admin a member?' });
+    await user.click(within(demote).getByRole('button', { name: 'Make member' }));
+    expect(calls.find((call) => call.route === 'PATCH /api/users/u3')?.body).toEqual({
+      role: 'member',
+    });
+    // A refusal stays in the dialog, which names the person it is about.
+    expect(await within(demote).findByRole('alert')).toBeTruthy();
+  });
+
   it("deletes a person's place on the server after asking, and offers it only to those with one", async () => {
     const place = {
       id: 's9',

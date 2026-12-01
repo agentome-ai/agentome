@@ -70,6 +70,12 @@ describe('the sign-in page', () => {
     expect(screen.queryByRole('button', { name: 'Sign in with Keycloak' })).toBeNull();
   });
 
+  it('says whom to ask when no group of the realm lets the person in', async () => {
+    mockApi({ 'GET /api/setup': { completed: true, keycloak: true } });
+    renderAt('/login?error=not_in_group');
+    expect(await screen.findByText(/in no group that may use Agentome/)).toBeTruthy();
+  });
+
   it('asks for the code from the app after the password, or a backup code', async () => {
     const calls = mockApi({
       'POST /api/auth/sign-in/email': { twoFactorRedirect: true, twoFactorMethods: ['totp'] },

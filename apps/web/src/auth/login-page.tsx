@@ -29,6 +29,8 @@ const signInAgain: Record<string, string> = {
 const keycloakErrors: Record<string, string> = {
   account_disabled: 'This account is disabled. Ask an admin to enable it.',
   access_denied: 'Keycloak did not let you in. Ask your Keycloak admin for access.',
+  not_in_group:
+    'Your Keycloak account is in no group that may use Agentome. Ask your Keycloak admin for access.',
   account_not_linked:
     'An account with your email exists, but its address was never confirmed. Sign in with your password, or ask an admin.',
 };
@@ -241,7 +243,7 @@ export function LoginPage() {
       )}
       <p className="mt-6 text-ink-2">
         {keycloak
-          ? 'No account yet? Sign in with Keycloak: your first sign-in makes one.'
+          ? 'No account yet? Sign in with Keycloak: it makes one if you have access.'
           : 'No account yet? Ask an admin for an invitation.'}
       </p>
       {/* No mail leaves the server, so the way back is a link from the person who runs it. */}

@@ -101,8 +101,9 @@ A change request is opened by a tool, under the agent's policies, and merged by 
 
 ## People and access
 
-- People sign in with a password and, on Enterprise, through Keycloak. Every admin also signs in
-  with a code from an authenticator app.
+- People sign in with a password or, on Enterprise, through Keycloak, where groups of the realm can
+  say who may come in and who is an admin. An admin who signs in with a password also gives a code
+  from an authenticator app; through Keycloak, the realm's own second factor applies.
 - An agent belongs to a person, and others reach it only through grants. A project's runs reach
   only that project's connections and hosts.
 - An admin may disable a person, which puts their place to sleep, and delete a place with its

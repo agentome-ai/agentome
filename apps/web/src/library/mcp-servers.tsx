@@ -23,8 +23,33 @@ import type { McpServer } from './skills-data';
 
 const tools = (count: number) => `${count} ${count === 1 ? 'tool' : 'tools'}`;
 
-/** Opens the server's sign-in in this tab; the browser comes back to the library. */
-async function signIn(serverId: string) {
+// Where a sign-in started, for the browser to go back to: the server's callback knows one
+// address, this page. Kept for the tab alone; without storage the person stays here.
+const RETURN_KEY = 'agentome-mcp-return';
+
+function keepReturn(path: string | undefined) {
+  try {
+    if (path) sessionStorage.setItem(RETURN_KEY, path);
+    else sessionStorage.removeItem(RETURN_KEY);
+  } catch {
+    // Storage is off in this browser.
+  }
+}
+
+/** The page the sign-in was started from, if it was another one; said once. */
+export function takeReturn(): string | undefined {
+  try {
+    const path = sessionStorage.getItem(RETURN_KEY) ?? undefined;
+    sessionStorage.removeItem(RETURN_KEY);
+    return path;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Opens the server's sign-in in this tab; the browser comes back to this page, or to `from`. */
+export async function signIn(serverId: string, from?: string) {
+  keepReturn(from);
   const { url } = await api<{ url: string }>(`/api/library/mcp/${serverId}/sign-in`, {
     method: 'POST',
   });
@@ -114,7 +139,9 @@ export function ServerPane(props: {
                   {pending === 'sign-in' ? 'Opening…' : 'Sign in'}
                 </Button>
               )}
-              {mine && <Button onClick={() => setEditing(true)}>Edit</Button>}
+              {mine && me.role === 'admin' && (
+                <Button onClick={() => setEditing(true)}>Edit</Button>
+              )}
               <MoreMenu
                 name={server.name}
                 items={[
@@ -348,6 +375,10 @@ export function AddServerDialog(props: {
 }) {
   const [form, setForm] = useState({ name: '', url: '', authorization: '', description: '' });
   const [auth, setAuth] = useState<'header' | 'oauth'>('header');
+  // Until the person picks: everyone where each signs in as themself, the admin alone where one
+  // token would speak for all.
+  const [picked, setPicked] = useState<McpServer['visibility']>();
+  const visibility = picked ?? (auth === 'oauth' ? 'org' : 'private');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   // The server's word on a field goes under that field: "The request is not valid" alone left
@@ -367,6 +398,7 @@ export function AddServerDialog(props: {
           url: form.url.trim(),
           description: form.description,
           auth,
+          visibility,
           authorization: auth === 'header' ? authorizationOf(form.authorization) : undefined,
         },
       });
@@ -394,7 +426,8 @@ export function AddServerDialog(props: {
         <form onSubmit={(event) => void add(event)} noValidate>
           <D.DialogTitle>Add an MCP server</D.DialogTitle>
           <D.DialogDescription>
-            A remote server over streamable HTTP. Only you can use it until an admin shares it.
+            A remote server over streamable HTTP. People give it to their agents in Tools &amp;
+            policies.
           </D.DialogDescription>
           <div className="grid gap-4 py-4">
             <Field
@@ -462,6 +495,29 @@ export function AddServerDialog(props: {
                 )}
               </Field>
             )}
+            <Field
+              label="Who can use it"
+              hint={
+                auth === 'header' && visibility === 'org'
+                  ? 'Everyone’s agents call it with this one token.'
+                  : undefined
+              }
+            >
+              {(control) => (
+                <Select
+                  value={visibility}
+                  onValueChange={(value) => setPicked(value as typeof visibility)}
+                >
+                  <SelectTrigger {...control}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="org">Everyone</SelectItem>
+                    <SelectItem value="private">Only me</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
+            </Field>
             <Field label="What it does" error={errors.description}>
               {(control) => <Input {...control} {...field('description')} />}
             </Field>

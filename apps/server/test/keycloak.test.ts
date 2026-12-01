@@ -4,7 +4,17 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { accounts, createDb, type Db, eq, migrate, users } from '@agentome/db';
+import {
+  accounts,
+  and,
+  createDb,
+  type Db,
+  eq,
+  inArray,
+  invitations,
+  migrate,
+  users,
+} from '@agentome/db';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -21,9 +31,16 @@ let realm: Server;
 let app: Awaited<ReturnType<typeof buildApp>>;
 let db: Db;
 let dataDir: string;
+let env: Record<string, string>;
 // The admin's session from the setup: a password sign-in would ask them for a code.
 let adminCookie: string;
-let person: { sub: string; email: string; name: string; email_verified?: boolean } = {
+let person: {
+  sub: string;
+  email: string;
+  name: string;
+  email_verified?: boolean;
+  groups?: unknown;
+} = {
   sub: 'k-1',
   email: 'kim@acme.com',
   name: 'Kim Keycloak',
@@ -87,7 +104,7 @@ beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:16').start();
   dataDir = mkdtempSync(join(tmpdir(), 'agentome-keycloak-'));
   await migrate(container.getConnectionUri());
-  const config = loadConfig({
+  env = {
     AGENTOME_DATABASE_URL: container.getConnectionUri(),
     AGENTOME_DATA_DIR: dataDir,
     AGENTOME_LOG_LEVEL: 'silent',
@@ -95,8 +112,8 @@ beforeAll(async () => {
     AGENTOME_KEYCLOAK_ISSUER: `http://127.0.0.1:${port}/realms/acme/`,
     AGENTOME_KEYCLOAK_CLIENT_ID: 'agentome',
     AGENTOME_KEYCLOAK_CLIENT_SECRET: 'the client secret',
-  });
-  app = await buildApp(config, { workerBundle: join(dataDir, 'no-bundle.mjs') });
+  };
+  app = await buildApp(loadConfig(env), { workerBundle: join(dataDir, 'no-bundle.mjs') });
   db = createDb(container.getConnectionUri(), () => {});
   const setup = await app.inject({
     method: 'POST',
@@ -134,8 +151,8 @@ function cookieOf(response: LightMyRequestResponse): string {
 }
 
 /** The whole round: Agentome to Keycloak and back; answers the redirect and the cookie. */
-async function signInWithKeycloak() {
-  const start = await app.inject({
+async function signInWithKeycloak(server = app) {
+  const start = await server.inject({
     method: 'POST',
     url: '/api/auth/sign-in/social',
     remoteAddress: nextAddress(),
@@ -148,7 +165,7 @@ async function signInWithKeycloak() {
   expect(to.searchParams.get('redirect_uri')).toBe(`${publicUrl}/api/auth/callback/keycloak`);
   expect(to.searchParams.get('code_challenge_method')).toBe('S256');
   nonce = to.searchParams.get('nonce');
-  const back = await app.inject({
+  const back = await server.inject({
     method: 'GET',
     url: `/api/auth/callback/keycloak?code=the-code&state=${to.searchParams.get('state')}`,
     headers: { cookie: cookieOf(start) },
@@ -281,5 +298,280 @@ describe('sign-in with Keycloak', () => {
     expect(changed.statusCode).toBe(200);
     const [row] = await db.select().from(users).where(eq(users.email, 'boss@acme.com'));
     expect(row?.emailVerified).toBe(false);
+  });
+});
+
+describe('the Keycloak group of admins', () => {
+  let grouped: Awaited<ReturnType<typeof buildApp>>;
+  const roleOf = async (email: string) =>
+    (await db.select({ role: users.role }).from(users).where(eq(users.email, email)))[0]?.role;
+  const as = async (sub: string, groups?: unknown, server = grouped) => {
+    person = { sub, email: `${sub}@acme.com`, name: sub, ...(groups !== undefined && { groups }) };
+    return signInWithKeycloak(server);
+  };
+
+  beforeAll(async () => {
+    grouped = await buildApp(
+      loadConfig({ ...env, AGENTOME_KEYCLOAK_ADMIN_GROUP: '/agentome/admins' }),
+      { workerBundle: join(dataDir, 'no-bundle.mjs') },
+    );
+  });
+  afterAll(() => grouped?.close());
+
+  it('makes whoever is in it an admin from the first sign-in, and nobody else', async () => {
+    const { cookie } = await as('gina', ['/everyone', '/agentome/admins']);
+    const list = await grouped.inject({ method: 'GET', url: '/api/users', headers: { cookie } });
+    expect(list.statusCode).toBe(200);
+    await as('hal', ['/agentome/admins']);
+    expect(await roleOf('hal@acme.com')).toBe('admin');
+    for (const [sub, groups] of [
+      ['ivy', undefined],
+      ['jon', []],
+      ['kay', ['/other/agentome/admins', '/agentome/admins/deputies', '/Agentome/Admins']],
+      // A bare name is what another group, or a role of the realm, could bring too.
+      ['pia', ['admins', 'agentome/admins']],
+      ['lou', '/agentome/admins'],
+      ['mia', { '/agentome/admins': true }],
+      ['ned', ['//agentome/admins', 7]],
+    ] as const) {
+      await as(sub, groups);
+      expect(await roleOf(`${sub}@acme.com`)).toBe('member');
+    }
+  });
+
+  it('follows the group at each sign-in, and a former admin keeps no invitation', async () => {
+    const { cookie } = await as('gina', ['/agentome/admins']);
+    const invited = await grouped.inject({
+      method: 'POST',
+      url: '/api/invitations',
+      headers: { origin: publicUrl, cookie },
+      payload: { role: 'admin' },
+    });
+    const token = invited.json<{ url: string }>().url.split('/invite/')[1];
+    // Out of every group: Keycloak leaves the claim away.
+    await as('gina');
+    expect(await roleOf('gina@acme.com')).toBe('member');
+    // A session from before has the role no longer either.
+    const list = await grouped.inject({ method: 'GET', url: '/api/users', headers: { cookie } });
+    expect(list.statusCode).toBe(403);
+    const link = await grouped.inject({ method: 'GET', url: `/api/invitations/${token}` });
+    expect(link.json()).toEqual({ valid: false, reason: 'revoked' });
+    await as('gina', ['/agentome/admins']);
+    expect(await roleOf('gina@acme.com')).toBe('admin');
+  });
+
+  it('leaves the only admin an admin, and a disabled one out', async () => {
+    await db.update(users).set({ role: 'member' });
+    await db.update(users).set({ role: 'admin' }).where(eq(users.email, 'hal@acme.com'));
+    await as('hal', ['/everyone']);
+    expect(await roleOf('hal@acme.com')).toBe('admin');
+    // A disabled admin is none: whoever is left stays one.
+    await as('gina', ['/agentome/admins']);
+    await db.update(users).set({ disabledAt: new Date() }).where(eq(users.email, 'gina@acme.com'));
+    await as('hal');
+    expect(await roleOf('hal@acme.com')).toBe('admin');
+    const { location } = await as('gina', ['/agentome/admins']);
+    expect(location).toMatch(/^\/login\?error=/);
+  });
+
+  it('counts only the admins who can sign in, where there are no passwords', async () => {
+    await db.update(users).set({ role: 'member', disabledAt: null });
+    const keycloakOnly = await buildApp(
+      loadConfig({
+        ...env,
+        AGENTOME_KEYCLOAK_ADMIN_GROUP: '/agentome/admins',
+        AGENTOME_PASSWORD_SIGN_IN: 'false',
+      }),
+      { workerBundle: join(dataDir, 'no-bundle.mjs') },
+    );
+    try {
+      // Lee joined with a password and never through Keycloak: an admin by name alone here.
+      await db.update(users).set({ role: 'admin' }).where(eq(users.email, 'lee@acme.com'));
+      await as('hal', ['/agentome/admins'], keycloakOnly);
+      await as('hal', [], keycloakOnly);
+      expect(await roleOf('hal@acme.com')).toBe('admin');
+      // Where passwords open the door, Lee is one to leave the installation to.
+      await as('hal', []);
+      expect(await roleOf('hal@acme.com')).toBe('member');
+    } finally {
+      await keycloakOnly.close();
+    }
+  });
+
+  it('changes nothing without the setting', async () => {
+    await as('olga', ['/agentome/admins'], app);
+    expect(await roleOf('olga@acme.com')).toBe('member');
+    await db.update(users).set({ role: 'admin' }).where(eq(users.email, 'olga@acme.com'));
+    await as('olga', [], app);
+    expect(await roleOf('olga@acme.com')).toBe('admin');
+  });
+});
+
+describe('the Keycloak group of users', () => {
+  const userOf = (email: string) => db.select().from(users).where(eq(users.email, email));
+  const keycloakAccountsOf = (userId: string) =>
+    db
+      .select()
+      .from(accounts)
+      .where(and(eq(accounts.userId, userId), eq(accounts.providerId, 'keycloak')));
+  const as = async (
+    server: Awaited<ReturnType<typeof buildApp>>,
+    sub: string,
+    groups?: unknown,
+  ) => {
+    person = { sub, email: `${sub}@acme.com`, name: sub, ...(groups !== undefined && { groups }) };
+    return signInWithKeycloak(server);
+  };
+  const withGroups = async (
+    groups: Record<string, string>,
+    run: (server: Awaited<ReturnType<typeof buildApp>>) => Promise<void>,
+  ) => {
+    const server = await buildApp(loadConfig({ ...env, ...groups }), {
+      workerBundle: join(dataDir, 'no-bundle.mjs'),
+    });
+    try {
+      await run(server);
+    } finally {
+      await server.close();
+    }
+  };
+  const both = {
+    AGENTOME_KEYCLOAK_ADMIN_GROUP: '/agentome/admins',
+    AGENTOME_KEYCLOAK_USER_GROUP: '/agentome/users',
+  };
+  const refused = '/login?error=not_in_group';
+
+  beforeAll(async () => {
+    // Two who sign in with passwords, so that nobody below is the only admin by accident.
+    await db.update(users).set({ role: 'admin', disabledAt: null });
+  });
+
+  it('lets in its people and the admins’, and makes nobody else an account', async () => {
+    await withGroups(both, async (server) => {
+      await as(server, 'una', ['/agentome/users']);
+      expect((await userOf('una@acme.com'))[0]?.role).toBe('member');
+      await as(server, 'vic', ['/agentome/admins']);
+      expect((await userOf('vic@acme.com'))[0]?.role).toBe('admin');
+      for (const [sub, groups] of [
+        ['wes', undefined],
+        ['xan', []],
+        ['yul', ['/everyone', 'users', 'agentome/users', '/agentome/users/guests']],
+        ['zoe', '/agentome/users'],
+      ] as const) {
+        const { location, cookie } = await as(server, sub, groups);
+        expect(location).toContain(refused);
+        expect(await userOf(`${sub}@acme.com`)).toEqual([]);
+        const me = await server.inject({ method: 'GET', url: '/api/me', headers: { cookie } });
+        expect(me.statusCode).toBe(401);
+      }
+    });
+  });
+
+  it('refuses whoever left the groups, and gives back the sign-in with the group', async () => {
+    await withGroups(both, async (server) => {
+      const { cookie } = await as(server, 'una', ['/agentome/users']);
+      expect((await as(server, 'una')).location).toContain(refused);
+      // The session from before is not this sign-in's to end: an admin disables the person.
+      const me = await server.inject({ method: 'GET', url: '/api/me', headers: { cookie } });
+      expect(me.statusCode).toBe(200);
+      expect((await as(server, 'una', ['/agentome/users'])).location).toBe('/tasks');
+    });
+  });
+
+  it('joins no account with a password to a sign-in it refuses', async () => {
+    const [tess] = await db
+      .insert(users)
+      .values({ name: 'Tess', email: 'tess@acme.com', emailVerified: true })
+      .returning();
+    await withGroups(both, async (server) => {
+      expect((await as(server, 'tess')).location).toContain(refused);
+      expect(await keycloakAccountsOf(tess?.id ?? '')).toEqual([]);
+      expect((await as(server, 'tess', ['/agentome/users'])).location).toBe('/tasks');
+      expect(await keycloakAccountsOf(tess?.id ?? '')).toHaveLength(1);
+    });
+  });
+
+  it('works without a group of admins, whose roles stay as People has them', async () => {
+    await withGroups({ AGENTOME_KEYCLOAK_USER_GROUP: '/agentome/users' }, async (server) => {
+      expect((await as(server, 'vic', ['/agentome/users'])).location).toBe('/tasks');
+      expect((await userOf('vic@acme.com'))[0]?.role).toBe('admin');
+      expect((await as(server, 'vic', ['/agentome/admins'])).location).toContain(refused);
+    });
+  });
+
+  it('leaves one of two admins in when the path is mistyped, with passwords and without', async () => {
+    for (const AGENTOME_PASSWORD_SIGN_IN of ['true', 'false']) {
+      await db.update(users).set({ role: 'member', disabledAt: null });
+      const two = inArray(users.email, ['vic@acme.com', 'una@acme.com']);
+      await db.update(users).set({ role: 'admin' }).where(two);
+      await withGroups({ ...both, AGENTOME_PASSWORD_SIGN_IN }, async (server) => {
+        expect((await as(server, 'vic', ['/agentome/adminz'])).location).toContain(refused);
+        expect((await as(server, 'una', ['/agentome/adminz'])).location).toBe('/tasks');
+      });
+      const left = await db
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.role, 'admin'));
+      expect(left).toEqual([{ email: 'una@acme.com' }]);
+    }
+  });
+
+  it('takes the role from an admin it refuses, with the invitations they made', async () => {
+    const [vic] = await userOf('vic@acme.com');
+    await db.update(users).set({ role: 'admin' });
+    await db.insert(invitations).values({
+      tokenHash: 'vics',
+      role: 'admin',
+      createdBy: vic?.id ?? '',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await withGroups(both, async (server) => {
+      expect((await as(server, 'vic')).location).toContain(refused);
+    });
+    expect((await userOf('vic@acme.com'))[0]?.role).toBe('member');
+    const [link] = await db.select().from(invitations).where(eq(invitations.tokenHash, 'vics'));
+    expect(link?.revokedAt).not.toBeNull();
+    // Without a group of admins the realm says nothing of roles: they stay.
+    await db.update(users).set({ role: 'admin' });
+    await withGroups({ AGENTOME_KEYCLOAK_USER_GROUP: '/agentome/users' }, async (server) => {
+      expect((await as(server, 'vic')).location).toContain(refused);
+    });
+    expect((await userOf('vic@acme.com'))[0]?.role).toBe('admin');
+  });
+
+  it('lets nobody into the only admin’s account by its address alone, while there are passwords', async () => {
+    await db.update(users).set({ role: 'member' });
+    const [nia] = await db
+      .insert(users)
+      .values({ name: 'Nia', email: 'nia@acme.com', emailVerified: true, role: 'admin' })
+      .returning();
+    await db.insert(accounts).values({
+      userId: nia?.id ?? '',
+      accountId: nia?.id ?? '',
+      providerId: 'credential',
+      password: 'a hash',
+    });
+    await withGroups(both, async (server) => {
+      expect((await as(server, 'nia')).location).toContain(refused);
+      expect(await keycloakAccountsOf(nia?.id ?? '')).toEqual([]);
+      expect((await userOf('nia@acme.com'))[0]?.role).toBe('admin');
+    });
+    // Without passwords it is their only way in.
+    await withGroups({ ...both, AGENTOME_PASSWORD_SIGN_IN: 'false' }, async (server) => {
+      expect((await as(server, 'nia')).location).toBe('/tasks');
+      expect((await userOf('nia@acme.com'))[0]?.role).toBe('admin');
+    });
+  });
+
+  it('always lets in the only admin who can sign in, and no disabled one', async () => {
+    await db.update(users).set({ role: 'member' });
+    await db.update(users).set({ role: 'admin' }).where(eq(users.email, 'vic@acme.com'));
+    await withGroups(both, async (server) => {
+      expect((await as(server, 'vic')).location).toBe('/tasks');
+      expect((await userOf('vic@acme.com'))[0]?.role).toBe('admin');
+      expect((await as(server, 'una')).location).toContain(refused);
+      await db.update(users).set({ disabledAt: new Date() }).where(eq(users.email, 'vic@acme.com'));
+      expect((await as(server, 'vic')).location).toMatch(/^\/login\?error=/);
+    });
   });
 });

@@ -69,9 +69,9 @@ An agent file is an `.agent.json` file: one exported from Agentome, or one from 
 
 The agent's skills join **Skills** as your own. Where a skill there already has the same text,
 that skill is used as it is. The agent gets the MCP servers you have under the same names. If the
-file names servers you do not have, the dialog lists them before the agent opens: add them in
-**MCP servers** (see [Integrations](integrations.md)), then give them to the agent in its **Tools &
-policies** section.
+file names servers you do not have, the dialog lists them before the agent opens: an admin adds them
+in **MCP servers** (see [Integrations](integrations.md)), then you give them to the agent in its
+**Tools & policies** section.
 
 An older agent file brings only the agent itself, and the dialog says so.
 
@@ -240,11 +240,11 @@ The **Tools & policies** section decides what the agent can reach and what it ma
 
 ### MCP servers
 
-At the top of the section, click **Add an MCP server** and pick one of your servers.
+At the top of the section, click **Add an MCP server** and pick one of the servers you have: the ones
+shared with everyone, and your own. Where you are not signed in to one, **Sign in** stands beside it.
 Its tools join the list below under the server's name. To take a server away, click the cross on its
-chip. The server's secret stays on Agentome and never reaches the computer that runs the agent. You
-add servers in **MCP servers** in the sidebar with **Add an MCP server**; see
-[Integrations](integrations.md).
+chip. The server's secret stays on Agentome and never reaches the computer that runs the agent.
+Admins add servers in **MCP servers** in the sidebar; see [Integrations](integrations.md).
 
 ![An MCP server open: its address, sign-in, who added it and its tools, a line each](img/library-server.jpg)
 

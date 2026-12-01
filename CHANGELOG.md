@@ -6,6 +6,31 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-01
+
+Who may come in and who is an admin can follow the company's Keycloak groups, an admin changes a
+person's role in People, and MCP servers are added by admins. The database does not change.
+
+### Added
+
+- Admin, People: **Make admin** and **Make member** in a person's menu. It applies at once. Nobody changes their own role, so the installation always keeps an admin; a new admin who signs in with a password sets up two-step sign-in before they continue.
+- Sign-in with Keycloak: `AGENTOME_KEYCLOAK_ADMIN_GROUP` names the realm's group whose people are admins, `AGENTOME_KEYCLOAK_USER_GROUP` the group whose people may come in. A group is named by its whole path, such as `/agentome/admins`, and read at each sign-in. Whoever is in neither is refused and gets no account. Without the settings nothing changes.
+- An agent's **Tools & policies** says which of its MCP servers you have not signed in to, with a **Sign in** that comes back to the agent.
+- Adding an MCP server asks **Who can use it**. With OAuth it is everyone until you change it, since each person signs in as themselves; with a token it is you alone.
+
+### Changed
+
+- **MCP servers are added and changed by admins.** Members sign in to the shared ones and give them to their own agents, as before. The servers members added for themselves keep working: their author can check and delete them, and an admin adds them anew to change them. `POST` and `PATCH /api/library/mcp` answer 403 to a member; an OAuth server added through the API without `visibility` is shared with everyone.
+- The guide has the whole setup of Keycloak: the client, the groups, Keycloak alone without passwords, people who have a password already, and what to do when it does not work.
+- A Keycloak sign-in whose ID token cannot be verified by the realm's keys is refused.
+
+### Fixed
+
+- Two admins who disabled each other at the same moment could leave the installation without one.
+- A server seat can be revoked by any admin, not only by whoever connected it. If somebody who connected one has left or is an admin no longer, look in Admin, Computers.
+- An invitation no longer works once whoever made it is not an admin.
+- A check of an MCP server that answered late could bring back the address an admin had changed meanwhile, and people's sign-ins to the new address would have gone to the old one.
+
 ## [0.4.6] - 2026-11-30
 
 An update takes a backup first, and says how to go back. The database does not change, and
@@ -309,7 +334,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.6...HEAD
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.7...HEAD
+[0.4.7]: https://github.com/agentome-ai/agentome/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/agentome-ai/agentome/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/agentome-ai/agentome/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/agentome-ai/agentome/compare/v0.4.3...v0.4.4

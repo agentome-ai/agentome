@@ -543,6 +543,105 @@ describe('a disabled person', () => {
   });
 });
 
+describe('a role', () => {
+  const second = {
+    name: 'Dana Second',
+    email: 'second@example.com',
+    password: 'a second password',
+  };
+  const patch = (cookie: string, id: string, body: object) =>
+    call('PATCH', `/api/users/${id}`, { cookie, body });
+  const roleOf = async (id: string) =>
+    (await db.select({ role: users.role }).from(users).where(eq(users.id, id)))[0]?.role;
+
+  it('is changed by an admin, and at once; an unused invitation of theirs goes with it', async () => {
+    const cookie = await signIn(admin.email, admin.password);
+    const { token } = await invite(cookie);
+    const joined = await call('POST', `/api/invitations/${token}/accept`, { body: second });
+    const { id } = joined.json<{ id: string }>();
+    const theirs = cookieOf(joined);
+    expect((await call('GET', '/api/users', { cookie: theirs })).statusCode).toBe(403);
+
+    expect((await patch(cookie, id, { role: 'admin' })).json()).toMatchObject({ role: 'admin' });
+    // An admin with a password sets the second step up before anything else.
+    expect((await call('GET', '/api/users', { cookie: theirs })).json()).toMatchObject({
+      error: { code: 'two_factor_required' },
+    });
+    const { cookie: asAdmin } = await turnOnSecondStep(theirs, second.email, second.password);
+    expect((await call('GET', '/api/users', { cookie: asAdmin })).statusCode).toBe(200);
+    const way = await invite(asAdmin, { role: 'admin' });
+
+    expect((await patch(cookie, id, { role: 'member' })).json()).toMatchObject({ role: 'member' });
+    expect((await call('GET', '/api/users', { cookie: asAdmin })).statusCode).toBe(403);
+    expect((await call('GET', `/api/invitations/${way.token}`)).json()).toEqual({
+      valid: false,
+      reason: 'revoked',
+    });
+    // The rest of the account is as it was.
+    expect((await call('GET', '/api/me', { cookie: asAdmin })).json()).toMatchObject({
+      email: second.email,
+    });
+  });
+
+  it('is never changed by a member, on oneself, with a personal token or to a third one', async () => {
+    const cookie = await signIn(admin.email, admin.password);
+    const me = (await call('GET', '/api/me', { cookie })).json<{ id: string }>();
+    const bobs = await signIn(member.email, member.password);
+    const bob = (await call('GET', '/api/me', { cookie: bobs })).json<{ id: string }>();
+    expect((await patch(bobs, bob.id, { role: 'admin' })).statusCode).toBe(403);
+    for (const id of [me.id, me.id.toUpperCase()]) {
+      expect((await patch(cookie, id, { role: 'member' })).statusCode).toBe(403);
+    }
+    expect((await patch(cookie, bob.id, { role: 'owner' })).statusCode).toBe(400);
+    expect((await patch(cookie, bob.id, {})).statusCode).toBe(400);
+    const made = await call('POST', '/api/me/tokens', { cookie, body: { name: 'script' } });
+    expect(made.statusCode).toBe(201);
+    const byToken = await app.inject({
+      method: 'PATCH',
+      url: `/api/users/${bob.id}`,
+      headers: { authorization: `Bearer ${made.json<{ token: string }>().token}` },
+      payload: { role: 'admin' },
+    });
+    expect(byToken.statusCode).toBe(403);
+    expect(await roleOf(bob.id)).toBe('member');
+    expect(await roleOf(me.id)).toBe('admin');
+  });
+
+  it('makes nobody by an invitation whose admin lost the role while making it', async () => {
+    const [bob] = await db.select().from(users).where(eq(users.email, member.email));
+    await db.insert(invitations).values({
+      tokenHash: createHash('sha256').update('late-link').digest('hex'),
+      role: 'admin',
+      createdBy: bob?.id ?? '',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const accepted = await call('POST', '/api/invitations/late-link/accept', {
+      body: { name: 'Lee', email: 'late@example.com', password: 'a late long password' },
+    });
+    expect(accepted.json()).toMatchObject({ error: { code: 'invitation_invalid' } });
+    expect(await db.select().from(users).where(eq(users.email, 'late@example.com'))).toEqual([]);
+  });
+
+  it('stays with one of two admins who take it from each other at the same moment', async () => {
+    const first = await signIn(admin.email, admin.password);
+    const me = (await call('GET', '/api/me', { cookie: first })).json<{ id: string }>();
+    const [other] = await db.select().from(users).where(eq(users.email, second.email));
+    if (!other) throw new Error('no second person');
+    for (const body of [{ role: 'member' }, { disabled: true }]) {
+      await db.update(users).set({ role: 'admin', disabledAt: null }).where(eq(users.id, other.id));
+      const theirs = await signIn(second.email, second.password);
+      const answers = await Promise.all([patch(first, other.id, body), patch(theirs, me.id, body)]);
+      const codes = answers.map((answer) => answer.statusCode);
+      // The one who comes second is no longer an admin, or no longer signed in.
+      expect(codes.filter((status) => status === 200)).toHaveLength(1);
+      expect(codes.filter((status) => status === 401 || status === 403)).toHaveLength(1);
+      // Back to one admin, the first, for the tests after this one.
+      await db.update(users).set({ role: 'admin', disabledAt: null }).where(eq(users.id, me.id));
+    }
+    await db.update(users).set({ role: 'member', disabledAt: null }).where(eq(users.id, other.id));
+  });
+});
+
 describe('the account', () => {
   const carol = { name: 'Carol', email: 'carol@example.com', password: 'carol long password' };
   let cookie: string;

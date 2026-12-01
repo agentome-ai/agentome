@@ -41,6 +41,8 @@ in `.env.example`, and the places' (`AGENTOME_PLACE_…`, `AGENTOME_PLACES_MAX`,
 | `AGENTOME_KEYCLOAK_ISSUER`           | Address of the company's Keycloak realm, such as `https://sso.acme.com/realms/acme`; with the next two, the sign-in page offers Sign in with Keycloak; see [Keycloak](#keycloak)                                                                                                                                          | None: no Keycloak                                                              |
 | `AGENTOME_KEYCLOAK_CLIENT_ID`        | Client ID of Agentome's client in that realm                                                                                                                                                                                                                                                                              | None                                                                           |
 | `AGENTOME_KEYCLOAK_CLIENT_SECRET`    | That client's secret                                                                                                                                                                                                                                                                                                      | None                                                                           |
+| `AGENTOME_KEYCLOAK_ADMIN_GROUP`      | The realm's group whose people are admins here, by its path, such as `/agentome/admins`; everyone else who signs in through Keycloak is a member; see [Groups of users and admins](../docs/guide/integrations.md#groups-of-users-and-admins)                                                                              | None: admins are made in Admin → People                                        |
+| `AGENTOME_KEYCLOAK_USER_GROUP`       | The realm's group whose people may come in, by its path, such as `/agentome/users`; the group of admins may too, and nobody else gets an account                                                                                                                                                                          | None: anyone the realm lets in                                                 |
 | `AGENTOME_PASSWORD_SIGN_IN`          | `false` turns password sign-in off: everyone signs in through Keycloak and the second factor its realm asks for; needs the three Keycloak settings; see [Keycloak](#keycloak)                                                                                                                                             | `true`                                                                         |
 | `AGENTOME_UPDATE_CHECK`              | `false` stops Admin from asking GitHub for the latest release; see [Version](#version)                                                                                                                                                                                                                                    | `true`                                                                         |
 | `AGENTOME_COMPUTERS`                 | `false` runs agents only on the server, in places and on the server seat: no computer connects, and one connected earlier takes no run                                                                                                                                                                                    | `true`                                                                         |
@@ -134,75 +136,16 @@ network is the places' too. Leave it `false` when clients reach the server direc
 
 ## Keycloak
 
-People can sign in with the company's Keycloak beside their passwords. Keycloak
-sign-in is part of Enterprise: it works while a license key holds and in its 14 days of
-grace; without one the server logs a warning at start and people sign in with their passwords.
-Apply the key in Admin → License first. Then:
+How to set it up, the groups of users and admins, and what to do when it does not work:
+[Sign-in with Keycloak](../docs/guide/integrations.md#sign-in-with-keycloak). It is part of
+Enterprise, so a license key goes first.
 
-1. In the realm, create an OpenID Connect client for Agentome:
-
-   - client authentication on (a confidential client), standard flow only;
-   - valid redirect URI `<AGENTOME_PUBLIC_URL>/api/auth/callback/keycloak`;
-   - the default scopes `openid`, `profile` and `email`.
-
-2. Give the server the three settings, all or none.
-
-   With Docker Compose, in `.env`, then `docker compose up -d`, which makes the server anew with
-   them; `docker compose restart` does not read `.env` again:
-
-   ```text
-   AGENTOME_KEYCLOAK_ISSUER=https://sso.acme.com/realms/acme
-   AGENTOME_KEYCLOAK_CLIENT_ID=agentome
-   AGENTOME_KEYCLOAK_CLIENT_SECRET=<the client's secret>
-   ```
-
-   The `compose.yaml` of 0.4.4 and earlier does not pass them on. There, add them to
-   `compose.local.yaml` too ([Configuring](OPERATIONS.md#configuring)); after an update to a
-   later release these lines may go:
-
-   ```yaml
-   services:
-     app:
-       environment:
-         AGENTOME_KEYCLOAK_ISSUER: ${AGENTOME_KEYCLOAK_ISSUER:-}
-         AGENTOME_KEYCLOAK_CLIENT_ID: ${AGENTOME_KEYCLOAK_CLIENT_ID:-}
-         AGENTOME_KEYCLOAK_CLIENT_SECRET: ${AGENTOME_KEYCLOAK_CLIENT_SECRET:-}
-         AGENTOME_PASSWORD_SIGN_IN: ${AGENTOME_PASSWORD_SIGN_IN:-}
-   ```
-
-   On Kubernetes, add the issuer and the client ID to the settings in `kustomization.yaml`
-   (`- AGENTOME_KEYCLOAK_ISSUER=https://…`), and the client's secret to the Secret `agentome`:
-
-   ```sh
-   kubectl -n agentome patch secret agentome --type merge \
-     -p '{"stringData": {"AGENTOME_KEYCLOAK_CLIENT_SECRET": "<the client secret>"}}'
-   kubectl apply -k deploy/kubernetes
-   kubectl -n agentome rollout restart deploy/agentome
-   ```
-
-3. Open the sign-in page: it offers **Sign in with Keycloak**. Without the button, no license key
-   holds or the settings did not reach the server:
-   `docker compose exec app printenv AGENTOME_KEYCLOAK_ISSUER` prints the issuer when they did.
-
-The server itself calls the issuer's address, so it must resolve and answer from the container.
-For a certificate of the company's own authority, see
-[A company certificate authority](OPERATIONS.md#a-company-certificate-authority).
-
-Anyone the realm lets in gets an account on the first sign-in, as a member; who may come in is the realm's to say, and admins
-are made in Admin → People. A disabled person stays out. Sign-in with a password stays, so an
-admin still gets in when Keycloak is down.
-
-To have everyone sign in through Keycloak, with the second factor the realm asks for (an OTP or
-WebAuthn in its Authentication flows), set `AGENTOME_PASSWORD_SIGN_IN=false` the same way. Do it
-once each admin has signed in with Keycloak at least once, so their accounts are joined: from then
-on the server takes no password, the sign-in page offers Keycloak alone, and invitations are not
-made or accepted, since people join through the realm. When Keycloak is down, or the license
-that covers it lapses, set it back to `true` the same way to let admins in with their passwords.
-
-A Keycloak sign-in joins an account that has the same email only when both sides vouch for the
-address: Keycloak marks it verified, and here it is the first admin's or one an invitation was
-made out to. An account made from an open
-invitation, or whose owner changed its email, keeps its password only, and its owner is told so.
+`AGENTOME_KEYCLOAK_ISSUER`, `AGENTOME_KEYCLOAK_CLIENT_ID` and `AGENTOME_KEYCLOAK_CLIENT_SECRET` are set
+all or none; the two groups and `AGENTOME_PASSWORD_SIGN_IN=false` need them. With Docker Compose they
+go into `.env`, then `docker compose up -d`. A `compose.yaml` from before 0.4.5 passes none of them on
+to the server, and one from before 0.4.7 not the groups: update it, or name the missing ones under
+`environment` of `app` in `compose.local.yaml` ([Configuring](OPERATIONS.md#configuring)), as
+`AGENTOME_KEYCLOAK_ADMIN_GROUP: ${AGENTOME_KEYCLOAK_ADMIN_GROUP:-}`.
 
 ## Database
 

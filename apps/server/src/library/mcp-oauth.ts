@@ -126,7 +126,10 @@ export async function beginSignIn(
       .set({
         spec: sql`jsonb_set(${catalogItems.spec}, '{oauth}', ${JSON.stringify({ client: sealed })}::jsonb)`,
       })
-      .where(eq(catalogItems.id, server.id));
+      // Moved to another address meanwhile, the client is not that one's.
+      .where(
+        and(eq(catalogItems.id, server.id), sql`${catalogItems.spec}->>'url' = ${server.url}`),
+      );
   }
   const state = randomBytes(32).toString('base64url');
   const { authorizationUrl, codeVerifier } = await startAuthorization(info.url, {

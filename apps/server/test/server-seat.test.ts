@@ -242,6 +242,35 @@ describe('server seats', () => {
     expect((await pair(adminCookie, 'api-server')).statusCode).toBe(201);
   });
 
+  it('are revoked by any admin, also when whoever connected one is an admin no longer', async () => {
+    const pairedBy = async (cookie: string, kind: string) =>
+      (await pair(cookie, kind)).json<{ seatId: string; token: string }>();
+    const ask = (method: 'DELETE' | 'POST', url: string, cookie: string) =>
+      app.inject({ method, url, headers: { cookie } });
+    // Connected by the member while they were an admin.
+    const theirs = await pairedBy(adminCookie, 'api-server');
+    await db.update(seats).set({ ownerUserId: memberId }).where(eq(seats.id, theirs.seatId));
+    const company = await pairedBy(adminCookie, 'api-server');
+    const computer = await pairedBy(memberCookie, 'subscription-laptop');
+    // A member, also one who connected seats once, has no say over the company's others.
+    const url = (seat: { seatId: string }) => `/api/seats/${seat.seatId}`;
+    expect((await ask('DELETE', url(company), memberCookie)).statusCode).toBe(404);
+    expect((await ask('POST', `${url(company)}/remove`, memberCookie)).statusCode).toBe(404);
+    // A person's own computer stays theirs.
+    expect((await ask('DELETE', url(computer), adminCookie)).statusCode).toBe(404);
+
+    expect((await claim(theirs.token)).statusCode).not.toBe(401);
+    expect((await ask('DELETE', url(theirs), adminCookie)).statusCode).toBe(204);
+    expect((await claim(theirs.token)).statusCode).toBe(401);
+    expect((await ask('POST', `${url(theirs)}/remove`, adminCookie)).statusCode).toBe(204);
+    for (const [seat, cookie] of [
+      [company, adminCookie],
+      [computer, memberCookie],
+    ] as const) {
+      expect((await ask('DELETE', url(seat), cookie)).statusCode).toBe(204);
+    }
+  });
+
   it('take server agents of anyone, with the relay and without a shell; computers never do', async () => {
     const server = (await pair(adminCookie, 'api-server')).json<{ token: string }>();
     const laptop = (await pair(memberCookie, 'subscription-laptop')).json<{ token: string }>();

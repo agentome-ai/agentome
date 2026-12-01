@@ -117,11 +117,12 @@ export function ImportAgentDialog() {
             <>
               <D.DialogDescription>
                 It uses MCP servers you don't have yet:{' '}
-                <span className="text-ink">{done.missingServers.join(', ')}</span>. Add them in{' '}
+                <span className="text-ink">{done.missingServers.join(', ')}</span>. An admin adds
+                them in{' '}
                 <Link to="/mcp-servers" className="underline underline-offset-2">
                   MCP servers
                 </Link>
-                , then give them to the agent in its Tools &amp; policies.
+                , then you give them to the agent in its Tools &amp; policies.
               </D.DialogDescription>
               <D.DialogFooter>
                 <Button variant="primary" onClick={() => navigate(`/agents/${done.agent.id}`)}>

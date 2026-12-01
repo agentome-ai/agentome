@@ -4,7 +4,6 @@ import {
   type Db,
   eq,
   inArray,
-  invitations,
   isNull,
   runs,
   seats,
@@ -18,6 +17,7 @@ import { z } from 'zod';
 import { transferAgentsOf } from '../agents/ownership.js';
 import { browserOnly, hasPassword } from '../auth.js';
 import { AppError, postgresCode } from '../errors.js';
+import { lockAdmins, revokeInvitationsOf } from '../roles.js';
 import { requestStop } from '../runs/service.js';
 import { Name } from './validators.js';
 
@@ -254,34 +254,49 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
     {
       onRequest: app.requireAdmin,
       schema: {
-        summary: 'Disables or enables a person; disabling signs them out everywhere',
+        summary:
+          'Disables or enables a person, or changes their role; disabling signs them out everywhere',
         params: z.object({ id: z.uuid() }),
-        body: z.object({ disabled: z.boolean() }),
+        body: z
+          .object({ disabled: z.boolean().optional(), role: Role.optional() })
+          .refine(({ disabled, role }) => disabled !== undefined || role !== undefined, {
+            error: 'Name what to change: disabled or role',
+          }),
         response: { 200: Person },
       },
     },
     async (request) => {
       // PostgreSQL reads a uuid in either case; the comparison below must too.
       const id = request.params.id.toLowerCase();
+      const { disabled, role } = request.body;
+      // A role outlives the personal token that would give it.
+      if (role !== undefined) browserOnly(request);
       // So that an installation always keeps an admin who can sign in.
       if (id === request.user.id) {
-        throw new AppError('forbidden', "You can't disable your own account");
+        throw new AppError(
+          'forbidden',
+          role !== undefined
+            ? "You can't change your own role"
+            : "You can't disable your own account",
+        );
       }
-      const disabled = request.body.disabled;
       const person = await db.transaction(async (tx) => {
+        // Read again under the lock: the other admin may have taken this one's role meanwhile.
+        if (!(await lockAdmins(tx)).includes(request.user.id)) {
+          throw new AppError('forbidden', 'Only admins can do this');
+        }
         const [row] = await tx
           .update(users)
-          .set({ disabledAt: disabled ? new Date() : null })
+          .set({
+            // A column left undefined keeps its value.
+            role,
+            disabledAt: disabled === undefined ? undefined : disabled ? new Date() : null,
+          })
           .where(eq(users.id, id))
           .returning();
+        if (row && (disabled || role === 'member')) await revokeInvitationsOf(tx, id);
         if (row && disabled) {
           await tx.delete(sessions).where(eq(sessions.userId, id));
-          // Their invitations stop working too: a departing admin keeps no way back in.
-          const pending = and(isNull(invitations.acceptedAt), isNull(invitations.revokedAt));
-          await tx
-            .update(invitations)
-            .set({ revokedAt: new Date() })
-            .where(and(eq(invitations.createdBy, id), pending));
           // A run on their computer stops, and its tokens with it: the computer of someone
           // who left must not go on calling tools or pushing.
           const theirs = tx.select({ id: seats.id }).from(seats).where(eq(seats.ownerUserId, id));
@@ -290,6 +305,9 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
         return row;
       });
       if (!person) throw new AppError('not_found', 'There is no such person');
+      if (role !== undefined) {
+        request.log.info({ userId: id, role, by: request.user.id }, 'A role was changed');
+      }
       return toPerson(person);
     },
   );

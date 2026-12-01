@@ -230,6 +230,18 @@ export const invitationRoutes: FastifyPluginAsyncZod<{
       const user = await db.transaction(async (tx) => {
         // Locked, so that the same link cannot create two accounts at once.
         const row = usableFor(email, (await find(tx).for('update'))[0]);
+        // Made while its admin was losing the role, it missed the revocation that came with it.
+        const [inviter] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(
+            and(eq(users.id, row.createdBy), eq(users.role, 'admin'), isNull(users.disabledAt)),
+          );
+        if (!inviter) {
+          throw new AppError('invitation_invalid', unavailableMessage.revoked, {
+            reason: 'revoked',
+          });
+        }
         const created = await insertUser(tx, {
           name,
           email,

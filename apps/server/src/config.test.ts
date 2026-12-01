@@ -440,6 +440,29 @@ describe('sign-in with Keycloak', () => {
     });
   });
 
+  it('takes the group of admins by its path, with Keycloak only', () => {
+    const keycloak = {
+      AGENTOME_KEYCLOAK_ISSUER: 'https://sso.acme.com/realms/acme',
+      AGENTOME_KEYCLOAK_CLIENT_ID: 'agentome',
+      AGENTOME_KEYCLOAK_CLIENT_SECRET: 'secret',
+    };
+    const group = (value: string) =>
+      load({ ...keycloak, AGENTOME_KEYCLOAK_ADMIN_GROUP: value })?.adminGroup;
+    expect(group(' /agentome/admins ')).toBe('/agentome/admins');
+    expect(group('')).toBeUndefined();
+    for (const value of ['admins', 'agentome/admins', '/', '/agentome/']) {
+      expect(() => group(value)).toThrow(/path of the group from the root/);
+    }
+    expect(() => load({ AGENTOME_KEYCLOAK_ADMIN_GROUP: '/admins' })).toThrow(/need Keycloak/);
+    expect(() => load({ AGENTOME_KEYCLOAK_USER_GROUP: '/users' })).toThrow(/need Keycloak/);
+    expect(() => load({ ...keycloak, AGENTOME_KEYCLOAK_USER_GROUP: 'users' })).toThrow(
+      /path of the group from the root/,
+    );
+    expect(load({ ...keycloak, AGENTOME_KEYCLOAK_USER_GROUP: '/agentome/users' })?.userGroup).toBe(
+      '/agentome/users',
+    );
+  });
+
   it('needs all three settings', () => {
     expect(() => load({ AGENTOME_KEYCLOAK_ISSUER: 'https://sso.acme.com/realms/acme' })).toThrow(
       /go together/,

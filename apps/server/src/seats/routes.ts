@@ -10,7 +10,7 @@ import {
   users,
 } from '@agentome/db';
 import { SeatKind } from '@agentome/shared';
-import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -415,14 +415,19 @@ export const seatRoutes: FastifyPluginAsyncZod<{
 
   app.delete(
     '/api/seats/:id',
-    { schema: { summary: 'Revokes a seat and stops its run', params: IdParams } },
+    {
+      schema: {
+        summary: 'Revokes a seat and stops its run: one’s own, or a server seat by any admin',
+        params: IdParams,
+      },
+    },
     async (request, reply) => {
       const user = await requireUser(db, request);
       const revoked = await db.transaction(async (tx) => {
         const [seat] = await tx
           .update(seats)
           .set({ status: 'revoked' })
-          .where(and(eq(seats.id, request.params.id), eq(seats.ownerUserId, user.id)))
+          .where(and(eq(seats.id, request.params.id), revocableBy(request.user)))
           .returning({ id: seats.id, kind: seats.kind });
         if (!seat) throw new AppError('not_found', 'Seat not found');
         // A cancel rather than a cut: the run token still reaches finish, so the seat can
@@ -453,16 +458,12 @@ export const seatRoutes: FastifyPluginAsyncZod<{
       },
     },
     async (request, reply) => {
-      const user = await requireUser(db, request);
+      await requireUser(db, request);
       const [seat] = await db
         .select({ id: seats.id, status: seats.status })
         .from(seats)
         .where(
-          and(
-            eq(seats.id, request.params.id),
-            eq(seats.ownerUserId, user.id),
-            isNull(seats.removedAt),
-          ),
+          and(eq(seats.id, request.params.id), revocableBy(request.user), isNull(seats.removedAt)),
         );
       if (!seat) throw new AppError('not_found', 'Seat not found');
       if (seat.status !== 'revoked') {
@@ -476,6 +477,15 @@ export const seatRoutes: FastifyPluginAsyncZod<{
     },
   );
 };
+
+/**
+ * The seats a person may revoke: their own, and for an admin the company's server seats, which
+ * take anyone's runs: the one who connected it may have left, or be an admin no longer.
+ */
+const revocableBy = (user: { id: string; role: 'admin' | 'member' }) =>
+  user.role === 'admin'
+    ? or(eq(seats.ownerUserId, user.id), eq(seats.kind, 'api-server'))
+    : eq(seats.ownerUserId, user.id);
 
 /** The seat behind a seat token; refreshes last_seen_at. */
 async function requireSeat(db: Db, request: FastifyRequest) {

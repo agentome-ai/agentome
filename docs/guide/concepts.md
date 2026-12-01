@@ -198,9 +198,10 @@ section. Each change to a skill is saved as a new version.
 
 What agents can be given beyond their instructions.
 
-**Skills** and **MCP servers** each have a page in the sidebar. What you add is yours alone until an admin
-shares it with everyone; then everyone can give it to their agents. Some skills come with Agentome.
-An MCP server can sign each person in with OAuth. You give an agent MCP servers in
+**Skills** and **MCP servers** each have a page in the sidebar. A skill you add is yours alone until
+an admin shares it with everyone; then everyone can give it to their agents. Some skills come with
+Agentome. Admins add MCP servers, for everyone or for themselves. An MCP server can sign each person
+in with OAuth. You give an agent MCP servers in
 its **Tools & policies**, and each of their tools gets a policy like any other. See
 [Integrations](integrations.md).
 
