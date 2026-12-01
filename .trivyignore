@@ -4,3 +4,8 @@
 #
 #   # libfoo in the seat image's .NET SDK: fixed upstream on 1 Dec, our base image takes it then.
 #   CVE-2026-00000 exp:2026-12-15
+
+# cross-spawn in the npm of the seat image's Node: command injection on Windows alone, and the image
+# is Linux. npm 10 has no release without it yet; the base image takes one then. The server's own is
+# 7.1.2, which has the fix.
+CVE-2026-137199 exp:2026-12-15

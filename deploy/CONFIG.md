@@ -143,7 +143,7 @@ Enterprise, so a license key goes first.
 `AGENTOME_KEYCLOAK_ISSUER`, `AGENTOME_KEYCLOAK_CLIENT_ID` and `AGENTOME_KEYCLOAK_CLIENT_SECRET` are set
 all or none; the two groups and `AGENTOME_PASSWORD_SIGN_IN=false` need them. With Docker Compose they
 go into `.env`, then `docker compose up -d`. A `compose.yaml` from before 0.4.5 passes none of them on
-to the server, and one from before 0.4.7 not the groups: update it, or name the missing ones under
+to the server, and one from before 0.4.8 not the groups: update it, or name the missing ones under
 `environment` of `app` in `compose.local.yaml` ([Configuring](OPERATIONS.md#configuring)), as
 `AGENTOME_KEYCLOAK_ADMIN_GROUP: ${AGENTOME_KEYCLOAK_ADMIN_GROUP:-}`.
 

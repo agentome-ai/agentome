@@ -125,7 +125,7 @@ describe('deploy/install.sh', () => {
       runtimes: 'runc runsc runsc-docker ',
     });
     expect(done.code, done.out).toBe(0);
-    expect(value(done.env, 'AGENTOME_VERSION')).toBe('0.4.7');
+    expect(value(done.env, 'AGENTOME_VERSION')).toBe('0.4.8');
     expect(value(done.env, 'AGENTOME_PROXY_HOST')).toBe('agentome.example.com');
     expect(value(done.env, 'AGENTOME_PUBLIC_URL')).toBe('https://agentome.example.com');
     expect(value(done.env, 'COMPOSE_PROFILES')).toBe('proxy,places');
@@ -185,7 +185,7 @@ describe('deploy/install.sh', () => {
     expect(calls.indexOf('agentome backup')).toBeLessThan(calls.indexOf('curl base/compose.yaml'));
     expect(again.out).toContain('Agentome 0.9.9 is running at https://agentome.example.com');
     expect(again.out).toContain(join('agentome', 'backups', made ?? ''));
-    expect(again.out).toContain('To go back: agentome update --version 0.4.7');
+    expect(again.out).toContain('To go back: agentome update --version 0.4.8');
     expect(again.out).not.toContain('/setup');
     expect(again.out).not.toContain('CODE-1234');
   });
@@ -195,7 +195,7 @@ describe('deploy/install.sh', () => {
     const refused = install(['--version', '0.9.9'], { volume: true, backup: 'exit 1' });
     expect(refused.code).toBe(1);
     expect(refused.out).toContain('nothing was updated');
-    expect(value(refused.env, 'AGENTOME_VERSION')).toBe('0.4.7');
+    expect(value(refused.env, 'AGENTOME_VERSION')).toBe('0.4.8');
     expect(readdirSync(join(root, 'agentome', 'backups'))).toEqual([]);
     const told = install(['--version', '0.9.9', '--no-backup'], { volume: true, backup: 'exit 1' });
     expect(told.code, told.out).toBe(0);
@@ -281,7 +281,7 @@ describe('deploy/install.sh', () => {
       });
     const status = run('status');
     expect(status.status, status.stderr).toBe(0);
-    expect(status.stdout).toContain('Version: 0.4.7');
+    expect(status.stdout).toContain('Version: 0.4.8');
     expect(status.stdout).toContain('Address: https://agentome.example.com');
     expect(run('setup-code').stdout).toContain('CODE-1234');
     // A backup lands where the admin is, not in the server's folder, and only they may read it.

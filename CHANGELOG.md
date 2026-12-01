@@ -6,10 +6,12 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
-## [0.4.7] - 2026-12-01
+## [0.4.8] - 2026-12-01
 
 Who may come in and who is an admin can follow the company's Keycloak groups, an admin changes a
-person's role in People, and MCP servers are added by admins. The database does not change.
+person's role in People, and MCP servers are added by admins. The database does not change. There is
+no 0.4.7: it was tagged and not published, because a vulnerability of a dependency became known that
+day.
 
 ### Added
 
@@ -30,6 +32,10 @@ person's role in People, and MCP servers are added by admins. The database does 
 - A server seat can be revoked by any admin, not only by whoever connected it. If somebody who connected one has left or is an admin no longer, look in Admin, Computers.
 - An invitation no longer works once whoever made it is not an admin.
 - A check of an MCP server that answered late could bring back the address an admin had changed meanwhile, and people's sign-ins to the new address would have gone to the old one.
+
+### Security
+
+- cross-spawn 7.1.2 in the server (CVE-2026-137199, command injection on Windows). Agentome's images are Linux, where it does not work, and the server starts nothing through it. The npm in the seat image brings an affected copy too, until npm has one without it.
 
 ## [0.4.6] - 2026-11-30
 
@@ -334,8 +340,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.7...HEAD
-[0.4.7]: https://github.com/agentome-ai/agentome/compare/v0.4.6...v0.4.7
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.8...HEAD
+[0.4.8]: https://github.com/agentome-ai/agentome/compare/v0.4.6...v0.4.8
 [0.4.6]: https://github.com/agentome-ai/agentome/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/agentome-ai/agentome/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/agentome-ai/agentome/compare/v0.4.3...v0.4.4
