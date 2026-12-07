@@ -3,8 +3,8 @@
 This page explains where an agent's runs happen: in a person's own place, a container on the
 company's server, under their subscription; on a person's computer; or by itself on the server with
 an API key. It shows how to make your place, how to connect a computer, what the list in
-**Admin → Computers** tells you, how to keep the worker up to date, and how to start the server
-seat.
+**Computers** (in the menu under your name) tells you, how to keep the worker up to date, and how to
+start the server seat.
 
 ## Three places to run
 
@@ -91,7 +91,8 @@ an admin to add it to the project. More on how runs are kept apart in [Security]
 Every person connects their own computer. The runs of your agents go only to your computers.
 
 1. Make sure Claude Code is installed and signed in: run `claude` in a terminal.
-2. In Agentome, open **Admin → Computers**.
+2. In Agentome, open the menu under your name and select **Computers**. An admin also finds it in
+   **Admin → Computers**.
 3. Click **Connect a computer**. With no computer connected yet, the button is in the middle of the
    page; otherwise it is at the top right.
 4. The dialog says: "Run this command in a terminal on the computer you want to connect. It needs
@@ -148,7 +149,7 @@ person's home folder or reach any host but Agentome's; on Windows it reads what 
 and reaches any address the computer reaches. So a Windows computer takes no runs until an admin
 allows it:
 
-1. The row in **Admin → Computers** says **Waiting for an admin**, and the runs of its agents wait
+1. The row in **Computers** says **Waiting for an admin**, and the runs of its agents wait
    in the queue.
 2. An admin opens the row's menu and chooses **Allow runs without a sandbox**. The dialog says what
    the agent's commands can reach; **Allow runs** lets the computer take runs.
@@ -190,7 +191,8 @@ so ("not signed in, so its runs wait"), and when nobody has used the computer fo
 
 ## The Computers list
 
-**Admin → Computers** lists your computers. An admin sees every computer and seat. The page says:
+**Computers**, in the menu under your name, lists your computers. An admin sees every computer and
+seat, and also opens the page from **Admin → Computers**. The page says:
 "The computers that run your agents. A computer takes runs only while you are signed in to it and
 using it."
 
@@ -251,7 +253,7 @@ name.
 ## Update the worker
 
 A connected computer keeps the worker it downloaded on the day it was connected. After the server is
-updated, **Admin → Computers** shows **Worker out of date** on every computer whose worker is a
+updated, **Computers** shows **Worker out of date** on every computer whose worker is a
 different build from the one the server now hands out.
 
 1. Wait until the computer has no run in progress.
@@ -324,7 +326,7 @@ To keep a run's folder for troubleshooting, set `AGENTOME_WORKER_KEEP_WORKSPACES
 [CONFIG.md](../../deploy/CONFIG.md#worker).
 
 To stop the worker, run `~/.agentome/bin/agentome-worker uninstall-service`, which first cancels and
-finishes a run in progress; to disconnect the computer, also revoke it in **Admin → Computers**.
+finishes a run in progress; to disconnect the computer, also revoke it in **Computers**.
 
 ## The server seat
 

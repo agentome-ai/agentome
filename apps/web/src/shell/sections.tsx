@@ -8,8 +8,17 @@ export type Section = {
   icon: Icon.LucideIcon;
   /** The heading of the group this section opens in the sidebar: work above, the people below. */
   group?: string;
+  /** Shown to an admin only: the server refuses everyone else, so a member never sees it. */
+  adminOnly?: boolean;
   empty: { title: string; text: string };
 };
+
+/** The sections a person sees: an admin's own ones only to an admin. */
+export const sectionsFor = (sections: Section[], admin: boolean) =>
+  sections.filter((section) => admin || !section.adminOnly);
+
+/** A member's one admin page: they connect their own computer there. */
+export const computersPath = '/admin/computers';
 
 // Below 768 px the sidebar is a tab bar at the thumb: the pages a push opens and the ones used
 // on the go. More opens the rest as a screen of its own (/more), as an app's More tab does.
@@ -110,6 +119,7 @@ export const footerSections: Section[] = [
     path: '/admin',
     label: 'Admin',
     icon: Icon.SlidersHorizontal,
+    adminOnly: true,
     empty: {
       title: 'Nothing set up yet',
       text: 'Invite people, connect computers and add code hosts for the whole company here.',

@@ -18,6 +18,10 @@ happens on the **Admin** page; the rest is a command on the server.
 
 Open **Admin** in the sidebar. Its pages are in three groups.
 
+Only admins see **Admin**, in the sidebar and in ⌘K. A member who opens the address of one of its
+pages lands on the Dashboard. The one page a member uses, **Computers**, is in the menu under their
+name.
+
 ![The Admin page: Access with People, Computers, Connections and Models; Installation with License and Version; Troubleshooting with Logs.](img/admin.jpg)
 
 | Group           | Page            | What it is for                                                           |
@@ -42,7 +46,7 @@ invitations that are not used yet.
 
 There are two roles:
 
-- **Member**: works with agents, tasks and projects.
+- **Member**: works with agents, tasks and projects, and connects their own computers.
 - **Admin**: also manages people and settings in Admin.
 
 ### Invite someone

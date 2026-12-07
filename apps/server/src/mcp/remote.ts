@@ -127,6 +127,11 @@ export const guardedFetch: FetchLike = async (url, init) => {
   return response;
 };
 
+// Node's codes for a certificate signed by an authority it does not know: most often a company's
+// own root, which the image lacks (OPERATIONS, A company certificate authority).
+const untrusted =
+  /^(SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_GET_ISSUER_CERT(_LOCALLY)?|UNABLE_TO_VERIFY_LEAF_SIGNATURE|CERT_UNTRUSTED)$/;
+
 /**
  * How a server failed, never what it said: anyone may name any address, and the body of a
  * service on the company network that is not an MCP server is not theirs to read. A real MCP
@@ -141,6 +146,11 @@ export function failureOf(error: unknown): string {
   }
   const cause = error instanceof Error ? error.cause : undefined;
   const code = cause instanceof Error && 'code' in cause ? String(cause.code) : '';
+  if (untrusted.test(code)) {
+    return `its certificate is signed by an authority this server does not trust (${code}): an admin adds the company's root certificate with NODE_EXTRA_CA_CERTS`;
+  }
+  // Expired, for another name, revoked: the certificate itself is wrong, not who signed it.
+  if (/^(CERT_|ERR_TLS_)[A-Z_]+$/.test(code)) return `its certificate was refused (${code})`;
   return /^E[A-Z_]+$/.test(code) ? `no connection (${code})` : 'no answer it could read';
 }
 

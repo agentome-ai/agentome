@@ -1,6 +1,6 @@
 import { LucideProvider } from 'lucide-react';
 import { lazy, Suspense, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import { AdminPage } from './admin/admin-page';
 import { ConnectionsPage } from './admin/connections-page';
 import { LicensePage } from './admin/license-page';
@@ -23,7 +23,7 @@ import { AccountPage } from './settings/account-page';
 import { ApiTokensPage } from './settings/api-tokens-page';
 import { NotificationsPage } from './settings/notifications-page';
 import { RunsPage } from './runs/runs-page';
-import { SessionShell } from './session';
+import { SessionShell, useMe } from './session';
 import { frame, PageHeader } from './shell/page-header';
 import { ServersPage } from './library/servers-page';
 import { SkillsPage } from './library/skills-page';
@@ -50,10 +50,23 @@ const RunPage = lazy(() =>
   ),
 );
 
+/**
+ * The pages only an admin uses: a member who follows a link to one lands on the dashboard. The
+ * server refuses them the data anyway; this spares them a page that can only say so.
+ */
+function AdminOnly({ children }: { children?: ReactNode }) {
+  if (useMe().role !== 'admin') return <Navigate to="/" replace />;
+  return children ?? <Outlet />;
+}
+
 // Sections that have a page of their own; the others show their empty state.
 const pages: Record<string, ReactNode> = {
   '/': <DashboardPage />,
-  '/admin': <AdminPage />,
+  '/admin': (
+    <AdminOnly>
+      <AdminPage />
+    </AdminOnly>
+  ),
   '/approvals': <ApprovalsPage />,
   '/agents': <AgentsPage />,
   '/tasks': <TasksPage />,
@@ -90,16 +103,19 @@ export function App() {
             <Route path="/agents/:id" element={<AgentEditorPage />} />
             <Route path="/tasks/:id" element={<TaskPage />} />
             <Route path="/teams/:id" element={<TeamPage />} />
-            <Route path="/admin/people" element={<PeoplePage />} />
             <Route path="/admin/computers" element={<SeatsPage />} />
             {/* The page's earlier name: old links still land on it. */}
             <Route path="/admin/seats" element={<Navigate to="/admin/computers" replace />} />
             <Route path="/library" element={<LibraryMoved />} />
-            <Route path="/admin/connections" element={<ConnectionsPage />} />
-            <Route path="/admin/models" element={<ModelsPage />} />
-            <Route path="/admin/license" element={<LicensePage />} />
-            <Route path="/admin/logs" element={<LogsPage />} />
-            <Route path="/admin/logs/traces/:id" element={<TracePage />} />
+            {/* Computers stays open: a member connects their own computer there. */}
+            <Route element={<AdminOnly />}>
+              <Route path="/admin/people" element={<PeoplePage />} />
+              <Route path="/admin/connections" element={<ConnectionsPage />} />
+              <Route path="/admin/models" element={<ModelsPage />} />
+              <Route path="/admin/license" element={<LicensePage />} />
+              <Route path="/admin/logs" element={<LogsPage />} />
+              <Route path="/admin/logs/traces/:id" element={<TracePage />} />
+            </Route>
             <Route path="/projects/:id" element={<ProjectPage />} />
             <Route
               path="/runs/:id"

@@ -123,8 +123,9 @@ An agent needs somewhere to run. Choose one:
    `AGENTOME_PLACE_LAUNCHER_URL=http://place-launcher:8080` in `.env` and run
    `docker compose --profile places up -d`. On Kubernetes, take the `places` component of
    `deploy/kubernetes`. More in [Places on the server](../../deploy/OPERATIONS.md#places-on-the-server).
-2. In Agentome, open **Admin → Computers**. Under **Your place on the server**, click
-   **Make my place**. It takes a minute the first time, while the place installs Claude Code.
+2. In Agentome, open the menu under your name and select **Computers**. Under **Your place on the
+   server**, click **Make my place**. It takes a minute the first time, while the place installs
+   Claude Code.
 3. Click **Open terminal**. In the terminal, run `claude` and sign in with your Claude subscription:
    open the link it shows in your browser, then paste the code back. For Codex, run
    `codex login --device-auth` and enter its code in your browser.
@@ -135,7 +136,8 @@ An agent needs somewhere to run. Choose one:
 1. On the computer you want to connect, check that Claude Code is installed and signed in: run
    `claude`, and sign in with your Claude subscription if it asks. Node.js 20 or later must be
    installed too (`node -v`).
-2. In Agentome, open **Admin → Computers** and click **Connect a computer**.
+2. In Agentome, open the menu under your name, select **Computers** and click **Connect a
+   computer**.
 3. The dialog shows a one-time code and a command. Click **Copy command**. The code works once, for
    ten minutes; the dialog says until when.
 4. Paste the command into a terminal on your computer and run it. It looks like this:

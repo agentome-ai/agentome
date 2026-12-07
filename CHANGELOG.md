@@ -6,6 +6,25 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-07
+
+Admin is for admins only, and adding an MCP server says why it could not be reached. The database
+does not change.
+
+### Added
+
+- Release notes: each release on GitHub carries its section of this changelog, and the documentation has a Release notes page made from the same file.
+
+### Changed
+
+- **Admin is shown to admins only.** A member no longer sees it in the sidebar, in ⌘K or on a phone's More, and an address of Admin, People, Connections, Models, License or Logs takes them to the Dashboard. The server refused them these pages' data before as well.
+- **Computers** is in the menu under your name, and on a phone's More, for everyone: a member connects their computer or makes their place there. An admin finds it in Admin too.
+
+### Fixed
+
+- Adding an MCP server with **OAuth in the browser** said "does not publish how to sign in to it" when Agentome could not reach the server at all. It now says it could not be reached, and why. A certificate signed by an authority the server does not know, such as a company's own, is named as such, with a token too, and the message points to the company's root certificate through `NODE_EXTRA_CA_CERTS` (OPERATIONS.md, A company certificate authority).
+- The image builds again: the base image moved to an Alpine without the PostgreSQL 16 client that backups use, so the image now takes Alpine 3.22.
+
 ## [0.4.8] - 2026-12-01
 
 Who may come in and who is an admin can follow the company's Keycloak groups, an admin changes a
@@ -340,7 +359,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.8...HEAD
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.9...HEAD
+[0.4.9]: https://github.com/agentome-ai/agentome/compare/v0.4.8...v0.4.9
 [0.4.8]: https://github.com/agentome-ai/agentome/compare/v0.4.6...v0.4.8
 [0.4.6]: https://github.com/agentome-ai/agentome/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/agentome-ai/agentome/compare/v0.4.4...v0.4.5

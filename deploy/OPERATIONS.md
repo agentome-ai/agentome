@@ -1163,7 +1163,7 @@ volume, then the server starts again:
 ```sh
 kubectl -n agentome scale deploy/agentome --replicas=0
 kubectl -n agentome run agentome-restore --rm -i --restart=Never \
-  --image=docker.io/agentome/agentome:0.4.8 --override-type=strategic --overrides='
+  --image=docker.io/agentome/agentome:0.4.9 --override-type=strategic --overrides='
 {"spec": {"securityContext": {"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000,
     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
   "containers": [{"name": "agentome-restore", "envFrom": [{"secretRef": {"name": "agentome"}}],
@@ -1199,6 +1199,7 @@ its own means instead; the secret key is what the server adds to it.
 | `agentome backup: the archive goes to stdout`                                     | The command needs `-T` and a redirect: `docker compose exec -T app agentome backup > file.tar.gz`.                       |
 | `agentome restore: the archive has no db.dump`                                    | The file is not a backup made by `agentome backup`.                                                                      |
 | `self-signed certificate in certificate chain` from an MCP server or a connection | The server does not know the company's certificate authority; see "A company certificate authority".                     |
+| `does not trust` in a refusal of an MCP server                                    | The same: the server does not know the company's certificate authority; see "A company certificate authority".           |
 | Computers says `Claude Code is not signed in`, and tasks stay queued              | Its runs wait. On that computer run `claude` (`codex login` for Codex) and sign in; the worker asks again in a minute.   |
 | `{"detail":"invalid_request"}` when signing in to an MCP server                   | Its authorization server does not accept the return address; see "MCP servers that sign in with OAuth".                  |
 

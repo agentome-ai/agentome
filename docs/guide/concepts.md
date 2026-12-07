@@ -123,9 +123,9 @@ A person's work machine, connected to Agentome, that runs their agents.
 A computer runs the worker, a small program that asks the server for runs of its owner's agents and
 runs them with Claude Code or Codex under the person's own subscription. It takes runs only while
 the person is signed in and using it, one at a time, and keeps nothing of an agent after a run. You
-connect a computer once, with a one-time command from **Admin → Computers**, which also shows
-whether each computer is online and what it does. In the API a computer is called a seat. See
-[Where agents run](computers.md).
+connect a computer once, with a one-time command from **Computers** in the menu under your name,
+which also shows whether each computer is online and what it does. In the API a computer is called
+a seat. See [Where agents run](computers.md).
 
 ## Server seat
 

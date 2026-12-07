@@ -104,7 +104,9 @@ export function SeatsPage() {
     <>
       <PageHeader
         title="Computers"
-        crumbs={[{ label: 'Admin', to: '/admin' }]}
+        // A member reaches the page from their menu: Admin is not theirs to go back to.
+        crumbs={admin ? [{ label: 'Admin', to: '/admin' }] : undefined}
+        phoneBack={admin ? undefined : { label: 'More', to: '/more' }}
         actions={seats?.length && canConnect ? connect : undefined}
       />
       <div className={cn('pt-4 pb-24', frame.wide)}>

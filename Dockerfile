@@ -4,7 +4,8 @@
 # The build runs on the machine's own platform even for an arm64 image: what it produces is
 # JavaScript (no dependency of the server has a native addon), so only the last stage runs
 # on the target platform and a multi-platform release does not compile under emulation.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS build
+# Alpine pinned to 3.22, which ships postgresql16-client: the plain tag's 3.25 has 17 and up.
+FROM --platform=$BUILDPLATFORM node:22-alpine3.22 AS build
 ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /repo
@@ -111,7 +112,8 @@ USER node
 ENTRYPOINT ["agentome-seat"]
 CMD ["run"]
 
-FROM node:22-alpine
+# Alpine pinned to 3.22, as the build stage: the plain tag's 3.25 has no postgresql16-client.
+FROM node:22-alpine3.22
 # postgresql16-client: pg_dump, pg_restore and psql for `agentome backup` and `restore`, of
 # the server's major version. npm, corepack and yarn go: nothing installs packages at run time.
 RUN apk add --no-cache postgresql16-client \

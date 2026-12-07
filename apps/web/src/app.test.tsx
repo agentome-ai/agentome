@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from './app';
-import { admin, failure, mockApi } from './test-api';
+import { admin, failure, member, mockApi } from './test-api';
 
 function renderAt(path: string) {
   render(
@@ -167,6 +167,12 @@ describe('app shell', () => {
     expect(localStorage.getItem('agentome-theme')).toBeNull();
   });
 
+  it('offers Computers from the account menu to an admin too', async () => {
+    const user = renderAt('/');
+    await user.click(await screen.findByRole('button', { name: 'Ann Admin' }));
+    expect(screen.getByRole('menuitem', { name: 'Computers' })).toBeTruthy();
+  });
+
   it('shows a page for an unknown address', async () => {
     renderAt('/nowhere');
     expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeTruthy();
@@ -212,5 +218,59 @@ describe('the session', () => {
     renderAt('/');
     expect((await screen.findByRole('alert')).textContent).toContain("Couldn't reach the server.");
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+});
+
+describe('a member', () => {
+  // The dashboard asks for the runs going now and those finished today.
+  const none = { runs: [], nextBefore: null };
+  const dashboard = Object.fromEntries(
+    ['waiting_approval', 'running', 'queued', 'done', 'failed'].map((status) => [
+      `GET /api/runs?status=${status}&limit=100`,
+      none,
+    ]),
+  );
+  beforeEach(() => {
+    mockApi({ 'GET /api/me': member, 'GET /api/projects': { projects: [] }, ...dashboard });
+  });
+
+  it('sees no Admin in the sidebar or the palette, and finds Computers in the account menu', async () => {
+    const user = renderAt('/');
+    await screen.findByRole('navigation', { name: 'Main' });
+    expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+    // Help, the other page under the list, stays.
+    expect(screen.getByRole('link', { name: 'Help' })).toBeTruthy();
+
+    await user.keyboard('{Meta>}k{/Meta}');
+    const palette = within(screen.getByRole('dialog', { name: 'Go to a page' }));
+    expect(palette.queryByRole('option', { name: 'Admin' })).toBeNull();
+    expect(palette.getByRole('option', { name: 'Help' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'Bob Member' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Computers' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Computers' })).toBeTruthy();
+    // Admin is not theirs to go back to.
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+  });
+
+  it('finds Computers on More, with no Admin there', async () => {
+    renderAt('/more');
+    const more = within(await screen.findByRole('main'));
+    expect(await more.findByRole('link', { name: 'Computers' })).toBeTruthy();
+    expect(more.queryByRole('link', { name: 'Admin' })).toBeNull();
+  });
+
+  it.each([
+    '/admin',
+    '/admin/people',
+    '/admin/connections',
+    '/admin/models',
+    '/admin/license',
+    '/admin/logs',
+    '/admin/logs/traces/t1',
+  ])('lands on the dashboard from %s', async (path) => {
+    renderAt(path);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
   });
 });

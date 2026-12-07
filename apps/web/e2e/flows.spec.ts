@@ -105,8 +105,11 @@ test('a clean installation: setup, sign-in, an invitation, a second person', asy
   await guest.getByRole('button', { name: 'Create account' }).click();
   await expect(guest.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
   await expect(guest.getByRole('button', { name: 'Bob Member' })).toBeVisible();
+  // Admin is not a member's: not in the sidebar, and its address leads to the Dashboard.
+  await expect(guest.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
   await guest.goto('/admin/people');
-  await expect(guest.getByRole('heading', { name: 'Only admins can manage people' })).toBeVisible();
+  await expect(guest.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  await expect(guest).toHaveURL(/\/$/);
 
   // The link worked once; the admin now sees the person and no pending invitation.
   await guest.goto(link);

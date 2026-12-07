@@ -1,4 +1,4 @@
-import { Bell, ChevronRight, KeyRound, Search, SunMoon } from 'lucide-react';
+import { Bell, ChevronRight, KeyRound, Laptop, Search, SunMoon } from 'lucide-react';
 import * as React from 'react';
 import { Link, useOutletContext } from 'react-router';
 import { useTheme, type Theme } from '../theme';
@@ -6,7 +6,7 @@ import { cn } from '../ui/cn';
 import { Logo } from '../ui/logo';
 import { statusLabel, StatusMarker } from '../ui/status';
 import type { ShellData } from './app-shell';
-import { footerSections, mainSections, type Section } from './sections';
+import { computersPath, footerSections, mainSections, type Section, sectionsFor } from './sections';
 
 /** What the shell hands the More screen: its data and the person's own actions. */
 export type MoreContext = {
@@ -131,7 +131,14 @@ export function MorePage() {
               <Chevron />
             </Link>
           </li>
-          {footerSections.map((section) => (
+          <li className={row}>
+            <Link to={computersPath} className="flex min-h-12 flex-1 items-center gap-3">
+              <Laptop aria-hidden="true" className="size-4.5 shrink-0 text-ink-2" />
+              <span className="flex-1">Computers</span>
+              <Chevron />
+            </Link>
+          </li>
+          {sectionsFor(footerSections, data.user?.admin === true).map((section) => (
             <PageRow key={section.path} section={section} />
           ))}
         </ul>

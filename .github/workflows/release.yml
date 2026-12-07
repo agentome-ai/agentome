@@ -27,6 +27,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Before the long steps: a release whose changelog says nothing of it does not go out.
+      - name: The changelog has its notes
+        run: node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}"
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       # Both by the checksum named above; trivy also by its release's own signature.
       - name: Get the scanners
@@ -273,7 +276,9 @@ jobs:
           cp deploy/install.sh compose.yaml assets/
           (cd assets && sha256sum install.sh compose.yaml > SHA256SUMS)
           cosign sign-blob --yes --bundle assets/SHA256SUMS.sigstore.json assets/SHA256SUMS
-      # Notes are generated from the titles of the merged PRs.
+      # The notes are the release's section of CHANGELOG.md, which Admin's "is out" leads to.
+      - name: Write the notes
+        run: node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" > notes.md
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -281,6 +286,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME"
           --repo "$GITHUB_REPOSITORY"
           --title "$GITHUB_REF_NAME"
-          --generate-notes
+          --notes-file notes.md
           --verify-tag
           assets/install.sh assets/compose.yaml assets/SHA256SUMS assets/SHA256SUMS.sigstore.json

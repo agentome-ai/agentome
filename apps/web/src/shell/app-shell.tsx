@@ -10,7 +10,15 @@ import { Logo } from '../ui/logo';
 import { Tooltip } from '../ui/tooltip';
 import type { MoreContext } from './more-page';
 import { PullToRefresh } from './pull-to-refresh';
-import { footerSections, mainSections, paletteKey, type Section, tabPaths } from './sections';
+import {
+  computersPath,
+  footerSections,
+  mainSections,
+  paletteKey,
+  type Section,
+  sectionsFor,
+  tabPaths,
+} from './sections';
 import { TabIcon } from './tab-icons';
 import { LicenseBanner } from './license-banner';
 import { reportPresence } from './presence';
@@ -147,7 +155,11 @@ export function AppShell({
           {data.user && <LicenseBanner admin={data.user.admin === true} />}
           {children ?? <Outlet context={more} />}
         </main>
-        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          admin={data.user?.admin === true}
+        />
       </div>
       <TabBar waiting={data.approvalsWaiting} />
       <PullToRefresh />
@@ -293,7 +305,7 @@ function Sidebar({
         )}
       </nav>
       <ul className="mt-auto grid w-full gap-px pt-4">
-        {footerSections.map((section) => (
+        {sectionsFor(footerSections, data.user?.admin === true).map((section) => (
           <NavItem key={section.path} section={section} rail={rail} />
         ))}
       </ul>
@@ -456,6 +468,10 @@ function UserMenu({
           <M.DropdownMenuItem onSelect={() => navigate('/settings/api-tokens')}>
             API tokens
           </M.DropdownMenuItem>
+          {/* Everyone's: a member connects their computer here, with no Admin to go through. */}
+          <M.DropdownMenuItem onSelect={() => navigate(computersPath)}>
+            Computers
+          </M.DropdownMenuItem>
           {onSignOut && (
             <>
               <M.DropdownMenuSeparator />
@@ -471,9 +487,11 @@ function UserMenu({
 function CommandPalette({
   open,
   onOpenChange,
+  admin,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  admin: boolean;
 }) {
   const navigate = useNavigate();
   return (
@@ -487,7 +505,7 @@ function CommandPalette({
       <C.CommandList>
         <C.CommandEmpty>No matching pages.</C.CommandEmpty>
         <C.CommandGroup heading="Go to">
-          {[...mainSections, ...footerSections].map((section) => (
+          {[...mainSections, ...sectionsFor(footerSections, admin)].map((section) => (
             <C.CommandItem
               key={section.path}
               onSelect={() => {

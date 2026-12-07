@@ -250,9 +250,9 @@ describe('connections', () => {
     expect(screen.queryByRole('button', { name: 'New connection' })).toBeNull();
   });
 
-  it('shows a member nothing but who to ask', async () => {
+  it('sends a member to the dashboard: the page is not theirs', async () => {
     open({}, member);
-    expect(await screen.findByText('Only admins manage connections')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
 

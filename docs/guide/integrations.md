@@ -236,8 +236,8 @@ address or token, and sharing it are for admins.
      Another scheme, such as Basic, can be typed whole. The token is optional.
    - **OAuth in the browser**: each person signs in with their own account.
 5. Under **Who can use it**, pick **Everyone** or **Only me**. With OAuth it is **Everyone** until you
-   change it: each person signs in as themselves. With a token it is **Only me**: shared, everyone's
-   agents call the server with that one token.
+   change it: each person signs in as themselves. With a token it is **Only me**; shared with
+   **Everyone**, everyone's agents call the server with that one token.
 6. Describe **What it does**, so others know when to use it.
 7. Select **Add server**, or **Add and sign in** for OAuth.
 
@@ -279,6 +279,13 @@ servers it uses.
 The server's authorization server must accept Agentome's return address. If the sign-in stops at
 once with `invalid_request`, see
 [MCP servers that sign in with OAuth](../../deploy/OPERATIONS.md#mcp-servers-that-sign-in-with-oauth).
+
+Adding a server says why it was refused. **does not publish how to sign in to it**: the server
+answered but has no OAuth; add it with **A token**, such as a LiteLLM key for a server behind
+LiteLLM. **could not be reached**: Agentome got no answer at all. When the reason is a
+certificate **signed by an authority this server does not trust**, an admin gives Agentome the
+company's root certificate: see
+[A company certificate authority](../../deploy/OPERATIONS.md#a-company-certificate-authority).
 
 ### A Jira Cloud administrator
 

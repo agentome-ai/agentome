@@ -54,12 +54,28 @@ function stepFailure(error: unknown): string {
 }
 
 async function infoOf(server: Server, fetchFn: FetchLike) {
-  const info = await discoverOAuthServerInfo(server.url, { fetchFn }).catch((error: unknown) => {
-    throw new RemoteError(`${server.name} did not say how to sign in: ${stepFailure(error)}`, {
-      cause: error,
+  // The SDK takes a connection that failed, such as one to a certificate this server does not
+  // trust, for an address with nothing on it, and tries the next. The first failure is kept: when
+  // nothing is found, it is the reason, not a server that publishes nothing.
+  let unreached: unknown;
+  const remembered: FetchLike = (url, init) =>
+    fetchFn(url, init).catch((error: unknown) => {
+      unreached ??= error;
+      throw error;
     });
-  });
+  const info = await discoverOAuthServerInfo(server.url, { fetchFn: remembered }).catch(
+    (error: unknown) => {
+      throw new RemoteError(`${server.name} did not say how to sign in: ${stepFailure(error)}`, {
+        cause: error,
+      });
+    },
+  );
   if (!info.authorizationServerMetadata) {
+    if (unreached !== undefined) {
+      throw new RemoteError(`${server.name} could not be reached: ${stepFailure(unreached)}`, {
+        cause: unreached,
+      });
+    }
     throw new RemoteError(`${server.name} does not publish how to sign in to it`);
   }
   // Scopes as the resource lists them, else as its authorization server does.

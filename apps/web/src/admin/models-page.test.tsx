@@ -79,10 +79,8 @@ describe('Admin, Models', () => {
     expect((await within(composer).findByRole('alert')).textContent).toContain('refused the key');
   });
 
-  it('tells a member that only admins manage them', async () => {
+  it('sends a member to the dashboard: the page is not theirs', async () => {
     renderModels({ 'GET /api/me': member });
-    expect(
-      await screen.findByRole('heading', { name: 'Only admins manage model connections' }),
-    ).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
   });
 });
