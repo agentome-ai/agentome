@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-Agentome-Enterprise
+// Copyright 2026 Vasilii Matveev. Agentome Enterprise, under src/ee/LICENSE, not Apache 2.0.
+
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,10 +21,15 @@ import {
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildApp } from '../src/app.js';
-import { loadConfig } from '../src/config.js';
-import { notifyBudget } from '../src/budgets/service.js';
-import { licenseEnterprise, projectOfAgent, secondStepForAdmins, setupCodeIn } from './app.js';
+import { buildApp } from '../../app.js';
+import { loadConfig } from '../../config.js';
+import { notifyBudget } from '../../budgets/service.js';
+import {
+  licenseEnterprise,
+  projectOfAgent,
+  secondStepForAdmins,
+  setupCodeIn,
+} from '../../../test/app.js';
 
 // Budgets in money: a month spent refuses new runs, the owner may let the agent go on,
 // and the owners hear of it at 80%.

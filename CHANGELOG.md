@@ -6,6 +6,10 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Agentome is open source: Apache License 2.0 for the core, open core like GitLab and LiteLLM.** Everything outside a directory named `ee` moves from the Elastic License 2.0 to the Apache License 2.0. The Enterprise edition is in `apps/server/src/ee/` under the Agentome Enterprise License: reading license keys, holding runs to monthly budgets, and agent quality with an agent's review of its own work. Free and Enterprise work as before, and nothing changes for an installation. Built without `ee/`, the server runs as the Community edition: Free's limits, and no license keys.
+
 ## [0.4.9] - 2026-12-07
 
 Admin is for admins only, and adding an MCP server says why it could not be reached. The database

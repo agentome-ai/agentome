@@ -1,6 +1,6 @@
 import { createDb } from '@agentome/db';
 import swagger from '@fastify/swagger';
-import { type KeyObject, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import rateLimit from '@fastify/rate-limit';
 import { AppError } from './errors.js';
 import { writePlacesKey } from './places/keys.js';
@@ -32,12 +32,12 @@ import { knowledgeRoutes } from './knowledge/routes.js';
 import { logContext, runWithLog } from './logs/context.js';
 import { licenseRoutes } from './license/routes.js';
 import { versionRoutes } from './routes/version.js';
+import { type Edition, loadEdition, useEdition } from './license/edition.js';
 import {
   keycloakAllowed,
   readOnlyGate,
   installationIdOf,
   useInstallation,
-  useLicenseKey,
 } from './license/service.js';
 import { logRoutes } from './logs/routes.js';
 import { modelConnectionRoutes } from './models/routes.js';
@@ -99,7 +99,7 @@ type BuildOptions = {
   workerBundle?: string;
   jobs?: Jobs;
   mcpFetch?: FetchLike;
-  licenseKey?: KeyObject;
+  edition?: Edition;
   placeLauncher?: Launcher;
   registryFetch?: FetchLike;
 };
@@ -109,8 +109,8 @@ type BuildOptions = {
  * is the process's pg-boss, which main starts after the migrations; a test starts its own.
  * `mcpFetch` lets a test reach a library MCP server or a model connection on this machine,
  * which the gateway refuses. `placeLauncher` is the place launcher, a test's own or none. `registryFetch` stands
- * in for the image registries a project's services are pinned at. `licenseKey` is the public key a test signs its licenses against;
- * never the environment, which would be a way around the license.
+ * in for the image registries a project's services are pinned at. `edition` is the edition to run
+ * as; without one it is the Enterprise edition when src/ee/ is there, the Community one when not.
  */
 /** Calls one address may make to the API in a minute. */
 const API_CALLS_A_MINUTE = 1200;
@@ -121,14 +121,15 @@ export async function buildApp(
     workerBundle = WORKER_BUNDLE,
     jobs = createJobs(config),
     mcpFetch,
-    licenseKey,
+    edition,
     registryFetch,
     placeLauncher = config.placeLauncherUrl === undefined
       ? undefined
       : placeLauncherClient(config.placeLauncherUrl, config.secretKey),
   }: BuildOptions = {},
 ) {
-  if (licenseKey) useLicenseKey(licenseKey);
+  const running = edition ?? (await loadEdition());
+  useEdition(running);
   useInstallation(installationIdOf(config.secretKey));
   // The place launcher reads its key here: derived, never the installation's own.
   writePlacesKey(config.dataDir, config.secretKey);
@@ -246,6 +247,8 @@ export async function buildApp(
   });
   await app.register(runRoutes, { db, jobs });
   await app.register(agentRoutes, { db, config });
+  // The edition's own features (src/ee/): before the management MCP, which makes tools of them.
+  if (running.routes) await app.register(running.routes, { db });
   await app.register(memoryRoutes, { db });
   await app.register(skillRoutes, { db });
   await app.register(mcpLibraryRoutes, { db, config, fetchImpl: mcpFetch });

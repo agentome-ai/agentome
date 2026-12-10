@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-Agentome-Enterprise
+// Copyright 2026 Vasilii Matveev. Agentome Enterprise, under src/ee/LICENSE, not Apache 2.0.
+
 import {
   and,
   asc,
@@ -12,10 +15,10 @@ import {
   taskComments,
 } from '@agentome/db';
 import { PROPOSE_INSTRUCTIONS } from '@agentome/shared';
-import { AppError } from '../errors.js';
-import { untrusted } from '../mcp/untrusted.js';
-import { createTask } from '../tasks/service.js';
-import { lastMonth, type Numbers, perTask, qualityOf, type Window } from './quality.js';
+import { lastMonth, type Numbers, perTask, qualityOf, type Window } from '../../agents/quality.js';
+import { AppError } from '../../errors.js';
+import { untrusted } from '../../mcp/untrusted.js';
+import { createTask } from '../../tasks/service.js';
 
 // An agent's review of its own work, started by a person: an ordinary task whose text is what
 // the platform kept of the agent's last 30 days, the tasks that came back first. The agent

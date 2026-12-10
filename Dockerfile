@@ -31,6 +31,10 @@ RUN pnpm --filter @agentome/server deploy --prod --prefer-offline --ignore-scrip
  && find /out/node_modules -type l ! -exec test -e {} \; -delete \
  && find /out/node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.cts' \
       -o -name '*.d.mts' \) -delete
+# The licenses go with the code: Apache 2.0 for the core, and the Enterprise License beside the
+# Enterprise edition's build, when the checkout has the edition (src/ee/).
+RUN cp LICENSE NOTICE /out/ \
+ && if [ -d apps/server/src/ee ]; then cp apps/server/src/ee/LICENSE /out/dist/ee/LICENSE; fi
 
 # The server seat: the worker with Codex, for agents on the server, and the list of
 # what to install for Claude Code, whose license is not open: the pinned version and
@@ -122,7 +126,7 @@ RUN apk add --no-cache postgresql16-client \
  && mkdir /data && chown node:node /data
 WORKDIR /app
 # Root owns the application and the server only reads it; what it writes goes to /data.
-COPY --from=build /out/package.json ./
+COPY --from=build /out/package.json /out/LICENSE /out/NOTICE ./
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/dist ./dist
 COPY --from=build /out/skills ./skills
