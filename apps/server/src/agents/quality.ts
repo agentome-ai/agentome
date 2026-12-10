@@ -201,18 +201,3 @@ export async function qualityOf(
   }
   return result;
 }
-
-/** The agent's tasks of the window that came back most, for a person to read first. */
-export async function mostReturned(db: Db, agentId: string, window: Window) {
-  const rows = await db.execute<{
-    id: string;
-    title: string;
-    returns: number;
-    usd: string | null;
-  }>(sql`
-    with ${perTask([agentId], window)}
-    select id, title, returns::int as returns, usd::text as usd from per_task
-    where returns > 0 order by returns desc, created_at desc limit 5
-  `);
-  return rows.map((row) => ({ ...row }));
-}

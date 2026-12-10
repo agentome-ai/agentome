@@ -21,7 +21,7 @@
   <a href="https://hub.docker.com/r/agentome/agentome"><img src="https://img.shields.io/docker/pulls/agentome/agentome?color=111827" alt="Docker pulls"></a>
   <a href="https://www.npmjs.com/package/agentome"><img src="https://img.shields.io/npm/v/agentome?label=npm&color=111827" alt="npm package"></a>
   <a href="https://registry.modelcontextprotocol.io/v0/servers/io.github.agentome-ai%2Fagentome/versions/latest"><img src="https://img.shields.io/badge/MCP%20Registry-io.github.agentome--ai%2Fagentome-111827" alt="In the MCP Registry"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Elastic%202.0-111827" alt="License: Elastic License 2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-111827" alt="License: Apache 2.0"></a>
 </p>
 
 <p align="center">
@@ -205,8 +205,11 @@ docker compose exec app agentome setup-code   # then open http://localhost:3000/
 
 ## Free and Enterprise
 
-Free to install and use in any company, with no time limit. A license key adds what larger teams
-need, and it is checked offline.
+The core of Agentome is open source under the [Apache License 2.0](LICENSE): agents, projects,
+tasks, runs, places and containers, approvals and policies, the MCP gateway and git proxy, every
+integration. Free to install and use in any company, with no time limit. A license key adds what
+larger teams need, and it is checked offline; the code that only a key unlocks is in
+[`apps/server/src/ee/`](apps/server/src/ee/) under a commercial license.
 
 |                                                 | Free    | Enterprise          |
 | ----------------------------------------------- | ------- | ------------------- |
@@ -228,9 +231,12 @@ installation ID from Admin → License.
 <details>
 <summary><b>Is Agentome open source?</b></summary>
 
-The source is public under the [Elastic License 2.0](LICENSE), a source-available license. You may
-read, change and run it in your company for free, but not offer it to others as a hosted service or
-work around the license key. It is not an OSI-approved open-source license.
+Yes, open core. Everything outside the `ee/` folders is under the [Apache License 2.0](LICENSE), an
+OSI-approved open-source license: use it, change it, ship it, also commercially. The Enterprise
+edition in [`apps/server/src/ee/`](apps/server/src/ee/) is under a
+[commercial license](apps/server/src/ee/LICENSE): free to run without a key, as Free, and its
+features need a subscription. Delete that folder and the server builds and runs as the Community
+edition, Apache 2.0 throughout.
 </details>
 
 <details>
@@ -312,7 +318,11 @@ Agentome is a young project. If it saves you time, or you'd like to see where it
 
 ## License
 
-Agentome is licensed under the [Elastic License 2.0](LICENSE): you may use, change and run it,
-including in your company, but not offer it to others as a hosted service, and not move, change,
-disable or circumvent the license key or what it unlocks. Parts taken from other projects keep their
-licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Agentome is open core:
+
+- Everything outside a directory named `ee` is under the [Apache License 2.0](LICENSE).
+- The content of every `ee` directory, today [`apps/server/src/ee/`](apps/server/src/ee/), is the
+  Enterprise edition, under the [Agentome Enterprise License](apps/server/src/ee/LICENSE).
+
+[NOTICE](NOTICE) says the same. Parts taken from other projects keep their licenses; see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

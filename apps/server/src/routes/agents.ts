@@ -14,8 +14,7 @@ import {
   listTemplates,
 } from '../agents/service.js';
 import { transferAgent } from '../agents/ownership.js';
-import { lastMonth, mostReturned, qualityOf } from '../agents/quality.js';
-import { startReview } from '../agents/review.js';
+import { lastMonth, qualityOf } from '../agents/quality.js';
 import {
   AgentFile,
   AgentFileV2,
@@ -94,25 +93,6 @@ const AgentListItem = AgentSummary.extend({
     handed: z.number().int(),
     medianUsd: z.string().nullable(),
   }),
-});
-
-const Count = z.number().int();
-const QualityNumbers = z.object({
-  tasks: Count,
-  handed: Count,
-  accepted: Count,
-  firstTime: Count,
-  changeRequests: z.object({ merged: Count, closed: Count, open: Count }),
-  returns: z.object({ total: Count, tasks: Count, person: Count, ci: Count, review: Count }),
-  usd: z.object({ median: z.string().nullable(), total: z.string().nullable() }),
-  seconds: z.object({ work: Count.nullable(), toReview: Count.nullable() }),
-  runs: z.object({ ended: Count, failed: Count, limited: Count }),
-});
-const Quality = QualityNumbers.extend({
-  since: Iso,
-  mostReturned: z.array(
-    z.object({ id: z.uuid(), title: z.string(), returns: Count, usd: z.string().nullable() }),
-  ),
 });
 
 const AgentView = AgentSummary.extend({
@@ -323,48 +303,6 @@ export const agentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = as
       },
     },
     async (request) => view(await agentFor(db, request.params.id, request.user.id)),
-  );
-
-  app.get(
-    '/api/agents/:id/quality',
-    {
-      schema: {
-        summary:
-          "The agent's last 30 days: tasks accepted, tasks that came back, merged change requests, cost and time per task, failed runs",
-        params: IdParams,
-        response: { 200: Quality },
-      },
-    },
-    async (request) => {
-      const agent = await agentFor(db, request.params.id, request.user.id);
-      await requireEnterprise(db, 'analytics');
-      const month = lastMonth();
-      const [counted, returned] = await Promise.all([
-        qualityOf(db, [agent.id], month),
-        mostReturned(db, agent.id, month),
-      ]);
-      const numbers = counted.get(agent.id);
-      if (!numbers) throw new AppError('internal', 'The quality of the agent was not counted');
-      return { ...numbers, since: month.from.toISOString(), mostReturned: returned };
-    },
-  );
-
-  app.post(
-    '/api/agents/:id/review',
-    {
-      schema: {
-        summary:
-          'Starts a task in which the agent reviews its last 30 days: the tasks that came back and why. It writes lessons into its memory and may propose new instructions for its owner to approve',
-        params: IdParams,
-        response: { 201: z.object({ taskId: z.uuid() }) },
-      },
-    },
-    async (request, reply) => {
-      const agent = await agentFor(db, request.params.id, request.user.id);
-      await requireEnterprise(db, 'analytics');
-      const started = await startReview(db, agent.id, request.user.id);
-      return reply.code(201).send({ taskId: started.task.id });
-    },
   );
 
   app.patch(

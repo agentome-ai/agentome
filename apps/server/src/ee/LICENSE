@@ -1,0 +1,48 @@
+Agentome Enterprise License
+
+DRAFT: modelled on the BerriAI (LiteLLM) Enterprise License; to be reviewed by a lawyer before it
+is relied on.
+
+Copyright (c) 2026 - present Vasilii Matveev
+
+This license applies to the content of every directory named "ee" in the Agentome repository
+and in the packages and images built from it (the "Software"). Everything outside such a
+directory is licensed under the Apache License, Version 2.0, in the LICENSE file at the root of
+the repository, and this license does not apply to it.
+
+The Software may only be used in production if you (and any entity that you represent) have
+agreed to, and are in compliance with, the Agentome Subscription Terms, available by email at
+hello@agentome.ai, or another agreement governing the use of the Software, as agreed by you and
+the copyright holder, and otherwise have a valid Agentome Enterprise license key for the correct
+number of agents. Using the Software without a license key, as the Free tier that it provides
+without one, is permitted.
+
+Subject to the foregoing, you are free to modify the Software and publish patches to the
+Software. You agree that the copyright holder and/or its licensors (as applicable) retain all
+right, title and interest in and to all such modifications and/or patches, and all such
+modifications and/or patches may only be used, copied, modified, displayed, distributed, or
+otherwise exploited with a valid Agentome Enterprise license key for the correct number of agents.
+
+Notwithstanding the foregoing, you may copy and modify the Software for development and testing
+purposes, without requiring a subscription. You agree that the copyright holder and/or its
+licensors (as applicable) retain all right, title and interest in and to all such modifications.
+
+You may not move, change, disable, or circumvent the license key functionality in the Software,
+and you may not remove or obscure any functionality in the Software that is protected by the
+license key. You may not provide the Software to third parties as a hosted or managed service,
+where the service provides users with access to any substantial set of the features or
+functionality of the Software, without a separate agreement with the copyright holder.
+
+You are not granted any other rights beyond what is expressly stated herein. Subject to the
+foregoing, it is forbidden to copy, merge, publish, distribute, sublicense, and/or sell the
+Software, except as part of an unmodified copy of the Agentome repository or of the packages and
+images that the copyright holder publishes.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For all third party components incorporated into the Software, those components are licensed
+under the original license provided by the owner of the applicable component.

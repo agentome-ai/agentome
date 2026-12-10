@@ -3,7 +3,7 @@
   "version": "0.4.9",
   "description": "Install the Agentome server, connect this computer to one, or reach it as an MCP server.",
   "mcpName": "io.github.agentome-ai/agentome",
-  "license": "Elastic-2.0",
+  "license": "Apache-2.0",
   "homepage": "https://agentome.ai",
   "repository": {
     "type": "git",

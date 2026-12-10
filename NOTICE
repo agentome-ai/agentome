@@ -1,0 +1,9 @@
+Agentome
+Copyright 2026 Vasilii Matveev
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE), except for the
+content of every directory named "ee", which is the Agentome Enterprise edition and is licensed
+under the Agentome Enterprise License in apps/server/src/ee/LICENSE. Each file in such a directory
+says so in its first line: SPDX-License-Identifier: LicenseRef-Agentome-Enterprise.
+
+Parts taken from other projects keep their own licenses; see THIRD-PARTY-NOTICES.md.

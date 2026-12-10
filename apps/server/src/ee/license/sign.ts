@@ -1,7 +1,10 @@
+// SPDX-License-Identifier: LicenseRef-Agentome-Enterprise
+// Copyright 2026 Vasilii Matveev. Agentome Enterprise, under src/ee/LICENSE, not Apache 2.0.
+
 import { type KeyObject, sign } from 'node:crypto';
 
-// Signing a license, apart from the rest of it: the `agentome` CLI imports this, and
-// the CLI runs without the workspace packages' build, so nothing here may import them.
+// Signing a license, apart from the rest of it: `agentome license sign` loads this, and the
+// CLI runs without the workspace packages' build, so nothing here may import them.
 
 export const PREFIX = 'agentome-license-v1';
 
