@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { Check, ChevronRight } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
@@ -124,6 +124,13 @@ export function DashboardPage() {
           <p className="text-read text-ink-2">{sentence(working, waiting, review.length)}</p>
           <Online seats={seats} />
         </div>
+        {Object.values(runs).every((list) => !list?.length) && (
+          <FirstSteps
+            computer={seats?.some((seat) => seat.status === 'active')}
+            project={projects.length > 0}
+            agent={agents.length > 0}
+          />
+        )}
         <dl className="grid grid-cols-2 overflow-hidden rounded-xl border border-line bg-raised lg:grid-cols-4">
           <Stat
             label="Done today"
@@ -513,5 +520,89 @@ function FailedToday(props: { failures: Failure[]; onChanged: () => Promise<void
         );
       })}
     </Panel>
+  );
+}
+
+/**
+ * Until the first run: the four steps to it, in order, each ticked off by what the server
+ * already has. The card goes with the first run.
+ */
+function FirstSteps(props: { computer: boolean | undefined; project: boolean; agent: boolean }) {
+  // Seats not loaded yet: the step is neither done nor to do, so the card waits.
+  if (props.computer === undefined) return null;
+  const steps: { label: string; note: string; to: string; done: boolean; state?: object }[] = [
+    {
+      label: 'Connect a computer',
+      note: 'Your own, or a place on the server. Runs happen there.',
+      to: '/admin/computers',
+      done: props.computer,
+    },
+    {
+      label: 'Create a project',
+      note: 'The repository the agents work in.',
+      to: '/projects',
+      done: props.project,
+    },
+    {
+      label: 'Create an agent',
+      note: 'Start from a template, then choose what it may do.',
+      to: '/agents',
+      done: props.agent,
+    },
+    {
+      label: 'Give it a first task',
+      note: 'Then approve its calls and review what it made.',
+      to: '/tasks',
+      state: { newTask: true },
+      done: false,
+    },
+  ];
+  const next = steps.findIndex((step) => !step.done);
+  return (
+    <section
+      aria-labelledby="first-steps-heading"
+      className="grid gap-3 rounded-xl border border-line bg-raised px-4 py-4"
+    >
+      <div className="flex items-baseline gap-2">
+        <h2 id="first-steps-heading" className="text-section">
+          First steps
+        </h2>
+        <span className="text-small text-ink-3">
+          {steps.filter((step) => step.done).length} of {steps.length} done
+        </span>
+      </div>
+      <ol className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {steps.map((step, index) => (
+          <li key={step.label}>
+            <Link
+              to={step.to}
+              state={step.state}
+              aria-current={index === next ? 'step' : undefined}
+              className={cn(
+                'flex h-full gap-2.5 rounded-lg border px-3 py-2.5 hover:bg-hover',
+                index === next ? 'border-ink' : 'border-line',
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border text-small',
+                  step.done ? 'border-review bg-review text-raised' : 'border-line text-ink-3',
+                )}
+              >
+                {step.done ? <Check className="size-3" /> : index + 1}
+              </span>
+              <span className="grid gap-0.5">
+                <span className={cn('font-medium', step.done ? 'text-ink-3' : 'text-ink')}>
+                  {step.label}
+                  {step.done && <span className="sr-only">{', done'}</span>}
+                </span>
+                <span className="text-small text-ink-2">{step.note}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }

@@ -306,7 +306,9 @@ describe('the dashboard', () => {
     expect(items.some((text) => text?.startsWith('Run stopped'))).toBe(true);
     // Whose computers can take a run.
     expect(
-      screen.getByRole('link', { name: 'Ready to run: Maria Garcia’s computer, Ann Admin’s computer' }).getAttribute('href'),
+      screen
+        .getByRole('link', { name: 'Ready to run: Maria Garcia’s computer, Ann Admin’s computer' })
+        .getAttribute('href'),
     ).toBe('/admin/computers');
   });
 
@@ -347,5 +349,18 @@ describe('the dashboard', () => {
       'Last: Payments backend Bump the SDK, done 1 h ago',
     );
     expect(screen.getByText('No runs yet.')).toBeTruthy();
+    // No run yet at all: the steps to the first one, those the server already has ticked off.
+    const steps = within(screen.getByRole('region', { name: 'First steps' }));
+    expect(steps.getByText('3 of 4 done')).toBeTruthy();
+    const next = steps.getByRole('link', { name: /Give it a first task/ });
+    expect(next.getAttribute('aria-current')).toBe('step');
+    expect(next.getAttribute('href')).toBe('/tasks');
+    expect(steps.getByRole('link', { name: /^Create an agent, done/ })).toBeTruthy();
+  });
+
+  it('shows no first steps once a run has happened', async () => {
+    renderDashboard({ done: [ended('r9', 'done', 30)] });
+    await screen.findByText('Done today');
+    expect(screen.queryByRole('region', { name: 'First steps' })).toBeNull();
   });
 });
