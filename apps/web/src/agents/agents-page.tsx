@@ -152,15 +152,11 @@ function AgentsTable({ agents }: { agents: AgentSummary[] }) {
                   <span className="text-ink-3"> of {agent.month.handed}</span>
                 </>
               ) : (
-                <span className="text-ink-3">None</span>
+                <Empty />
               )}
             </TableCell>
             <TableCell className={columns[4]?.[2]}>
-              {agent.month?.medianUsd ? (
-                formatUsd(agent.month.medianUsd)
-              ) : (
-                <span className="text-ink-3">None</span>
-              )}
+              {agent.month?.medianUsd ? formatUsd(agent.month.medianUsd) : <Empty />}
             </TableCell>
             <TableCell>
               {agent.lastRun && isLive(agent.lastRun.status) && agent.lastRun.task ? (
@@ -402,5 +398,17 @@ function NewAgentDialog() {
         </form>
       </D.DialogContent>
     </D.Dialog>
+  );
+}
+
+// An empty cell: a dash to the eye, a word to a screen reader.
+function Empty() {
+  return (
+    <>
+      <span aria-hidden="true" className="text-ink-3">
+        –
+      </span>
+      <span className="sr-only">None</span>
+    </>
   );
 }

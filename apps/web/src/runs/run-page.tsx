@@ -144,7 +144,7 @@ function RunView({ run, reload }: { run: RunDetail; reload: () => Promise<void> 
             {/* What the server and the computer logged for this run: an admin's. */}
             {me.role === 'admin' && (
               <Button variant="quiet" asChild>
-                <Link to={`/admin/logs?run=${run.id}&level=debug`}>Logs</Link>
+                <Link to={`/admin/logs?run=${run.id}&level=debug`}>Server logs</Link>
               </Button>
             )}
             <CancelRun run={run} onCancelled={reload} />

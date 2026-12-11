@@ -26,7 +26,7 @@ import { McpServersPicker } from './mcp-section';
 import { SkillsSection } from './skills-section';
 import { TransferDialog } from './transfer-dialog';
 import { AgentTile, Tint } from '../ui/tint';
-import { Ban, Laptop } from 'lucide-react';
+import { Ban, Laptop, Lock } from 'lucide-react';
 import { useEnterprise } from '../admin/license-data';
 import { PROPOSE_INSTRUCTIONS } from '@agentome/shared';
 
@@ -1174,7 +1174,10 @@ function PolicyMatrix(props: {
                       className={cn(grid, 'min-h-12 border-b border-line py-1.5')}
                     >
                       {label}
-                      <span className="text-small text-ink-3">Always allowed</span>
+                      <span className="inline-flex items-center gap-1.5 text-small text-ink-2">
+                        <Lock aria-hidden="true" className="size-3.5 text-ink-3" />
+                        Always allowed
+                      </span>
                     </div>
                   );
                 }

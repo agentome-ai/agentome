@@ -295,7 +295,15 @@ function RunsTable({ list }: { list: RunList }) {
               <TableCell className={cell(2)}>
                 <AgentCell agent={run.agent} />
               </TableCell>
-              <TableCell className={cell(3)}>{run.seat?.name}</TableCell>
+              <TableCell className={cell(3)}>
+                {run.seat && (
+                  <>
+                    {run.seat.name}
+                    {/* Whose it is: a place on the server says nothing of that by its name. */}
+                    <span className="text-ink-3"> · {run.seat.owner.name}</span>
+                  </>
+                )}
+              </TableCell>
               <TableCell className={cell(4)}>
                 {run.startedAt && (
                   <span title={formatWhen(run.startedAt)}>

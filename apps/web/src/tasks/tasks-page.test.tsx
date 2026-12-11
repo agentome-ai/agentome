@@ -129,7 +129,10 @@ describe('Tasks', () => {
   });
 
   it('opens on the open tasks, and says what to do when there are none', async () => {
-    renderTasks({ 'GET /api/tasks?status=open': page([]) });
+    renderTasks({
+      'GET /api/tasks?status=open': page([]),
+      'GET /api/tasks?status=review': page([]),
+    });
     expect(await screen.findByRole('heading', { name: 'No open tasks' })).toBeTruthy();
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
     expect(tabs).toEqual(['Open', 'In review', 'Done', 'All']);
@@ -138,6 +141,22 @@ describe('Tasks', () => {
         'Give an agent something to do: create a task, then run it on a connected computer.',
       ),
     ).toBeTruthy();
+  });
+
+  it('says how many tasks wait for review when none is open, and shows them', async () => {
+    const { router, user } = renderTasks({
+      'GET /api/tasks?status=open': page([]),
+      'GET /api/tasks?status=review': page([
+        summary('k1', 'Add a README'),
+        summary('k2', 'Fix it'),
+      ]),
+    });
+    expect(
+      await screen.findByText('Nothing is in work. 2 tasks wait for your review.'),
+    ).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Show tasks in review' }));
+    expect(router.state.location.search).toBe('?status=review');
+    expect(await screen.findByRole('link', { name: 'Add a README' })).toBeTruthy();
   });
 
   it('moves the picked tasks at once, and keeps the one refused picked with its reason', async () => {
