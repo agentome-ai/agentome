@@ -554,7 +554,7 @@ function UpdateDialog(props: Omit<RowDialogProps, 'onDone'>) {
         <D.DialogDescription>
           {laptop
             ? 'This computer runs an older worker than this server hands out. Run this command in a terminal on it, when it has no run in progress. It stays connected, with its name and settings.'
-            : 'The seat runs an older image than the server. Start it again from the server’s version, on the machine that runs it. It stays connected.'}
+            : 'The server seat runs an older image than the server. Start it again from the server’s version, on the machine that runs it. It stays connected.'}
         </D.DialogDescription>
         <Copyable label="Copy command" value={seat?.updateCommand ?? ''} />
         <D.DialogFooter>

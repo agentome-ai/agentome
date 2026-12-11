@@ -49,7 +49,7 @@ const words: [string, string][] = [
   ['Task', 'A piece of work for an agent or a team. Each attempt at it is a run.'],
   ['Run', 'One attempt of an agent at a task, with its plan, transcript and cost.'],
   [
-    'Where it runs',
+    'Runs on',
     'A computer of yours, your place on the server, or a server seat with an API key.',
   ],
   ['Policy', 'For each tool, Allow runs it, Ask waits for your approval, Deny refuses it.'],

@@ -274,9 +274,9 @@ function Online({ seats }: { seats: ReturnType<typeof useSeats>['seats'] }) {
     ...new Set(active.filter((seat) => isOnline(seat)).map((seat) => seat.owner.name)),
   ];
   const words = online.length
-    ? `Online: ${online.join(', ')}`
+    ? `Ready to run: ${online.map((name) => `${name}’s computer`).join(', ')}`
     : active.length
-      ? 'No one online'
+      ? 'No computer online'
       : 'No computer connected';
   return (
     <Link

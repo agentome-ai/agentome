@@ -306,10 +306,10 @@ function NewTaskForm(props: {
     : !seat
       ? 'No computer is connected yet, so the run waits for one'
       : seat.busy
-        ? `Runs on ${seat.name} when it’s free`
+        ? `Waits for ${seat.name} to be free`
         : seat.activity === 'Offline'
-          ? `Runs on ${seat.name} when it’s online`
-          : `Runs on ${seat.name} now`;
+          ? `Waits for ${seat.name} to come online`
+          : `Runs now on ${seat.name}`;
 
   return (
     <form

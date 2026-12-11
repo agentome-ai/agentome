@@ -306,7 +306,7 @@ describe('the dashboard', () => {
     expect(items.some((text) => text?.startsWith('Run stopped'))).toBe(true);
     // Whose computers can take a run.
     expect(
-      screen.getByRole('link', { name: 'Online: Maria Garcia, Ann Admin' }).getAttribute('href'),
+      screen.getByRole('link', { name: 'Ready to run: Maria Garcia’s computer, Ann Admin’s computer' }).getAttribute('href'),
     ).toBe('/admin/computers');
   });
 
