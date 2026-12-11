@@ -194,6 +194,8 @@ const Template = z.object({
   description: z.string(),
   roleTitle: z.string(),
   modelPref: z.string().nullable(),
+  /** The CLAUDE.md the new agent starts with, for the New agent dialog to show before it is made. */
+  instructions: z.string(),
 });
 
 const Changes = z

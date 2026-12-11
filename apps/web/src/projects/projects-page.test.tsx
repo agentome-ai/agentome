@@ -503,6 +503,28 @@ describe("a project's repositories", () => {
 describe("a project's team", () => {
   const team = { id: 't1', name: 'Refunds delivery', lead: { id: 'a1', name: 'Payments backend' } };
 
+  it('lays its fields out with labels, and keeps a Jira filter folded', async () => {
+    const jira = {
+      id: 'c2',
+      kind: 'jira',
+      host: 'acme.atlassian.net',
+      namespace: 'project = "PAY" AND labels = ai-team',
+      accountLogin: null,
+      agentName: null,
+    };
+    open('/projects/p1', {
+      'GET /api/projects/p1': { ...view, connections: [...view.connections, jira] },
+      'GET /api/projects': { projects: [payments] },
+      'GET /api/teams': { teams: [] },
+    });
+    const from = await screen.findByText('Tasks from');
+    const value = from.nextElementSibling as HTMLElement;
+    expect(within(value).getByText(/Jira issues on acme.atlassian.net/)).toBeTruthy();
+    // The filter is there for whoever opens it, not in the row of facts.
+    expect(value.querySelector('details')?.open).toBe(false);
+    expect(screen.getByText('Code').nextElementSibling?.textContent).toContain('Acts as acme-bot');
+  });
+
   it('lets an admin pick when the lead starts, and files a task that goes to it', async () => {
     const { calls, user } = open('/projects/p1', {
       'GET /api/projects/p1': { ...view, team, intake: 'manual' },
@@ -517,7 +539,7 @@ describe("a project's team", () => {
     });
     // Who starts a task is a chip with its menu, as in Linear.
     await user.click(
-      await screen.findByRole('button', { name: 'Who starts a task: A person starts it' }),
+      await screen.findByRole('button', { name: 'Who starts a task: A person starts each task' }),
     );
     await user.click(screen.getByRole('menuitemradio', { name: /The lead takes it/ }));
     expect(calls.find((call) => call.route === 'PATCH /api/projects/p1')?.body).toEqual({

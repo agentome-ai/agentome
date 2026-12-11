@@ -87,6 +87,8 @@ export type Template = {
   description: string;
   roleTitle: string;
   modelPref: string | null;
+  /** The CLAUDE.md the agent starts with; an older server leaves it out. */
+  instructions?: string;
 };
 
 /** What Claude Code takes as --model; each one is priced in packages/costs/prices.json. */

@@ -15,7 +15,7 @@ import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 import { Status, statusInCell, statusLabel } from '../ui/status';
 import { Table, TableCell, TableHead, TableRow } from '../ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
-import { type Agent, type AgentSummary, type Template, useAgents } from './agents-data';
+import { type Agent, type AgentSummary, models, type Template, useAgents } from './agents-data';
 import { ImportAgentDialog } from './import-agent';
 
 // [label, <col> width, cell classes]: narrow screens drop Owner first, then Role title, and a
@@ -201,6 +201,34 @@ const blank = {
 };
 
 /**
+ * What the picked template starts the agent with, before it is made: its model and the start of
+ * its instructions, folded so the list of templates stays in view.
+ */
+function TemplatePreview({ template }: { template: Template }) {
+  const model = models.find((one) => one.id === template.modelPref)?.name ?? template.modelPref;
+  return (
+    <details className="rounded-md border border-line px-3 py-2">
+      <summary className="cursor-pointer text-ink-2 hover:text-ink">
+        What {template.name} starts with
+      </summary>
+      <div className="mt-2 grid gap-2">
+        {model && (
+          <p className="text-small text-ink-2">
+            <span className="text-ink-3">Model</span> {model}
+          </p>
+        )}
+        <pre className="max-h-48 overflow-y-auto font-mono text-small whitespace-pre-wrap text-ink-2">
+          {template.instructions}
+        </pre>
+        <p className="text-small text-ink-3">
+          Its tools start as every agent's do: change them in Tools &amp; policies once it is made.
+        </p>
+      </div>
+    </details>
+  );
+}
+
+/**
  * New agent and its dialog: picks a template or a blank agent, names it, and opens the new
  * agent in the editor. The button is the dialog's trigger, so Cancel hands focus back to it.
  */
@@ -221,6 +249,9 @@ function NewAgentDialog() {
   const [failure, setFailure] = useState<string>();
   const [pending, setPending] = useState(false);
   const options = [...(Array.isArray(templates) ? templates : []), blank];
+  const picked = Array.isArray(templates)
+    ? templates.find((template) => template.id === choice)
+    : undefined;
 
   function choose(id: string, list = options) {
     const option = list.find((item) => item.id === id) ?? blank;
@@ -326,8 +357,9 @@ function NewAgentDialog() {
               ))}
             </RadioGroup>
           )}
+          {picked?.instructions && <TemplatePreview template={picked} />}
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Name" error={errors.name}>
+            <Field label="Name" hint="How it shows in lists." error={errors.name}>
               {(control) => (
                 <Input
                   {...control}
@@ -342,7 +374,7 @@ function NewAgentDialog() {
                 />
               )}
             </Field>
-            <Field label="Role title" error={errors.roleTitle}>
+            <Field label="Role title" hint="Goes into its CLAUDE.md." error={errors.roleTitle}>
               {(control) => (
                 <Input
                   {...control}
