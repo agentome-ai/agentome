@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
 import { fieldChip } from '../ui/chip';
 import { cn } from '../ui/cn';
+import { Hint } from '../ui/hint';
 import * as D from '../ui/dialog';
 import { Field, FormError } from '../ui/field';
 import { Input, Textarea } from '../ui/input';
@@ -480,7 +481,11 @@ function AgentEditor({ id }: { id: string }) {
             />
           </Section>
 
-          <Section id="skills" title="Skills">
+          <Section
+            id="skills"
+            title="Skills"
+            hint="Written know-how the agent reads when a task calls for it, such as how your team reviews code. Add them on Skills, then turn them on here."
+          >
             <SkillsSection
               agentId={agent.id}
               skills={agent.skills}
@@ -496,7 +501,11 @@ function AgentEditor({ id }: { id: string }) {
             />
           </Section>
 
-          <Section id="tools" title="Tools & policies">
+          <Section
+            id="tools"
+            title="Tools & policies"
+            hint="What the agent may do outside its sandbox, one tool at a time. Ask holds a call in Approvals until a person decides."
+          >
             <McpServersPicker
               agent={agent}
               onSaved={(next) =>
@@ -896,7 +905,7 @@ const heading = (size: string) =>
     size,
   );
 
-function Section(props: { id: string; title: string; children: ReactNode }) {
+function Section(props: { id: string; title: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <section
       id={props.id}
@@ -904,9 +913,12 @@ function Section(props: { id: string; title: string; children: ReactNode }) {
       className="scroll-mt-20 pb-9 md:scroll-mt-22"
     >
       {/* Ruled off under its name, as Linear's lists are. */}
-      <h2 id={`${props.id}-title`} className="mb-4 border-b border-line pb-2 text-section">
-        {props.title}
-      </h2>
+      <div className="mb-4 flex items-center gap-1 border-b border-line pb-2">
+        <h2 id={`${props.id}-title`} className="text-section">
+          {props.title}
+        </h2>
+        {props.hint && <Hint topic={props.title}>{props.hint}</Hint>}
+      </div>
       {props.children}
     </section>
   );
