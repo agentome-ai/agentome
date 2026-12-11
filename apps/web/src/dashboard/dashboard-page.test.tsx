@@ -306,7 +306,9 @@ describe('the dashboard', () => {
     expect(items.some((text) => text?.startsWith('Run stopped'))).toBe(true);
     // Whose computers can take a run.
     expect(
-      screen.getByRole('link', { name: 'Online: Maria Garcia, Ann Admin' }).getAttribute('href'),
+      screen
+        .getByRole('link', { name: 'Ready to run: Maria Garcia’s computer, Ann Admin’s computer' })
+        .getAttribute('href'),
     ).toBe('/admin/computers');
   });
 
@@ -338,12 +340,27 @@ describe('the dashboard', () => {
   it('says so when nothing is going and nothing finished today', async () => {
     renderDashboard({});
     // The call and the task in review still wait; the agent that ran this week rests.
-    expect(await screen.findByText('No agent at work, 2 things wait for you.')).toBeTruthy();
+    expect(
+      await screen.findByText('No agent at work, 1 approval and 1 task to review wait for you.'),
+    ).toBeTruthy();
     const card = within(screen.getByRole('article', { name: 'Payments' }));
     expect(card.getByText('Idle')).toBeTruthy();
     expect(card.getByText(/^Last:/).textContent).toBe(
       'Last: Payments backend Bump the SDK, done 1 h ago',
     );
     expect(screen.getByText('No runs yet.')).toBeTruthy();
+    // No run yet at all: the steps to the first one, those the server already has ticked off.
+    const steps = within(screen.getByRole('region', { name: 'First steps' }));
+    expect(steps.getByText('3 of 4 done')).toBeTruthy();
+    const next = steps.getByRole('link', { name: /Give it a first task/ });
+    expect(next.getAttribute('aria-current')).toBe('step');
+    expect(next.getAttribute('href')).toBe('/tasks');
+    expect(steps.getByRole('link', { name: /^Create an agent, done/ })).toBeTruthy();
+  });
+
+  it('shows no first steps once a run has happened', async () => {
+    renderDashboard({ done: [ended('r9', 'done', 30)] });
+    await screen.findByText('Done today');
+    expect(screen.queryByRole('region', { name: 'First steps' })).toBeNull();
   });
 });

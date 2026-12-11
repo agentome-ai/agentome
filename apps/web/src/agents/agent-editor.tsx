@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
 import { fieldChip } from '../ui/chip';
 import { cn } from '../ui/cn';
+import { Hint } from '../ui/hint';
 import * as D from '../ui/dialog';
 import { Field, FormError } from '../ui/field';
 import { Input, Textarea } from '../ui/input';
@@ -26,7 +27,7 @@ import { McpServersPicker } from './mcp-section';
 import { SkillsSection } from './skills-section';
 import { TransferDialog } from './transfer-dialog';
 import { AgentTile, Tint } from '../ui/tint';
-import { Laptop } from 'lucide-react';
+import { Ban, Laptop, Lock } from 'lucide-react';
 import { useEnterprise } from '../admin/license-data';
 import { PROPOSE_INSTRUCTIONS } from '@agentome/shared';
 
@@ -480,7 +481,11 @@ function AgentEditor({ id }: { id: string }) {
             />
           </Section>
 
-          <Section id="skills" title="Skills">
+          <Section
+            id="skills"
+            title="Skills"
+            hint="Written know-how the agent reads when a task calls for it, such as how your team reviews code. Add them on Skills, then turn them on here."
+          >
             <SkillsSection
               agentId={agent.id}
               skills={agent.skills}
@@ -496,7 +501,11 @@ function AgentEditor({ id }: { id: string }) {
             />
           </Section>
 
-          <Section id="tools" title="Tools & policies">
+          <Section
+            id="tools"
+            title="Tools & policies"
+            hint="What the agent may do outside its sandbox, one tool at a time. Ask holds a call in Approvals until a person decides."
+          >
             <McpServersPicker
               agent={agent}
               onSaved={(next) =>
@@ -896,7 +905,7 @@ const heading = (size: string) =>
     size,
   );
 
-function Section(props: { id: string; title: string; children: ReactNode }) {
+function Section(props: { id: string; title: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <section
       id={props.id}
@@ -904,9 +913,12 @@ function Section(props: { id: string; title: string; children: ReactNode }) {
       className="scroll-mt-20 pb-9 md:scroll-mt-22"
     >
       {/* Ruled off under its name, as Linear's lists are. */}
-      <h2 id={`${props.id}-title`} className="mb-4 border-b border-line pb-2 text-section">
-        {props.title}
-      </h2>
+      <div className="mb-4 flex items-center gap-1 border-b border-line pb-2">
+        <h2 id={`${props.id}-title`} className="text-section">
+          {props.title}
+        </h2>
+        {props.hint && <Hint topic={props.title}>{props.hint}</Hint>}
+      </div>
       {props.children}
     </section>
   );
@@ -965,6 +977,8 @@ function Instructions(props: { value: string; error?: string; onChange: (value: 
 
 type Policy = Agent['tools'][number]['policy'];
 
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
 /**
  * Who decides each tool. The workspace tools stay allowed: the CLI runs them alone, with
  * nobody to ask. The code host tools go through the gateway, which follows these, and a
@@ -982,25 +996,32 @@ function PolicyMatrix(props: {
   const latest = useRef<Record<string, number>>({});
   const queue = useRef<Record<string, Promise<void>>>({});
   const [error, setError] = useState<string>();
-  // Auto or manual, as the tools stand now: what Workspace and the team's step do is not the
-  // owner's switch, and a tool denied stays denied either way.
+  // The tools the owner sets all at once: what Workspace and the team's step do is not the
+  // owner's choice, new instructions always ask, and a tool denied stays denied either way.
+  const policyOf = (tool: Agent['tools'][number]) => picked[tool.name] ?? tool.policy;
   const switched = agent.tools.filter(
     (tool) =>
       tool.connector !== 'Workspace' &&
       tool.name !== 'team_step' &&
       tool.name !== PROPOSE_INSTRUCTIONS &&
-      (picked[tool.name] ?? tool.policy) !== 'deny',
+      policyOf(tool) !== 'deny',
   );
-  const mode = switched.every((tool) => (picked[tool.name] ?? tool.policy) === 'allow')
-    ? 'auto'
-    : switched.every((tool) => (picked[tool.name] ?? tool.policy) === 'ask')
-      ? 'manual'
-      : 'mixed';
+  const counted = agent.tools.filter((tool) => tool.connector !== 'Workspace');
+  const tally = (['allow', 'ask', 'deny'] as const)
+    .map((policy) => [policy, counted.filter((tool) => policyOf(tool) === policy).length] as const)
+    .filter(([, count]) => count > 0)
+    .map(([policy, count]) => `${count} ${policy}`)
+    .join(', ');
+  // Setting them all is a bulk change of who decides, so it is asked first and can be undone:
+  // one click must not let an agent open pull requests without a person.
+  const [confirming, setConfirming] = useState<'allow' | 'ask'>();
+  const changing = confirming ? switched.filter((tool) => policyOf(tool) !== confirming) : [];
   const [switching, setSwitching] = useState(false);
   async function switchTo(policy: 'allow' | 'ask') {
     if (switching) return;
     setSwitching(true);
     setError(undefined);
+    const before = agent.tools;
     try {
       const next = await api<Agent>(`/api/agents/${agent.id}/tools`, {
         method: 'PUT',
@@ -1008,10 +1029,40 @@ function PolicyMatrix(props: {
       });
       setPicked({});
       props.onModeSaved(next.tools);
+      setConfirming(undefined);
+      // What changed, to put back as it was: the answer says, not the guess the dialog listed.
+      const undo = before.filter((tool) => {
+        const now = next.tools.find((other) => other.name === tool.name);
+        return now && now.policy !== tool.policy;
+      });
+      if (undo.length > 0) {
+        toast(
+          policy === 'allow'
+            ? `${plural(undo.length, 'tool')} now ${undo.length === 1 ? 'runs' : 'run'} without asking`
+            : `${plural(undo.length, 'tool')} now ${undo.length === 1 ? 'asks' : 'ask'} you first`,
+          { action: { label: 'Undo', onClick: () => void restore(undo) } },
+        );
+      }
     } catch (caught) {
-      setError(`Couldn't switch the tools. ${asApiError(caught).message}`);
+      setError(`Couldn't change the tools. ${asApiError(caught).message}`);
+      setConfirming(undefined);
     } finally {
       setSwitching(false);
+    }
+  }
+  async function restore(tools: Agent['tools']) {
+    setError(undefined);
+    try {
+      for (const tool of tools) {
+        const next = await api<Agent>(`/api/agents/${agent.id}/tools/${tool.name}`, {
+          method: 'PUT',
+          body: { policy: tool.policy },
+        });
+        const saved = next.tools.find((other) => other.name === tool.name)?.policy;
+        if (saved) onSaved(tool.name, saved);
+      }
+    } catch (caught) {
+      setError(`Couldn't undo the change. ${asApiError(caught).message}`);
     }
   }
   const grid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4';
@@ -1052,77 +1103,125 @@ function PolicyMatrix(props: {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div
-          role="group"
-          aria-label="Approvals"
-          className="inline-flex rounded-md border border-line p-0.5"
-        >
-          {(['auto', 'manual'] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={mode === value}
-              disabled={switching || switched.length === 0}
-              onClick={() => void switchTo(value === 'auto' ? 'allow' : 'ask')}
-              className="h-7 rounded-[5px] px-3 text-ui text-ink-2 hover:text-ink aria-pressed:bg-hover aria-pressed:font-medium aria-pressed:text-ink"
-            >
-              {value === 'auto' ? 'Auto' : 'Manual'}
-            </button>
-          ))}
-        </div>
-        <p className="text-small text-ink-3">
-          {mode === 'auto'
-            ? 'Every tool runs without asking, except the ones you deny.'
-            : mode === 'manual'
-              ? 'Every tool asks you first, except the ones you deny.'
-              : 'Some tools ask you first, some run without asking. Auto or Manual sets them all.'}
+        <p className="text-small text-ink-2">
+          {tally ? `${tally}. ` : ''}Policies save as you change them.
         </p>
+        <div role="group" aria-label="Set every tool" className="ms-auto flex gap-2">
+          <Button
+            size="sm"
+            disabled={switching || !switched.some((tool) => policyOf(tool) !== 'ask')}
+            onClick={() => setConfirming('ask')}
+          >
+            Ask for all…
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={switching || !switched.some((tool) => policyOf(tool) !== 'allow')}
+            onClick={() => setConfirming('allow')}
+          >
+            Allow all…
+          </Button>
+        </div>
       </div>
+      <D.Dialog open={!!confirming} onOpenChange={(open) => !open && setConfirming(undefined)}>
+        <D.DialogContent>
+          <D.DialogTitle>
+            {confirming === 'allow'
+              ? `Allow ${plural(changing.length, 'tool')} without asking?`
+              : `Ask before ${plural(changing.length, 'tool')}?`}
+          </D.DialogTitle>
+          <D.DialogDescription>
+            {confirming === 'allow'
+              ? `${agent.name} will run these without waiting for you. Tools you deny stay denied.`
+              : `${agent.name} will wait in Approvals before each of these. Tools you deny stay denied.`}
+          </D.DialogDescription>
+          <ul className="max-h-60 list-disc overflow-y-auto ps-5 text-ink-2">
+            {changing.map((tool) => (
+              <li key={tool.name}>{tool.title}</li>
+            ))}
+          </ul>
+          <D.DialogFooter>
+            <D.DialogClose asChild>
+              <Button variant="quiet">Cancel</Button>
+            </D.DialogClose>
+            <Button
+              variant={confirming === 'allow' ? 'danger' : 'primary'}
+              disabled={switching}
+              onClick={() => confirming && void switchTo(confirming)}
+            >
+              {confirming === 'allow' ? 'Allow all' : 'Ask for all'}
+            </Button>
+          </D.DialogFooter>
+        </D.DialogContent>
+      </D.Dialog>
       {connectors.map((connector) => {
         const fixed = connector === 'Workspace';
         return (
           <div key={connector} role="group" aria-label={connector}>
             <p className="pt-3 pb-1 text-small text-ink-3">
               {fixed
-                ? 'Workspace, always allowed'
+                ? "Workspace: files and commands inside the run's sandbox"
                 : agent.mcpServers.some((server) => server.name === connector)
                   ? `${connector}, MCP server`
                   : connector}
             </p>
             {agent.tools
               .filter((tool) => tool.connector === connector)
-              .map((tool) => (
-                <RadioGroup
-                  key={tool.name}
-                  value={picked[tool.name] ?? tool.policy}
-                  disabled={fixed}
-                  onValueChange={(value) => void choose(tool.name, value as Policy)}
-                  aria-label={tool.title}
-                  className={cn(grid, 'min-h-12 border-b border-line py-1.5')}
-                >
-                  {/* What the tool does first; its identifier for whoever reads the logs. */}
+              .map((tool) => {
+                // What the tool does first; its identifier for whoever reads the logs.
+                const label = (
                   <span className="min-w-0 justify-self-start">
                     <span className="block">{tool.title}</span>
                     <code className="text-small break-all text-ink-3">{tool.name}</code>
                   </span>
-                  <span className="inline-flex rounded-md border border-line-strong p-0.5">
-                    {/* New instructions wait for the owner every time: Allow is not theirs. */}
-                    <RadioSegment
-                      value="allow"
-                      aria-label="Allow"
-                      disabled={tool.name === PROPOSE_INSTRUCTIONS}
+                );
+                // Not a choice: the CLI runs these alone, inside the run's sandbox.
+                if (fixed) {
+                  return (
+                    <div
+                      key={tool.name}
+                      role="group"
+                      aria-label={tool.title}
+                      className={cn(grid, 'min-h-12 border-b border-line py-1.5')}
                     >
-                      Allow
-                    </RadioSegment>
-                    <RadioSegment value="ask" tone="ask" aria-label="Ask owner">
-                      Ask
-                    </RadioSegment>
-                    <RadioSegment value="deny" aria-label="Deny">
-                      Deny
-                    </RadioSegment>
-                  </span>
-                </RadioGroup>
-              ))}
+                      {label}
+                      <span className="inline-flex items-center gap-1.5 text-small text-ink-2">
+                        <Lock aria-hidden="true" className="size-3.5 text-ink-3" />
+                        Always allowed
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <RadioGroup
+                    key={tool.name}
+                    value={policyOf(tool)}
+                    onValueChange={(value) => void choose(tool.name, value as Policy)}
+                    aria-label={tool.title}
+                    className={cn(grid, 'min-h-12 border-b border-line py-1.5')}
+                  >
+                    {label}
+                    <span className="inline-flex gap-0.5 rounded-md border border-line-strong p-0.5">
+                      {/* New instructions wait for the owner every time: Allow is not theirs. */}
+                      <RadioSegment
+                        value="allow"
+                        aria-label="Allow"
+                        disabled={tool.name === PROPOSE_INSTRUCTIONS}
+                      >
+                        Allow
+                      </RadioSegment>
+                      <RadioSegment value="ask" tone="ask" aria-label="Ask">
+                        Ask
+                      </RadioSegment>
+                      <RadioSegment value="deny" tone="deny" aria-label="Deny">
+                        <Ban aria-hidden className="size-3" />
+                        Deny
+                      </RadioSegment>
+                    </span>
+                  </RadioGroup>
+                );
+              })}
           </div>
         );
       })}
@@ -1132,8 +1231,8 @@ function PolicyMatrix(props: {
         </div>
       )}
       <p className="mt-3 text-small text-ink-3">
-        Policies save as you change them. Ask owner holds the call in Approvals until you approve or
-        deny it.
+        Allow runs the tool without asking. Ask holds the call in Approvals until you approve or
+        deny it. Deny refuses it.
       </p>
     </div>
   );

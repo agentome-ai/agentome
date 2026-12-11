@@ -26,7 +26,8 @@ import { isInWork, type TaskPage, type TaskStatus, type TaskSummary } from './ta
 const columns: [string, string, string][] = [
   ['Title', '', 'font-medium'],
   ['Agent', 'w-48 max-lg:hidden', 'text-ink-2 md:max-lg:hidden max-md:order-1'],
-  ['Status', 'w-28', ''],
+  // Wide enough for "Waiting for you" whole: the one status that asks the reader to act.
+  ['Status', 'w-36', ''],
   ['Last run', 'w-60 max-md:w-14', 'max-md:order-2 max-md:ml-auto'],
   ['Created', 'w-32 max-xl:hidden', 'text-right text-ink-2 max-xl:hidden'],
 ];
@@ -100,6 +101,24 @@ export function TasksPage() {
       current = false;
     };
   }, [filters, attempt]);
+
+  // Nothing open, for the same agent: say how many wait for review, so the empty list does
+  // not read as nothing to do when the dashboard counts tasks to review.
+  const openEmpty = view === 'open' && list?.tasks.length === 0;
+  const [inReview, setInReview] = useState<{ count: number; more: boolean }>();
+  useEffect(() => {
+    setInReview(undefined);
+    if (!openEmpty) return;
+    let current = true;
+    api<TaskPage>(`/api/tasks${query(agent, 'review')}`).then(
+      (data) =>
+        current && setInReview({ count: data.tasks.length, more: Boolean(data.nextBefore) }),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [openEmpty, agent]);
 
   async function loadMore() {
     if (!list?.nextBefore || more === 'loading') return;
@@ -198,12 +217,21 @@ export function TasksPage() {
               <EmptyState
                 title={view === 'all' ? 'No tasks yet' : `No ${views[view].toLowerCase()} tasks`}
                 preview="rows"
+                action={
+                  inReview && inReview.count > 0 ? (
+                    <Button onClick={() => filter('status', 'review')}>Show tasks in review</Button>
+                  ) : undefined
+                }
               >
-                {view === 'done'
-                  ? 'A task moves here when you mark it as done on its page.'
-                  : view === 'review'
-                    ? 'A task waits here for you once its run is done: mark it as done or run it again.'
-                    : `Give ${agentName ?? 'an agent'} something to do: create a task, then run it on a connected computer.`}
+                {inReview && inReview.count > 0
+                  ? `Nothing is in work. ${inReview.count}${inReview.more ? '+' : ''} ${
+                      inReview.count === 1 && !inReview.more ? 'task waits' : 'tasks wait'
+                    } for your review.`
+                  : view === 'done'
+                    ? 'A task moves here when you mark it as done on its page.'
+                    : view === 'review'
+                      ? 'A task waits here for you once its run is done: mark it as done or run it again.'
+                      : `Give ${agentName ?? 'an agent'} something to do: create a task, then run it on a connected computer.`}
               </EmptyState>
             ) : (
               <div ref={rows}>

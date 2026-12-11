@@ -16,9 +16,10 @@ import { textLink } from '../ui/properties';
 import { EmptyState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
+import { Hint } from '../ui/hint';
 import * as D from '../ui/dialog';
 import { FormError } from '../ui/field';
-import { jumpTo, Markdown } from '../ui/markdown';
+import { Markdown } from '../ui/markdown';
 import { Status } from '../ui/status';
 import {
   type Artifact,
@@ -143,7 +144,7 @@ function RunView({ run, reload }: { run: RunDetail; reload: () => Promise<void> 
             {/* What the server and the computer logged for this run: an admin's. */}
             {me.role === 'admin' && (
               <Button variant="quiet" asChild>
-                <Link to={`/admin/logs?run=${run.id}&level=debug`}>Logs</Link>
+                <Link to={`/admin/logs?run=${run.id}&level=debug`}>Server logs</Link>
               </Button>
             )}
             <CancelRun run={run} onCancelled={reload} />
@@ -505,7 +506,12 @@ function Artifacts(props: { artifacts: Artifact[]; live: boolean; answer: Answer
   const sorted = [...props.artifacts].sort(
     (left, right) => kindOrder.indexOf(left.kind) - kindOrder.indexOf(right.kind),
   );
-  const texts = sorted.filter((artifact) => !isCard(artifact));
+  // A report that repeats the final answer is the Result above already: listing it here only
+  // pointed back up the same page.
+  const answer = props.answer;
+  const repeated = (artifact: Artifact) =>
+    answer !== 'pending' && !!answer && repeatsAnswer(artifact, answer);
+  const texts = sorted.filter((artifact) => !isCard(artifact) && !repeated(artifact));
   const cards = sorted.filter(isCard);
   return (
     <Section id="artifacts" title="Artifacts">
@@ -515,6 +521,9 @@ function Artifacts(props: { artifacts: Artifact[]; live: boolean; answer: Answer
             ? 'Branches and reports show up here when the run finishes.'
             : 'This run left no branch or report.'}
         </p>
+      )}
+      {sorted.length > 0 && texts.length === 0 && cards.length === 0 && (
+        <p className="text-ink-3">No branch. The report is the result above.</p>
       )}
       {texts.length > 0 && (
         <ul className="grid grid-cols-[minmax(0,1fr)] gap-4">
@@ -589,23 +598,12 @@ function ArtifactBody(props: { artifact: Artifact; answer: Answer }) {
   const { kind, ref, meta } = artifact;
   if (kind === 'report') {
     if (answer === 'pending') return null;
-    // The report repeats the final answer, which the transcript ends with: shown there once.
-    if (answer && repeatsAnswer(artifact, answer)) return <AnswerLink />;
     // The aside scrolls on its own, so a long report pushes Cost down rather than off the page.
     return (
       <Markdown className="text-ui">{typeof meta.text === 'string' ? meta.text : ref}</Markdown>
     );
   }
   return <Address value={ref} />;
-}
-
-/** To the answer under Result, scrolled to and focused in place (`jumpTo`). */
-function AnswerLink() {
-  return (
-    <a href="#final-answer" className={textLink} onClick={(event) => jumpTo(event, 'final-answer')}>
-      The final answer, shown under Result
-    </a>
-  );
 }
 
 /** A link when the value is an http(s) address, its literal text otherwise. */
@@ -632,7 +630,13 @@ function Cost({ run, live }: { run: RunDetail; live: boolean }) {
         <>
           <p className="font-medium">
             {totalUsd ? formatUsd(totalUsd) : <Faint>Not priced yet</Faint>}{' '}
-            <span className="text-small font-normal text-ink-3">at API prices</span>
+            <span className="inline-flex items-center gap-1 text-small font-normal text-ink-3">
+              at API prices
+              <Hint topic="at API prices">
+                What the run would have cost with an API key. On a Claude or ChatGPT subscription
+                you pay only the subscription.
+              </Hint>
+            </span>
           </p>
           <div className="mt-2">
             <Disclosure quiet flush summary={<span className="text-ink-2">By model</span>}>

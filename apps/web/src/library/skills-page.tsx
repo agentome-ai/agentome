@@ -216,6 +216,9 @@ function SkillFiles({ skill }: { skill: Skill }) {
   );
 }
 
+/** A SKILL.md without its front matter: the part an agent reads as instructions. */
+const bodyOf = (content: string) => content.replace(/^---[\s\S]*?---\s*/, '').trim();
+
 /**
  * One skill, whole: its SKILL.md as it reads, Edit for its author (which saves a new version),
  * Share for an admin and Delete in the menu. With `new` it is the form for a skill to add.
@@ -455,12 +458,22 @@ function SkillPane(props: {
               what an agent wrote. */}
           <div className="rounded-xl border border-line bg-raised px-5 py-4">
             <p className="mb-3 font-mono text-small text-ink-3">SKILL.md</p>
-            {loaded && (
-              <Suspense>
-                <Markdown className="max-w-[80ch]">
-                  {loaded.content.replace(/^---[\s\S]*?---\s*/, '')}
-                </Markdown>
+            {/* Never an empty box: the text as it is until the Markdown renderer has loaded,
+                and a line while the skill itself loads. */}
+            {!loaded ? (
+              <p className="text-ink-3">Loading the skill…</p>
+            ) : bodyOf(loaded.content) ? (
+              <Suspense
+                fallback={
+                  <pre className="max-w-[80ch] font-sans whitespace-pre-wrap">
+                    {bodyOf(loaded.content)}
+                  </pre>
+                }
+              >
+                <Markdown className="max-w-[80ch]">{bodyOf(loaded.content)}</Markdown>
               </Suspense>
+            ) : (
+              <p className="text-ink-3">This SKILL.md has its name and description only.</p>
             )}
           </div>
           {loaded && loaded.files.length > 0 && <SkillFiles skill={loaded} />}

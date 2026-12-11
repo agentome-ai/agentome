@@ -29,6 +29,7 @@ const templates = [
   version: 1,
   description: `What ${name} does.`,
   modelPref: null,
+  instructions: `# ${name}\n\nWrite tests first.`,
 }));
 
 function renderAgents(routes: Parameters<typeof mockApi>[0]) {
@@ -115,6 +116,9 @@ describe('Agents', () => {
     expect(table.getByRole('link', { name: 'Checkout QA' }).closest('tr')?.textContent).toContain(
       'Running, 4 min ago',
     );
+    // Accepted is explained where it is read, behind its "i".
+    await userEvent.setup().click(table.getByRole('button', { name: 'About Accepted' }));
+    expect(await screen.findByText(/the share a person marked Done/)).toBeTruthy();
     const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
     expect(within(sidebar).getByRole('link', { name: 'Checkout QA, Running' })).toBeTruthy();
     // A finished run is not news: the sidebar lists only what is alive, waiting or failed.
@@ -142,6 +146,9 @@ describe('Agents', () => {
     const role = within(dialog).getByRole('textbox', { name: 'Role title' }) as HTMLInputElement;
     await within(dialog).findByRole('radio', { name: 'Backend developer' });
     expect(name.value).toBe('Backend developer');
+    // What the template starts the agent with, folded, before anything is made.
+    const preview = within(dialog).getByText('What Backend developer starts with');
+    expect(preview.closest('details')?.textContent).toContain('Write tests first.');
 
     await user.click(within(dialog).getByRole('radio', { name: 'Code reviewer' }));
     expect([name.value, role.value]).toEqual(['Code reviewer', 'Code reviewer']);

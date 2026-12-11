@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -215,10 +215,9 @@ describe('the agent editor', () => {
     expect(within(sheet()).getByRole('heading', { name: 'Payments backend' })).toBeTruthy();
     expect(within(sheet()).getByText('Backend developer')).toBeTruthy();
     // The platform's tools, read-only until the tool library.
-    const bash = screen.getByRole('radiogroup', { name: 'Run commands' });
-    expect(within(bash).getByRole('radio', { name: 'Allow' }).getAttribute('aria-checked')).toBe(
-      'true',
-    );
+    const bash = screen.getByRole('group', { name: 'Run commands' });
+    expect(within(bash).getByText('Always allowed')).toBeTruthy();
+    expect(within(bash).queryByRole('radio')).toBeNull();
     expect(within(sheet()).getByRole('button', { name: 'Transfer ownership' })).toHaveProperty(
       'disabled',
       false,
@@ -556,9 +555,9 @@ describe("the agent's MCP servers", () => {
     const group = await within(section).findByRole('group', { name: 'tracker' });
     expect(within(group).getByText('tracker, MCP server')).toBeTruthy();
     const policy = within(group).getByRole('radiogroup', { name: 'Create an issue' });
-    expect(
-      within(policy).getByRole('radio', { name: 'Ask owner' }).getAttribute('aria-checked'),
-    ).toBe('true');
+    expect(within(policy).getByRole('radio', { name: 'Ask' }).getAttribute('aria-checked')).toBe(
+      'true',
+    );
   });
 });
 
@@ -624,39 +623,61 @@ describe('a server the person has not signed in to', () => {
   });
 });
 
-describe('auto and manual', () => {
-  it('switches every tool at once and says which mode the tools are in', async () => {
-    const tool = (name: string, policy: string) => ({
-      connector: 'Code host',
-      name,
-      title: name,
-      policy,
-    });
-    const mixed = [
-      tool('memory_read', 'allow'),
-      tool('code_host_open_change_request', 'ask'),
-      tool('memory_write', 'deny'),
-    ];
-    const allowed = [
-      tool('memory_read', 'allow'),
-      tool('code_host_open_change_request', 'allow'),
-      tool('memory_write', 'deny'),
-    ];
+describe('setting every tool at once', () => {
+  const tool = (name: string, policy: string) => ({
+    connector: 'Code host',
+    name,
+    title: name,
+    policy,
+  });
+  const mixed = [
+    tool('memory_read', 'allow'),
+    tool('code_host_open_change_request', 'ask'),
+    tool('memory_write', 'deny'),
+  ];
+  const allowed = [
+    tool('memory_read', 'allow'),
+    tool('code_host_open_change_request', 'allow'),
+    tool('memory_write', 'deny'),
+  ];
+
+  it('asks first, names the tools that change, and can be undone', async () => {
     const { calls, user } = renderEditor({
       [`GET ${url}`]: { ...agent, tools: mixed },
       [`PUT ${url}/tools`]: { ...agent, tools: allowed },
+      [`PUT ${url}/tools/code_host_open_change_request`]: { ...agent, tools: mixed },
     });
     const section = await screen.findByRole('region', { name: 'Tools & policies' });
-    expect(within(section).getByText(/Some tools ask you first/)).toBeTruthy();
-    const switcher = within(section).getByRole('group', { name: 'Approvals' });
-    await user.click(within(switcher).getByRole('button', { name: 'Auto' }));
+    expect(within(section).getByText(/1 allow, 1 ask, 1 deny/)).toBeTruthy();
+    await user.click(within(section).getByRole('button', { name: 'Allow all…' }));
+    // Nothing changes before the person says so.
+    expect(calls.some((call) => call.route === `PUT ${url}/tools`)).toBe(false);
+    const dialog = await screen.findByRole('dialog', { name: 'Allow 1 tool without asking?' });
+    expect(within(dialog).getByText('code_host_open_change_request')).toBeTruthy();
+    expect(within(dialog).queryByText('memory_write')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Allow all' }));
     expect(calls.find((call) => call.route === `PUT ${url}/tools`)?.body).toEqual({
       policy: 'allow',
     });
-    expect(await within(section).findByText(/Every tool runs without asking/)).toBeTruthy();
-    expect(
-      within(switcher).getByRole('button', { name: 'Auto' }).getAttribute('aria-pressed'),
-    ).toBe('true');
+    expect(await within(section).findByText(/2 allow, 1 deny/)).toBeTruthy();
+
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(
+        calls.find((call) => call.route === `PUT ${url}/tools/code_host_open_change_request`)?.body,
+      ).toEqual({ policy: 'ask' }),
+    );
+    expect(await within(section).findByText(/1 allow, 1 ask, 1 deny/)).toBeTruthy();
+  });
+
+  it('changes nothing when the person cancels', async () => {
+    const { calls, user } = renderEditor({ [`GET ${url}`]: { ...agent, tools: mixed } });
+    const section = await screen.findByRole('region', { name: 'Tools & policies' });
+    await user.click(within(section).getByRole('button', { name: 'Allow all…' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.some((call) => call.route === `PUT ${url}/tools`)).toBe(false);
   });
 });
 
@@ -751,14 +772,14 @@ describe('the policy matrix', () => {
     const radio = (name: string) => within(group).getByRole('radio', { name });
     await user.click(radio('Allow'));
     await user.click(radio('Deny'));
-    await user.click(radio('Ask owner'));
-    expect(radio('Ask owner').getAttribute('aria-checked')).toBe('true');
+    await user.click(radio('Ask'));
+    expect(radio('Ask').getAttribute('aria-checked')).toBe('true');
     expect(sent).toEqual(['allow']);
     await act(async () => releaseFirst());
     // Deny went stale while it waited, so it is never sent; the server ends with the last one.
     await vi.waitFor(() => expect(sent).toEqual(['allow', 'ask']));
     await act(async () => {});
-    expect(radio('Ask owner').getAttribute('aria-checked')).toBe('true');
+    expect(radio('Ask').getAttribute('aria-checked')).toBe('true');
   });
 
   it('shows the last 30 days of quality, and the tasks that came back most', async () => {
