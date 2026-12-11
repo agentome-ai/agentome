@@ -115,6 +115,9 @@ describe('Agents', () => {
     expect(table.getByRole('link', { name: 'Checkout QA' }).closest('tr')?.textContent).toContain(
       'Running, 4 min ago',
     );
+    // Accepted is explained where it is read, behind its "i".
+    await userEvent.setup().click(table.getByRole('button', { name: 'About Accepted' }));
+    expect(await screen.findByText(/the share a person marked Done/)).toBeTruthy();
     const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
     expect(within(sidebar).getByRole('link', { name: 'Checkout QA, Running' })).toBeTruthy();
     // A finished run is not news: the sidebar lists only what is alive, waiting or failed.

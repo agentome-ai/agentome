@@ -106,6 +106,14 @@ describe('approvals', () => {
     ]);
   });
 
+  it('names the kind of each request in the list as a noun, not as a button word', async () => {
+    renderApprovals([openPr, question]);
+    const list = within(await screen.findByRole('list', { name: 'Waiting for you' }));
+    const [step, asked] = list.getAllByRole('listitem');
+    expect(step?.textContent).toContain('Needs approval');
+    expect(asked?.textContent).toContain('Question');
+  });
+
   it('has no such button for a question: a question is asked each time', async () => {
     renderApprovals([question]);
     await screen.findAllByText('Which region first?');

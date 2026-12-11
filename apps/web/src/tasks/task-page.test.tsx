@@ -210,7 +210,7 @@ describe('a task', () => {
       'POST /api/tool-calls/c1/approve': answer(200, {}),
       'POST /api/tool-calls/c2/deny': answer(200, {}),
     });
-    const here = within(await screen.findByRole('region', { name: '2 steps wait for you' }));
+    const here = within(await screen.findByRole('region', { name: '2 approvals wait for you' }));
     expect(here.getAllByRole('listitem')).toHaveLength(2);
     await user.click(here.getAllByRole('button', { name: 'Approve' })[0] as HTMLElement);
     expect(calls.some((call) => call.route === 'POST /api/tool-calls/c1/approve')).toBe(true);

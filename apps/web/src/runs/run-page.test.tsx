@@ -341,20 +341,17 @@ describe('the run page', () => {
     expect(within(cost).getByText(/Estimate at API list prices/)).toBeTruthy();
   });
 
-  it('points the report of a live run at its final answer, and lists commits kept nowhere', async () => {
-    const { user } = renderRun({
+  it('leaves out a report that repeats the final answer, and lists commits kept nowhere', async () => {
+    renderRun({
       'GET /api/runs/r1': { ...changelogRun.run, id: 'r1' } as RunDetail,
     });
     const artifacts = await screen.findByRole('region', { name: 'Artifacts' });
     const source = latest();
     for (const event of changelogRun.events) source.emit('run', event);
     source.emit('status', { status: 'done' });
-    const [report, commits] = within(artifacts).getAllByRole('listitem') as HTMLElement[];
-
-    const link = within(report as HTMLElement).getByRole('link', {
-      name: 'The final answer, shown under Result',
-    });
-    expect(link.getAttribute('href')).toBe('#final-answer');
+    // The report is the Result: no link from the aside back up the same page.
+    expect(within(artifacts).queryByRole('link', { name: /final answer/ })).toBeNull();
+    const [commits] = within(artifacts).getAllByRole('listitem') as HTMLElement[];
     // A done run leads with its answer, under Result, focusable for the keyboard.
     const answer = screen.getByRole('region', { name: 'Result' });
     expect(answer.id).toBe('final-answer');
@@ -362,16 +359,12 @@ describe('the run page', () => {
     expect(answer.tabIndex).toBe(-1);
     // The answer is in the page once: the transcript points up to it.
     expect(screen.getAllByText(/^I didn't add version entries/)).toHaveLength(1);
-    // In place: the browser's own jump would leave a history entry the router cannot hold.
-    await user.click(link);
-    expect(document.activeElement).toBe(answer);
-    expect(window.location.hash).toBe('');
 
     // Not pushed: no branch by that name exists anywhere, so none is named.
     expect(commits?.textContent).toBe('Commits1 commitNot pushed');
   });
 
-  it('links a report cut at 20,000 characters, and shows the report of a run not done', async () => {
+  it('leaves out a report cut at 20,000 characters, and shows the report of a run not done', async () => {
     const long = `${'All checks pass. '.repeat(1_500)}The end.`;
     const answered = (status: RunDetail['status'], text: string): RunDetail => ({
       ...run,
@@ -383,7 +376,7 @@ describe('the run page', () => {
     const artifacts = await screen.findByRole('region', { name: 'Artifacts' });
     latest().emit('run', message(0, long));
     latest().emit('status', { status: 'done' });
-    expect(within(artifacts).getByRole('link', { name: /^The final answer/ })).toBeTruthy();
+    expect(within(artifacts).getByText('No branch. The report is the result above.')).toBeTruthy();
     cleanup();
 
     // A failed run's report is the error, not an answer: shown at once, though it repeats.
@@ -430,7 +423,7 @@ describe('the run page', () => {
     expect(within(artifacts).getByText(/^# Backend developer/)).toBeTruthy();
     for (const event of instructionsRun.events.slice(1)) retry.emit('run', event);
     retry.emit('status', { status: 'done' });
-    expect(within(artifacts).getByRole('link', { name: /^The final answer/ })).toBeTruthy();
+    expect(within(artifacts).queryByText(/^# Backend developer/)).toBeNull();
   });
 
   it('says a run is not priced yet', async () => {

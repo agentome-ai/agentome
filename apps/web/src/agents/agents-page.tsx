@@ -7,6 +7,7 @@ import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, ErrorState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
+import { Hint } from '../ui/hint';
 import * as D from '../ui/dialog';
 import { Field, FormError } from '../ui/field';
 import { Input } from '../ui/input';
@@ -118,7 +119,17 @@ function AgentsTable({ agents }: { agents: AgentSummary[] }) {
         <TableRow>
           {columns.map(([label, , className]) => (
             <TableHead key={label} className={className}>
-              {label}
+              {label === 'Accepted' ? (
+                <span className="inline-flex items-center gap-1">
+                  {label}
+                  <Hint topic="Accepted">
+                    Of the tasks the agent handed over in the last 30 days, the share a person
+                    marked Done. The rest are in review or went back to work.
+                  </Hint>
+                </span>
+              ) : (
+                label
+              )}
             </TableHead>
           ))}
         </TableRow>

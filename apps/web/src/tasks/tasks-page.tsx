@@ -26,7 +26,8 @@ import { isInWork, type TaskPage, type TaskStatus, type TaskSummary } from './ta
 const columns: [string, string, string][] = [
   ['Title', '', 'font-medium'],
   ['Agent', 'w-48 max-lg:hidden', 'text-ink-2 md:max-lg:hidden max-md:order-1'],
-  ['Status', 'w-28', ''],
+  // Wide enough for "Waiting for you" whole: the one status that asks the reader to act.
+  ['Status', 'w-36', ''],
   ['Last run', 'w-60 max-md:w-14', 'max-md:order-2 max-md:ml-auto'],
   ['Created', 'w-32 max-xl:hidden', 'text-right text-ink-2 max-xl:hidden'],
 ];

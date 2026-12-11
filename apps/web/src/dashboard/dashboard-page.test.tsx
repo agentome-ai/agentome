@@ -338,7 +338,9 @@ describe('the dashboard', () => {
   it('says so when nothing is going and nothing finished today', async () => {
     renderDashboard({});
     // The call and the task in review still wait; the agent that ran this week rests.
-    expect(await screen.findByText('No agent at work, 2 things wait for you.')).toBeTruthy();
+    expect(
+      await screen.findByText('No agent at work, 1 approval and 1 task to review wait for you.'),
+    ).toBeTruthy();
     const card = within(screen.getByRole('article', { name: 'Payments' }));
     expect(card.getByText('Idle')).toBeTruthy();
     expect(card.getByText(/^Last:/).textContent).toBe(

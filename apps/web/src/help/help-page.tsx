@@ -28,12 +28,78 @@ const groups: { title: string; keys: [string[], string][] }[] = [
   },
 ];
 
-/** /help: the keyboard shortcuts, grouped by where they work. */
+const guide = 'https://github.com/agentome-ai/agentome/blob/main/docs/guide';
+
+// The guide's pages a newcomer needs first, on GitHub, where they stay current with the code.
+const reading: [string, string, string][] = [
+  ['Getting started', 'getting-started.md', 'From a fresh install to a first run, step by step.'],
+  ['Concepts', 'concepts.md', 'Every word the app uses and how the things fit together.'],
+  [
+    'Approvals and control',
+    'approvals-and-control.md',
+    'Policies, approvals, budgets and what an agent can reach.',
+  ],
+  ['Computers', 'computers.md', 'Where agents run: a computer, a place or a server seat.'],
+];
+
+// The words a newcomer meets on the first screens, as concepts.md defines them, in one line each.
+const words: [string, string][] = [
+  ['Agent', 'An AI employee with a role, instructions, skills, tools and an owner.'],
+  ['Project', 'Where tasks are filed, with the repositories its agents work in.'],
+  ['Task', 'A piece of work for an agent or a team. Each attempt at it is a run.'],
+  ['Run', 'One attempt of an agent at a task, with its plan, transcript and cost.'],
+  [
+    'Where it runs',
+    'A computer of yours, your place on the server, or a server seat with an API key.',
+  ],
+  ['Policy', 'For each tool, Allow runs it, Ask waits for your approval, Deny refuses it.'],
+  ['Approval', 'A tool call or a question that waits for you in Approvals.'],
+  ['Skill', 'Know-how in a SKILL.md that an agent reads when a task needs it.'],
+  [
+    'Cost at API prices',
+    'What runs would cost with an API key. On a subscription you pay only the subscription.',
+  ],
+];
+
+/** /help: where to read more, the main words, and the keyboard shortcuts. */
 export function HelpPage() {
   return (
     <>
       <PageHeader title="Help" />
       <div className={cn(frame.wide, 'grid gap-8 pt-4 pb-24')}>
+        <section aria-labelledby="help-guide" className="grid max-w-248 gap-3">
+          <h2 id="help-guide" className="text-section">
+            The guide
+          </h2>
+          <ul className="grid gap-x-8 lg:grid-cols-2">
+            {reading.map(([title, file, what]) => (
+              <li key={file} className="grid gap-0.5 border-b border-line py-2.5">
+                <a
+                  href={`${guide}/${file}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-ink underline-offset-2 hover:underline"
+                >
+                  {title}
+                </a>
+                <span className="text-small text-ink-3">{what}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section aria-labelledby="help-words" className="grid max-w-248 gap-3">
+          <h2 id="help-words" className="text-section">
+            Main words
+          </h2>
+          <dl className="grid gap-x-8 lg:grid-cols-2">
+            {words.map(([word, meaning]) => (
+              <div key={word} className="grid gap-0.5 border-b border-line py-2.5">
+                <dt className="font-medium text-ink">{word}</dt>
+                <dd className="text-small text-ink-2">{meaning}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
         <h2 className="text-section">Keyboard shortcuts</h2>
         <div className="grid max-w-248 gap-8 lg:grid-cols-2">
           {groups.map((group, index) => (

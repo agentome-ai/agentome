@@ -121,7 +121,7 @@ export function DashboardPage() {
       {header}
       <div className={cn(frame.wide, 'grid gap-6 pt-6 pb-24')}>
         <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-          <p className="text-read text-ink-2">{sentence(working, waiting + review.length)}</p>
+          <p className="text-read text-ink-2">{sentence(working, waiting, review.length)}</p>
           <Online seats={seats} />
         </div>
         <dl className="grid grid-cols-2 overflow-hidden rounded-xl border border-line bg-raised lg:grid-cols-4">
@@ -248,14 +248,21 @@ function projectCards(projects: ProjectListItem[], now: Run[]): ProjectRuns[] {
     .slice(0, CARDS);
 }
 
-/** "2 agents at work, 3 things wait for you." */
-function sentence(working: number, waiting: number) {
+/**
+ * The day in one line. The calls and the tasks to review are named apart, so the numbers match
+ * the blocks below: "3 things" over a block of 2 steps read as a miscount.
+ */
+function sentence(working: number, approvals: number, reviews: number) {
   const agents =
     working === 0 ? 'No agent at work' : `${working} ${working === 1 ? 'agent' : 'agents'} at work`;
+  const parts = [
+    approvals > 0 && `${approvals} ${approvals === 1 ? 'approval' : 'approvals'}`,
+    reviews > 0 && `${reviews} ${reviews === 1 ? 'task' : 'tasks'} to review`,
+  ].filter(Boolean);
   const things =
-    waiting === 0
+    parts.length === 0
       ? 'nothing waits for you'
-      : `${waiting} ${waiting === 1 ? 'thing waits' : 'things wait'} for you`;
+      : `${parts.join(' and ')} ${approvals + reviews === 1 ? 'waits' : 'wait'} for you`;
   return `${agents}, ${things}.`;
 }
 
