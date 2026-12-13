@@ -169,8 +169,10 @@ test('⌘K finds a task by its title and opens it beside the list', async ({ pag
   await palette.getByRole('option', { name: /Add a README to the test repository/ }).click();
   await expect(page).toHaveURL(/\/tasks\?task=k1$/);
   await expect(
-    page.getByRole('complementary', { name: 'Task' }).getByRole('heading', { level: 2 }),
-  ).toHaveText('Add a README to the test repository');
+    page
+      .getByRole('complementary', { name: 'Task' })
+      .getByRole('heading', { level: 2, name: 'Add a README to the test repository' }),
+  ).toBeVisible();
 });
 
 test('Tasks: grouped by where they stand, searched and filtered from the address', async ({
