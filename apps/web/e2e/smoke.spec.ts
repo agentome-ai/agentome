@@ -160,9 +160,13 @@ test('⌘K opens the palette from the keyboard and goes to a page', async ({ pag
 
 test('⌘K finds a task by its title and opens it beside the list', async ({ page }) => {
   await page.goto('/tasks');
+  // The shortcut is the app's once it has loaded, as in the test above.
+  await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByRole('dialog', { name: 'Go to a page' });
+  await expect(palette).toBeVisible();
   await page.keyboard.type('readme');
-  await page.getByRole('option', { name: /Add a README to the test repository/ }).click();
+  await palette.getByRole('option', { name: /Add a README to the test repository/ }).click();
   await expect(page).toHaveURL(/\/tasks\?task=k1$/);
   await expect(
     page.getByRole('complementary', { name: 'Task' }).getByRole('heading', { level: 2 }),

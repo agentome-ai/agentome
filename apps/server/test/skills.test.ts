@@ -180,6 +180,7 @@ describe('the skills library', () => {
       servers: [],
     });
     expect((await usage(bob)).some((held) => held.id === agent.id)).toBe(false);
+    expect((await app.inject({ method: 'GET', url: '/api/library/usage' })).statusCode).toBe(401);
     // Another person's private skill cannot be given to an agent.
     const bobs = (await list(bob)).find((skill) => skill.name === 'twice');
     expect(

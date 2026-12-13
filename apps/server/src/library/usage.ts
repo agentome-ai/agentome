@@ -69,6 +69,8 @@ export async function libraryUsage(db: Db, userId: string): Promise<z.infer<type
 }
 
 export const libraryUsageRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
+  app.addHook('onRequest', app.requireSession);
+
   app.get(
     '/api/library/usage',
     {
