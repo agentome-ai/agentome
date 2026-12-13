@@ -71,7 +71,7 @@ test('a clean installation: setup, sign-in, an invitation, a second person', asy
     10,
   );
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Team' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Ann Admin' }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
@@ -103,12 +103,12 @@ test('a clean installation: setup, sign-in, an invitation, a second person', asy
   await guest.getByLabel('Email').fill('bob@acme.test');
   await guest.getByLabel('Password', { exact: true }).fill(memberPassword);
   await guest.getByRole('button', { name: 'Create account' }).click();
-  await expect(guest.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  await expect(guest.getByRole('heading', { level: 1, name: 'Team' })).toBeVisible();
   await expect(guest.getByRole('button', { name: 'Bob Member' })).toBeVisible();
-  // Admin is not a member's: not in the sidebar, and its address leads to the Dashboard.
+  // Admin is not a member's: not in the sidebar, and its address leads to Team.
   await expect(guest.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
   await guest.goto('/admin/people');
-  await expect(guest.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  await expect(guest.getByRole('heading', { level: 1, name: 'Team' })).toBeVisible();
   await expect(guest).toHaveURL(/\/$/);
 
   // The link worked once; the admin now sees the person and no pending invitation.
@@ -260,7 +260,7 @@ test("a task from the agent's Run: created, run by a scripted computer, run agai
   await expect(activity.getByText('Available when the current run ends.')).toBeVisible();
   await page.getByRole('button', { name: 'Mark as done' }).click();
   await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible();
-  await page.goto('/tasks?status=done');
+  await page.goto('/tasks?state=done');
   await expect(
     page.getByRole('link', { name: 'Add a README to the test repository' }),
   ).toBeVisible();

@@ -168,6 +168,18 @@ describe('the skills library', () => {
     expect(next.id).not.toBe(mine.id);
     expect(await holders(next.id)).toEqual([{ id: agent.id, name: 'Reviewer' }]);
     expect(await holders(mine.id, bob)).toEqual([]);
+    // The Skills page asks the same of every agent at once, a skill by its name and author.
+    const usage = async (who: Person) =>
+      (await call(who, 'GET', '/api/library/usage')).json<{
+        agents: { id: string; name: string; skills: object[]; servers: string[] }[];
+      }>().agents;
+    expect((await usage(admin)).find((held) => held.id === agent.id)).toEqual({
+      id: agent.id,
+      name: 'Reviewer',
+      skills: [{ name: 'code-review', ownerId: admin.id }],
+      servers: [],
+    });
+    expect((await usage(bob)).some((held) => held.id === agent.id)).toBe(false);
     // Another person's private skill cannot be given to an agent.
     const bobs = (await list(bob)).find((skill) => skill.name === 'twice');
     expect(

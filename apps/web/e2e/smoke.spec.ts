@@ -15,10 +15,15 @@ test.beforeEach(({ page }) => mockApi(page));
 
 const pages = [
   '/',
+  '/?agent=a2',
+  '/?agent=a1&task=k1',
+  '/dashboard',
   '/approvals',
   '/agents',
   '/agents/a1',
   '/tasks',
+  '/tasks?group=agent',
+  '/tasks?task=k1',
   '/tasks/k1',
   '/admin/people',
   '/admin/computers',
@@ -144,13 +149,38 @@ test('a report the transcript does not end with wraps, and its code scrolls in t
 
 test('⌘K opens the palette from the keyboard and goes to a page', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Team' })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
   await expect(page.getByRole('dialog', { name: 'Go to a page' })).toBeVisible();
   await page.keyboard.type('appro');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/approvals$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Approvals' })).toBeVisible();
+});
+
+test('⌘K finds a task by its title and opens it beside the list', async ({ page }) => {
+  await page.goto('/tasks');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('readme');
+  await page.getByRole('option', { name: /Add a README to the test repository/ }).click();
+  await expect(page).toHaveURL(/\/tasks\?task=k1$/);
+  await expect(
+    page.getByRole('complementary', { name: 'Task' }).getByRole('heading', { level: 2 }),
+  ).toHaveText('Add a README to the test repository');
+});
+
+test('Tasks: grouped by where they stand, searched and filtered from the address', async ({
+  page,
+}) => {
+  await page.goto('/tasks');
+  await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Search tasks' });
+  await search.fill('checkout');
+  await expect(page).toHaveURL(/q=checkout/);
+  await expect(page.getByRole('link', { name: 'Fix the flaky checkout total test' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Document the payouts API' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page.getByRole('link', { name: 'Document the payouts API' })).toBeVisible();
 });
 
 test('approvals: the queue in words, Approve, then nothing waiting', async ({ page }) => {
@@ -168,7 +198,8 @@ test('approvals: the queue in words, Approve, then nothing waiting', async ({ pa
   });
   await page.goto('/approvals');
   const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
-  await expect(sidebar.getByRole('link', { name: /Approvals/ })).toContainText('3');
+  // What waits on the person is counted on Team, where it shows in each agent's work.
+  await expect(sidebar.getByRole('link', { name: /Team/ })).toContainText('3');
   // An inbox: the requests on the left, the one picked on the right.
   const queue = page.getByRole('list', { name: 'Waiting for you' });
   const first = queue.getByRole('listitem').filter({
@@ -201,7 +232,7 @@ test('approvals: the queue in words, Approve, then nothing waiting', async ({ pa
   await expect(request.getByRole('button', { name: 'More ways to approve' })).toHaveCount(0);
   await request.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Nothing is waiting for you' })).toBeVisible();
-  await expect(sidebar.getByRole('link', { name: /Approvals/ })).not.toContainText(/\d/);
+  await expect(sidebar.getByRole('link', { name: /Team/ })).not.toContainText(/\d/);
   expect(decided).toEqual(['approve tc1', 'deny tc2', 'approve tc3']);
 });
 

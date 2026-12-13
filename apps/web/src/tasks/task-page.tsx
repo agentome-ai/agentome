@@ -15,6 +15,7 @@ import { Properties, Property, textLink } from '../ui/properties';
 import { formatWhen } from '../runs/run-data';
 import { TaskActivity } from './task-activity';
 import { Prose } from './prose';
+import { TaskResult } from './task-result';
 import { TaskStatusMark } from './task-status';
 import type { Task, TaskStatus } from './tasks-data';
 import { WaitingHere } from '../approvals/waiting-here';
@@ -301,6 +302,9 @@ function TaskView({ id }: { id: string }) {
           <TaskFields task={task} onSaved={setTask} className="mb-6 lg:hidden" />
           <WaitingHere which={(call) => call.task?.id === task.id} />
           {task.parent && <AssignedBy parent={task.parent} />}
+          {/* What came of it first, then the changes it made, then what it was asked. */}
+          <TaskResult task={task} />
+          <TaskChangesSection task={task} />
           {/* The task's own text, with no heading of ours: it would read as one of its own. */}
           <section aria-label="Description">
             <InPlace
@@ -317,7 +321,6 @@ function TaskView({ id }: { id: string }) {
               <Description body={task.body} />
             </InPlace>
           </section>
-          <TaskChangesSection task={task} />
           <AssignedTasks task={task} />
 
           <TaskActivity

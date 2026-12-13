@@ -52,6 +52,7 @@ import { useSpanLogger } from './logs/span.js';
 import { createJobs, type Jobs } from './jobs.js';
 import { agentRoutes } from './routes/agents.js';
 import { mcpLibraryRoutes } from './library/mcp.js';
+import { libraryUsageRoutes } from './library/usage.js';
 import { skillRoutes } from './library/skills.js';
 import { memoryRoutes } from './memory/routes.js';
 import { healthRoutes } from './routes/health.js';
@@ -249,6 +250,7 @@ export async function buildApp(
   await app.register(memoryRoutes, { db });
   await app.register(skillRoutes, { db });
   await app.register(mcpLibraryRoutes, { db, config, fetchImpl: mcpFetch });
+  await app.register(libraryUsageRoutes, { db });
   await app.register(taskRoutes, { db, config });
   await app.register(teamRoutes, { db });
   await app.register(projectRoutes, {

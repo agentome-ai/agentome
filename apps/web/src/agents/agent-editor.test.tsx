@@ -298,14 +298,14 @@ describe('the agent editor', () => {
     const { router, user } = renderEditor();
     await screen.findByRole('heading', { level: 1, name: 'Payments backend' });
     await user.type(nameField(), ' v2');
-    const dashboard = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', {
-      name: 'Dashboard',
+    const team = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', {
+      name: 'Team',
     });
-    await user.click(dashboard);
+    await user.click(team);
     const ask = screen.getByRole('dialog', { name: 'Leave without saving?' });
     await user.click(within(ask).getByRole('button', { name: 'Keep editing' }));
     expect((nameField() as HTMLInputElement).value).toBe('Payments backend v2');
-    expect(document.activeElement).toBe(dashboard);
+    expect(document.activeElement).toBe(team);
 
     await act(() => router.navigate(-1));
     const back = screen.getByRole('dialog', { name: 'Leave without saving?' });
@@ -314,11 +314,11 @@ describe('the agent editor', () => {
 
     await user.click(
       within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', {
-        name: 'Dashboard',
+        name: 'Team',
       }),
     );
     await user.click(screen.getByRole('button', { name: 'Leave without saving' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Team' })).toBeTruthy();
   });
 
   it('previews the workspace a run gets', async () => {

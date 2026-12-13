@@ -3,7 +3,6 @@ import * as React from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useTheme, type Theme } from '../theme';
 import { cn } from '../ui/cn';
-import * as C from '../ui/command';
 import * as M from '../ui/dropdown-menu';
 import { statusLabel, StatusMarker, type RunStatus } from '../ui/status';
 import { Logo } from '../ui/logo';
@@ -20,6 +19,7 @@ import {
   tabPaths,
 } from './sections';
 import { TabIcon } from './tab-icons';
+import { CommandPalette } from './command-palette';
 import { LicenseBanner } from './license-banner';
 import { reportPresence } from './presence';
 
@@ -255,19 +255,21 @@ function Sidebar({
       </RailTip>
       <nav aria-label="Main" className="w-full">
         <ul className="grid gap-px">
-          {mainSections.map((section) => (
-            <React.Fragment key={section.path}>
-              {section.group &&
-                (rail ? (
-                  <li aria-hidden="true" className="mx-2 my-2 border-t border-line" />
-                ) : (
-                  <li className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">
-                    {section.group}
-                  </li>
-                ))}
-              <NavItem section={section} rail={rail} count={countOf(section.path, data)} />
-            </React.Fragment>
-          ))}
+          {mainSections
+            .filter((section) => !section.offMenu)
+            .map((section) => (
+              <React.Fragment key={section.path}>
+                {section.group &&
+                  (rail ? (
+                    <li aria-hidden="true" className="mx-2 my-2 border-t border-line" />
+                  ) : (
+                    <li className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">
+                      {section.group}
+                    </li>
+                  ))}
+                <NavItem section={section} rail={rail} count={countOf(section.path, data)} />
+              </React.Fragment>
+            ))}
         </ul>
         {!rail && data.agents.length > 0 && (
           <>
@@ -346,7 +348,8 @@ function RailTip({
  * grow; tasks in work wait on their agents, so theirs is quiet and has no dot in the rail.
  */
 function countOf(path: string, data: ShellData): Count | undefined {
-  if (path === '/approvals') return { value: data.approvalsWaiting, word: 'waiting', urgent: true };
+  // Team is where the agents' questions and approvals wait, so their count is on it.
+  if (path === '/') return { value: data.approvalsWaiting, word: 'waiting', urgent: true };
   if (path === '/tasks') return { value: data.tasksInWork, word: 'in work', urgent: false };
   return undefined;
 }
@@ -481,44 +484,5 @@ function UserMenu({
         </M.DropdownMenuContent>
       </M.DropdownMenu>
     </>
-  );
-}
-
-function CommandPalette({
-  open,
-  onOpenChange,
-  admin,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  admin: boolean;
-}) {
-  const navigate = useNavigate();
-  return (
-    <C.CommandDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Go to a page"
-      description="Type a page name, then press Enter to open it."
-    >
-      <C.CommandInput placeholder="Search or jump to…" />
-      <C.CommandList>
-        <C.CommandEmpty>No matching pages.</C.CommandEmpty>
-        <C.CommandGroup heading="Go to">
-          {[...mainSections, ...sectionsFor(footerSections, admin)].map((section) => (
-            <C.CommandItem
-              key={section.path}
-              onSelect={() => {
-                navigate(section.path);
-                onOpenChange(false);
-              }}
-            >
-              <section.icon />
-              {section.label}
-            </C.CommandItem>
-          ))}
-        </C.CommandGroup>
-      </C.CommandList>
-    </C.CommandDialog>
   );
 }

@@ -9,7 +9,8 @@ import { AgentTile } from '../ui/tint';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import * as M from '../ui/dropdown-menu';
-import { Input } from '../ui/input';
+import { matches as matchesWords } from '../ui/search';
+import { Highlight, SearchField } from '../ui/search-field';
 import { textLink } from '../ui/properties';
 
 // What the Skills and MCP servers pages share: a list on the left, the picked item on the right
@@ -161,6 +162,10 @@ export function MoreMenu(props: { name: string; items: (MenuAction | false | und
 export function ListItem(props: {
   name: string;
   note: string;
+  /** The search typed over the list: its words are marked in the name. */
+  query?: string;
+  /** Who uses the item, as a second note under the first. */
+  usedBy?: string;
   current: boolean;
   onPick: () => void;
 }) {
@@ -179,8 +184,11 @@ export function ListItem(props: {
         onClick={props.onPick}
         className="grid w-full min-w-0 gap-0.5 text-left after:absolute after:inset-0"
       >
-        <span className="truncate font-medium">{props.name}</span>
+        <span className="truncate font-medium">
+          <Highlight text={props.name} query={props.query ?? ''} />
+        </span>
         <span className="truncate text-small text-ink-3">{props.note}</span>
+        {props.usedBy && <span className="truncate text-small text-ink-3">{props.usedBy}</span>}
       </button>
     </li>
   );
@@ -192,26 +200,22 @@ export function ListFilter(props: {
   value: string;
   onChange: (value: string) => void;
   className?: string;
+  /** Whether `/` puts the cursor in it: the list's own search, not a pane's. */
+  slash?: boolean;
 }) {
   return (
-    <Input
-      type="search"
-      aria-label={props.label}
-      placeholder={props.label}
+    <SearchField
+      label={props.label}
       value={props.value}
+      onChange={props.onChange}
       className={props.className}
-      onChange={(event) => props.onChange(event.target.value)}
-      onKeyDown={(event) => event.key === 'Escape' && props.onChange('')}
+      slash={props.slash ?? false}
     />
   );
 }
 
-/** Whether a filter's words are all in the text, in any case. */
-export function matches(filter: string, text: string): boolean {
-  const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const haystack = text.toLowerCase();
-  return words.every((word) => haystack.includes(word));
-}
+/** Whether a filter's words are all in the text, in any case and with or without accents. */
+export const matches = (filter: string, text: string): boolean => matchesWords(filter, text);
 
 /**
  * A row that opens to show the rest of its text: one line shut, the whole text open. A server's

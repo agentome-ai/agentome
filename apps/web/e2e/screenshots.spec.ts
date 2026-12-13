@@ -26,7 +26,11 @@ const pages = [
   ['models', '/admin/models', 'Models'],
   ['logs', '/admin/logs', 'Logs'],
   ['skills', '/skills', 'Skills'],
-  ['mcp-servers', '/mcp-servers', 'MCP servers'],
+  ['mcp-servers', '/mcp-servers', 'Tools'],
+  ['team', '/?agent=a2', 'Team'],
+  ['tasks', '/tasks', 'Tasks'],
+  ['tasks-panel', '/tasks?task=k1', 'Tasks'],
+  ['dashboard', '/dashboard', 'Dashboard'],
 ] as const;
 
 /** A run's events are in: its first line, or under a plan the folded transcript. */
@@ -1008,8 +1012,11 @@ for (const theme of ['light', 'dark'] as const) {
 // A phone: the pages a push opens and the ones used on the go, at 375 px with touch. Each
 // must fit the width; a page wider than the screen fails the run.
 const phonePages = [
-  ['dashboard', '/', 'Dashboard'],
+  ['home', '/', 'Team'],
+  ['home-agent', '/?agent=a2', 'Team'],
+  ['dashboard', '/dashboard', 'Dashboard'],
   ['tasks', '/tasks', 'Tasks'],
+  ['tasks-panel', '/tasks?task=k1', 'Tasks'],
   ['task', '/tasks/k1', 'Add a README'],
   ['task-thread', '/tasks/k5', 'Retry webhook deliveries with backoff'],
   ['runs', '/runs', 'Runs'],
@@ -1024,7 +1031,7 @@ const phonePages = [
   ['projects', '/projects', 'Projects'],
   ['project', '/projects/p1', 'Payments'],
   ['skills', '/skills', 'Skills'],
-  ['mcp-servers', '/mcp-servers', 'MCP servers'],
+  ['mcp-servers', '/mcp-servers', 'Tools'],
   ['admin', '/admin', 'Admin'],
   ['people', '/admin/people', 'People'],
   ['seats', '/admin/computers', 'Computers'],
@@ -1119,12 +1126,12 @@ for (const theme of ['light', 'dark'] as const) {
     const page = await context.newPage();
     await mockApi(page);
     await page.goto('/');
-    await page.getByRole('heading', { level: 1, name: 'Dashboard' }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'Team' }).waitFor();
     await shoot(page, `phone-splash-${theme}`);
     await page.locator('#splash').waitFor({ state: 'detached', timeout: 5000 });
     // A reload in the same tab goes straight to the page.
     await page.reload();
-    await page.getByRole('heading', { level: 1, name: 'Dashboard' }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'Team' }).waitFor();
     if (await page.locator('html.splash').count()) throw new Error('The splash showed on reload');
     await context.close();
   });
@@ -1144,11 +1151,14 @@ for (const theme of ['light', 'dark'] as const) {
       ...api,
       'GET /api/approvals': { approvals: [] },
       'GET /api/tasks': { tasks: [], nextBefore: null },
+      'GET /api/tasks?status=open&limit=100': { tasks: [], nextBefore: null },
+      'GET /api/tasks?status=review&limit=100': { tasks: [], nextBefore: null },
+      'GET /api/tasks?status=done&limit=50': { tasks: [], nextBefore: null },
       'GET /api/runs': { runs: [], nextBefore: null },
     });
     for (const [name, path, heading] of [
       ['approvals', '/approvals', 'Nothing is waiting for you'],
-      ['tasks', '/tasks', 'No open tasks'],
+      ['tasks', '/tasks', 'No tasks yet'],
       ['runs', '/runs', 'Nothing is running'],
     ] as const) {
       await page.goto(path);

@@ -79,8 +79,8 @@ describe('Admin, Models', () => {
     expect((await within(composer).findByRole('alert')).textContent).toContain('refused the key');
   });
 
-  it('sends a member to the dashboard: the page is not theirs', async () => {
+  it('sends a member to Team: the page is not theirs', async () => {
     renderModels({ 'GET /api/me': member });
-    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Team' })).toBeTruthy();
   });
 });

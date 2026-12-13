@@ -249,6 +249,19 @@ export const tasksApi: Record<string, unknown> = {
     tasks: taskSummaries.filter((task) => task.status === 'review'),
     nextBefore: null,
   },
+  // The Tasks page and Team read each list whole: what is open, waiting for review and done.
+  ...Object.fromEntries(
+    (
+      [
+        ['open', 100],
+        ['review', 100],
+        ['done', 50],
+      ] as const
+    ).map(([status, limit]) => [
+      `GET /api/tasks?status=${status}&limit=${limit}`,
+      { tasks: taskSummaries.filter((task) => task.status === status), nextBefore: null },
+    ]),
+  ),
   'GET /api/tasks?agent=a1': {
     tasks: taskSummaries.filter((task) => task.agent.id === 'a1'),
     nextBefore: null,
@@ -1160,6 +1173,26 @@ export const api: Record<string, unknown> = {
     ],
   },
   'GET /api/library/mcp/m1/agents': { agents: [{ id: 'a1', name: 'Payments backend' }] },
+  // The same, for every item at once: the Used by of the Skills and Tools lists.
+  'GET /api/library/usage': {
+    agents: [
+      {
+        id: 'a1',
+        name: 'Payments backend',
+        skills: [
+          { name: 'code-review', ownerId: 'u1' },
+          { name: 'issue-admin', ownerId: 'u1' },
+        ],
+        servers: ['m1'],
+      },
+      {
+        id: 'a2',
+        name: 'Checkout QA',
+        skills: [{ name: 'code-review', ownerId: 'u1' }],
+        servers: [],
+      },
+    ],
+  },
   'GET /api/library/mcp/m2/agents': { agents: [] },
   'GET /api/library/mcp/m3/agents': { agents: [] },
   'GET /api/agents/a1/memory': { documents: [memory[0], stripeNote] },

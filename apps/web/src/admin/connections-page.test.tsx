@@ -250,9 +250,9 @@ describe('connections', () => {
     expect(screen.queryByRole('button', { name: 'New connection' })).toBeNull();
   });
 
-  it('sends a member to the dashboard: the page is not theirs', async () => {
+  it('sends a member to Team: the page is not theirs', async () => {
     open({}, member);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Team' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
 

@@ -27,6 +27,7 @@ import { SessionShell, useMe } from './session';
 import { frame, PageHeader } from './shell/page-header';
 import { ServersPage } from './library/servers-page';
 import { SkillsPage } from './library/skills-page';
+import { TeamWorkPage } from './team/team-work-page';
 import { footerSections, mainSections, SectionPage } from './shell/sections';
 import { EmptyState, ErrorState } from './shell/states';
 import { TaskPage } from './tasks/task-page';
@@ -61,7 +62,8 @@ function AdminOnly({ children }: { children?: ReactNode }) {
 
 // Sections that have a page of their own; the others show their empty state.
 const pages: Record<string, ReactNode> = {
-  '/': <DashboardPage />,
+  '/': <TeamWorkPage />,
+  '/dashboard': <DashboardPage />,
   '/admin': (
     <AdminOnly>
       <AdminPage />

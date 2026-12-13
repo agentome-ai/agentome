@@ -75,7 +75,7 @@ export function TaskChangesSection({ task }: { task: Task }) {
   const branches = changes?.branches ?? [];
   if (branches.length === 0 && requests.length === 0) return null;
   return (
-    <section aria-labelledby="changes" className="mt-10">
+    <section aria-labelledby="changes" className="mb-8">
       <h2 id="changes" className="mb-3 text-section">
         Changes
       </h2>

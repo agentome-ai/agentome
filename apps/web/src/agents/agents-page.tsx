@@ -16,6 +16,9 @@ import { Table, TableCell, TableHead, TableRow } from '../ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { type Agent, type AgentSummary, type Template, useAgents } from './agents-data';
 import { ImportAgentDialog } from './import-agent';
+import { FilterSelect } from '../ui/filter-select';
+import { matches } from '../ui/search';
+import { FilterSummary, Highlight, SearchField } from '../ui/search-field';
 
 // [label, <col> width, cell classes]: narrow screens drop Owner first, then Role title, and a
 // phone the two numbers.
@@ -42,6 +45,8 @@ export function AgentsPage() {
   const [error, setError] = useState<ApiError>();
 
   const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState('');
+  const [state, setState] = useState('any');
   // Only the answer for the view on screen counts: a slow one for the other tab is dropped.
   useEffect(() => {
     let current = true;
@@ -56,6 +61,15 @@ export function AgentsPage() {
       current = false;
     };
   }, [view, attempt]);
+
+  const shown = (agents ?? []).filter(
+    (agent) =>
+      matches(query, agent.name, agent.roleTitle, agent.owner.name, agent.lastRun?.task?.title) &&
+      (state === 'any' ||
+        (state === 'live' && agent.lastRun !== null && isLive(agent.lastRun.status)) ||
+        (state === 'failed' && agent.lastRun?.status === 'failed') ||
+        (state === 'never' && agent.lastRun === null)),
+  );
 
   const newAgent = <NewAgentDialog />;
   // With no agents at all, the empty state carries the one primary button; while the list
@@ -75,10 +89,49 @@ export function AgentsPage() {
       />
       <div className={cn(frame.wide, 'pt-4 pb-24')}>
         <Tabs value={view} onValueChange={(value) => setView(value as View)}>
-          <TabsList aria-label="Agents to show">
-            <TabsTrigger value="active">Active</TabsTrigger>
-            <TabsTrigger value="archived">Archived</TabsTrigger>
-          </TabsList>
+          <div role="search" className="flex flex-wrap items-center gap-2">
+            <TabsList aria-label="Agents to show">
+              <TabsTrigger value="active">Active</TabsTrigger>
+              <TabsTrigger value="archived">Archived</TabsTrigger>
+            </TabsList>
+            {agents && agents.length > 0 && (
+              <>
+                <SearchField
+                  label="Search agents"
+                  value={query}
+                  onChange={setQuery}
+                  className="w-full md:w-64"
+                />
+                {view === 'active' && (
+                  <FilterSelect
+                    label="Last run"
+                    value={state}
+                    onChange={setState}
+                    options={[
+                      { value: 'any', label: 'Any last run' },
+                      { value: 'live', label: 'Working now' },
+                      { value: 'failed', label: 'Last run failed' },
+                      { value: 'never', label: 'Never run' },
+                    ]}
+                  />
+                )}
+              </>
+            )}
+          </div>
+          {agents && agents.length > 0 && (
+            <div className="mt-3 empty:hidden">
+              <FilterSummary
+                shown={shown.length}
+                total={agents.length}
+                noun="agents"
+                active={query.trim() !== '' || state !== 'any'}
+                onClear={() => {
+                  setQuery('');
+                  setState('any');
+                }}
+              />
+            </div>
+          )}
           <TabsContent value={view} className="mt-4">
             {error ? (
               <ApiErrorState
@@ -88,8 +141,12 @@ export function AgentsPage() {
               />
             ) : !agents ? (
               <LoadingState label="Loading agents" />
+            ) : agents.length > 0 && shown.length === 0 ? (
+              <EmptyState title="No agents match">
+                Try other words, or clear the filters to see every agent.
+              </EmptyState>
             ) : agents.length > 0 ? (
-              <AgentsTable agents={agents} />
+              <AgentsTable agents={shown} query={query} />
             ) : view === 'active' ? (
               <EmptyState title="No agents yet" action={newAgent}>
                 Create one from a role template.
@@ -106,7 +163,7 @@ export function AgentsPage() {
   );
 }
 
-function AgentsTable({ agents }: { agents: AgentSummary[] }) {
+function AgentsTable({ agents, query }: { agents: AgentSummary[]; query: string }) {
   return (
     <Table phoneList className="-mx-3 w-[calc(100%+24px)] table-fixed">
       <colgroup>
@@ -129,10 +186,12 @@ function AgentsTable({ agents }: { agents: AgentSummary[] }) {
           <TableRow key={agent.id} className="relative hover:bg-hover">
             <TableCell primary className={columns[0]?.[2]}>
               <Link to={`/agents/${agent.id}`} className="after:absolute after:inset-0">
-                {agent.name}
+                <Highlight text={agent.name} query={query} />
               </Link>
             </TableCell>
-            <TableCell className={columns[1]?.[2]}>{agent.roleTitle}</TableCell>
+            <TableCell className={columns[1]?.[2]}>
+              <Highlight text={agent.roleTitle} query={query} />
+            </TableCell>
             <TableCell className={columns[2]?.[2]}>{agent.owner.name}</TableCell>
             <TableCell className={columns[3]?.[2]}>
               {agent.month && agent.month.handed > 0 ? (

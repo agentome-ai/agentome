@@ -5,8 +5,16 @@ import { useMe } from '../session';
 import { Button } from '../ui/button';
 import { FormError } from '../ui/field';
 import { AddServerDialog, ServerPane, serverNote, takeReturn } from './mcp-servers';
-import { FILTER_FROM, ListFilter, ListItem, ListPage, ListPageState, matches, Pane } from './pane';
+import { ListFilter, ListItem, ListPage, ListPageState, matches, Pane } from './pane';
 import type { McpServer } from './skills-data';
+import {
+  serverHolders,
+  usedByMatches,
+  usedByNote,
+  usedByOptions,
+  useLibraryUsage,
+} from './usage-data';
+import { FilterSelect } from '../ui/filter-select';
 
 /**
  * /mcp-servers: the remote MCP servers a person may give their agents, laid out as Skills is.
@@ -20,13 +28,17 @@ export function ServersPage() {
   const [adding, setAdding] = useState(false);
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState('');
+  const [usedBy, setUsedBy] = useState('any');
+  const [signIn, setSignIn] = useState('any');
+  const { usage, reload: reloadUsage } = useLibraryUsage();
   const load = useCallback(async () => {
     try {
       setServers((await api<{ servers: McpServer[] }>('/api/library/mcp')).servers);
     } catch (caught) {
       setServers(asApiError(caught));
     }
-  }, []);
+    reloadUsage();
+  }, [reloadUsage]);
   useEffect(() => void load(), [load]);
 
   // How an OAuth sign-in went: the server's callback comes back with it in the address, said
@@ -55,10 +67,20 @@ export function ServersPage() {
   const pick = (id?: string) => setParams(id ? { server: id } : {});
 
   if (!servers || servers instanceof ApiError) {
-    return <ListPageState title="MCP servers" what="MCP servers" error={servers} onRetry={load} />;
+    return <ListPageState title="Tools" what="tools" error={servers} onRetry={load} />;
   }
 
-  const shown = servers.filter((each) => matches(filter, `${each.name} ${each.description}`));
+  const needsSignIn = (each: McpServer) => each.auth === 'oauth' && !each.signedIn;
+  const shown = servers.filter(
+    (each) =>
+      matches(
+        filter,
+        `${each.name} ${each.description} ${each.tools.map((tool) => tool.name).join(' ')}`,
+      ) &&
+      usedByMatches(usedBy, serverHolders(usage, each.id)) &&
+      (signIn === 'any' || (signIn === 'needed') === needsSignIn(each)),
+  );
+  const filtering = filter.trim() !== '' || usedBy !== 'any' || signIn !== 'any';
   // What the address names; without a name, the server the browser has just signed in to, or
   // the first of the list. A phone shows the list until something is named.
   const named = params.has('server');
@@ -69,7 +91,7 @@ export function ServersPage() {
   return (
     <>
       <ListPage
-        title="MCP servers"
+        title="Tools"
         named={named}
         head={
           <>
@@ -85,9 +107,31 @@ export function ServersPage() {
         }
         list={
           <>
-            {servers.length > FILTER_FROM && (
-              <div className="px-4 pb-2">
-                <ListFilter label="Filter servers" value={filter} onChange={setFilter} />
+            {servers.length > 0 && (
+              <div role="search" className="grid gap-2 px-4 pb-2">
+                <ListFilter label="Search tools" value={filter} onChange={setFilter} slash />
+                <div className="flex flex-wrap gap-2">
+                  {usage && (
+                    <FilterSelect
+                      label="Used by"
+                      value={usedBy}
+                      onChange={setUsedBy}
+                      options={usedByOptions(usage)}
+                    />
+                  )}
+                  {servers.some(needsSignIn) && (
+                    <FilterSelect
+                      label="Sign-in"
+                      value={signIn}
+                      onChange={setSignIn}
+                      options={[
+                        { value: 'any', label: 'Any sign-in' },
+                        { value: 'ready', label: 'Ready to use' },
+                        { value: 'needed', label: 'Needs your sign-in' },
+                      ]}
+                    />
+                  )}
+                </div>
               </div>
             )}
             {servers.length === 0 ? (
@@ -97,7 +141,9 @@ export function ServersPage() {
               </p>
             ) : shown.length === 0 ? (
               <p className="px-4 pb-2 text-small text-ink-3">
-                No server has “{filter.trim()}” in its name or description.
+                {filtering && (usedBy !== 'any' || signIn !== 'any')
+                  ? 'No server matches these filters.'
+                  : `No server has “${filter.trim()}” in its name, description or tools.`}
               </p>
             ) : (
               <ul
@@ -109,6 +155,8 @@ export function ServersPage() {
                     key={each.id}
                     name={each.name}
                     note={serverNote(each)}
+                    query={filter}
+                    usedBy={usedByNote(serverHolders(usage, each.id))}
                     current={each.id === server?.id}
                     onPick={() => pick(each.id)}
                   />

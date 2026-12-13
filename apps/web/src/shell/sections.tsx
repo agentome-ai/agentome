@@ -10,6 +10,13 @@ export type Section = {
   group?: string;
   /** Shown to an admin only: the server refuses everyone else, so a member never sees it. */
   adminOnly?: boolean;
+  /**
+   * Out of the sidebar's list: a page that Team or another page opens, still in the palette, on
+   * More and at its address.
+   */
+  offMenu?: boolean;
+  /** Other words the palette finds it by, as its old name. */
+  keywords?: string;
   empty: { title: string; text: string };
 };
 
@@ -32,20 +39,12 @@ export const paletteKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' :
 export const mainSections: Section[] = [
   {
     path: '/',
-    label: 'Dashboard',
-    icon: Icon.Activity,
+    label: 'Team',
+    keywords: 'Home',
+    icon: Icon.UsersRound,
     empty: {
-      title: 'No runs yet',
-      text: 'Run a task to see who is working on what, what finished today and what it cost.',
-    },
-  },
-  {
-    path: '/approvals',
-    label: 'Approvals',
-    icon: Icon.Inbox,
-    empty: {
-      title: 'Nothing is waiting for you',
-      text: 'When an agent needs your approval for a step, the request waits here until you approve or deny it.',
+      title: 'No agents yet',
+      text: 'Create an agent from a role template, then give it a task as you would a colleague.',
     },
   },
   {
@@ -55,34 +54,6 @@ export const mainSections: Section[] = [
     empty: {
       title: 'No tasks yet',
       text: 'Create a task for an agent, then run it on a connected computer.',
-    },
-  },
-  {
-    path: '/runs',
-    label: 'Runs',
-    icon: Icon.ScrollText,
-    empty: {
-      title: 'No runs yet',
-      text: 'Run a task from an agent page, and its transcript, artifacts and cost show up here.',
-    },
-  },
-  {
-    path: '/agents',
-    label: 'Agents',
-    icon: Icon.IdCard,
-    group: 'Workforce',
-    empty: {
-      title: 'No agents yet',
-      text: 'Create an agent from a role template, then give it instructions, tools and a budget.',
-    },
-  },
-  {
-    path: '/teams',
-    label: 'Teams',
-    icon: Icon.UsersRound,
-    empty: {
-      title: 'No teams yet',
-      text: 'Create a team, give it a lead and add agents to it: the lead splits its tasks between them.',
     },
   },
   {
@@ -104,12 +75,64 @@ export const mainSections: Section[] = [
     },
   },
   {
+    // Tools are the MCP servers agents use; the address stays, as OAuth sign-ins come back to it.
     path: '/mcp-servers',
-    label: 'MCP servers',
+    label: 'Tools',
+    keywords: 'MCP servers',
     icon: Icon.Plug,
     empty: {
-      title: 'No MCP servers yet',
+      title: 'No tools yet',
       text: 'Add a remote MCP server to give agents more tools. Its secret stays on Agentome.',
+    },
+  },
+  {
+    path: '/approvals',
+    label: 'Approvals',
+    icon: Icon.Inbox,
+    offMenu: true,
+    empty: {
+      title: 'Nothing is waiting for you',
+      text: 'When an agent needs your approval for a step, the request waits here until you approve or deny it.',
+    },
+  },
+  {
+    path: '/dashboard',
+    label: 'Dashboard',
+    icon: Icon.Activity,
+    offMenu: true,
+    empty: {
+      title: 'No runs yet',
+      text: 'Run a task to see who is working on what, what finished today and what it cost.',
+    },
+  },
+  {
+    path: '/runs',
+    label: 'Runs',
+    icon: Icon.ScrollText,
+    offMenu: true,
+    empty: {
+      title: 'No runs yet',
+      text: 'Run a task from an agent page, and its transcript, artifacts and cost show up here.',
+    },
+  },
+  {
+    path: '/agents',
+    label: 'Agents',
+    icon: Icon.IdCard,
+    offMenu: true,
+    empty: {
+      title: 'No agents yet',
+      text: 'Create an agent from a role template, then give it instructions, tools and a budget.',
+    },
+  },
+  {
+    path: '/teams',
+    label: 'Teams',
+    icon: Icon.Network,
+    offMenu: true,
+    empty: {
+      title: 'No teams yet',
+      text: 'Create a team, give it a lead and add agents to it: the lead splits its tasks between them.',
     },
   },
 ];

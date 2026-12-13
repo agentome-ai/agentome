@@ -16,6 +16,10 @@ export function mockApi(answers: Record<string, Route>) {
     'GET /api/tasks/folders': { folders: [] },
     'GET /api/tasks?status=open&limit=100': { tasks: [], nextBefore: null },
     'GET /api/tasks?status=review&limit=20': { tasks: [], nextBefore: null },
+    // Team and Tasks read the open, in review and done tasks at once.
+    'GET /api/tasks?status=review&limit=100': { tasks: [], nextBefore: null },
+    'GET /api/tasks?status=done&limit=50': { tasks: [], nextBefore: null },
+    'GET /api/teams': { teams: [] },
     ...answers,
   };
   const calls: { route: string; body: unknown }[] = [];
