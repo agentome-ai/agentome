@@ -9,7 +9,6 @@ import { FormError, Field } from '../ui/field';
 import { Textarea } from '../ui/input';
 import { canDelete, DeleteConfirm } from './delete-confirm';
 import {
-  FILTER_FROM,
   ListFilter,
   ListItem,
   ListPage,
@@ -22,6 +21,14 @@ import {
 } from './pane';
 import { encodeFiles, filesOf, readFolder, sizeOf, type SkillFolder } from './skill-folder';
 import type { Skill, SkillSummary } from './skills-data';
+import {
+  skillHolders,
+  usedByMatches,
+  usedByNote,
+  usedByOptions,
+  useLibraryUsage,
+} from './usage-data';
+import { FilterSelect } from '../ui/filter-select';
 
 const Markdown = lazy(() =>
   import('../ui/markdown').then(({ Markdown }) => ({ default: Markdown })),
@@ -52,13 +59,16 @@ export function SkillsPage() {
   const [skills, setSkills] = useState<SkillSummary[] | ApiError>();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState('');
+  const [usedBy, setUsedBy] = useState('any');
+  const { usage, reload: reloadUsage } = useLibraryUsage();
   const load = useCallback(async () => {
     try {
       setSkills((await api<{ skills: SkillSummary[] }>('/api/library/skills')).skills);
     } catch (caught) {
       setSkills(asApiError(caught));
     }
-  }, []);
+    reloadUsage();
+  }, [reloadUsage]);
   useEffect(() => void load(), [load]);
   const pick = (next?: Picked) => setParams(next ?? {});
 
@@ -66,7 +76,11 @@ export function SkillsPage() {
     return <ListPageState title="Skills" what="skills" error={skills} onRetry={load} />;
   }
 
-  const shown = skills.filter((skill) => matches(filter, `${skill.name} ${skill.description}`));
+  const shown = skills.filter(
+    (skill) =>
+      matches(filter, `${skill.name} ${skill.description} ${skill.owner?.name ?? ''}`) &&
+      usedByMatches(usedBy, skillHolders(usage, skill)),
+  );
   const groups = [
     { label: 'Yours', skills: shown.filter((skill) => skill.owner?.id === me.id) },
     {
@@ -144,9 +158,17 @@ export function SkillsPage() {
       }
       list={
         <>
-          {skills.length > FILTER_FROM && (
-            <div className="px-4 pb-2">
-              <ListFilter label="Filter skills" value={filter} onChange={setFilter} />
+          {skills.length > 0 && (
+            <div role="search" className="grid gap-2 px-4 pb-2">
+              <ListFilter label="Search skills" value={filter} onChange={setFilter} slash />
+              {usage && (
+                <FilterSelect
+                  label="Used by"
+                  value={usedBy}
+                  onChange={setUsedBy}
+                  options={usedByOptions(usage)}
+                />
+              )}
             </div>
           )}
           {skills.length === 0 && (
@@ -156,7 +178,9 @@ export function SkillsPage() {
           )}
           {skills.length > 0 && shown.length === 0 && (
             <p className="px-4 pb-2 text-small text-ink-3">
-              No skill has “{filter.trim()}” in its name or description.
+              {usedBy === 'any'
+                ? `No skill has “${filter.trim()}” in its name or description.`
+                : 'No skill matches these filters.'}
             </p>
           )}
           {groups.map((group) => (
@@ -168,6 +192,8 @@ export function SkillsPage() {
                     key={each.id}
                     name={each.name}
                     note={each.description}
+                    query={filter}
+                    usedBy={usedByNote(skillHolders(usage, each))}
                     current={each.id === skill?.id}
                     onPick={() => pick({ skill: each.id })}
                   />

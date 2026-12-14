@@ -8,7 +8,7 @@ type Glyph = { outline: ReactNode; filled: ReactNode };
 const cut = 'var(--bg)';
 
 const glyphs: Record<string, Glyph> = {
-  '/': {
+  '/teams': {
     outline: (
       <>
         <rect x="3.5" y="3.5" width="7" height="7" rx="2" />

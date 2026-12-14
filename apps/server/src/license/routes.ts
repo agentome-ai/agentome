@@ -9,6 +9,7 @@ const Iso = z.iso.datetime();
 const License = z.object({
   status: z.enum(['free', 'valid', 'grace', 'read_only']),
   enterprise: z.boolean(),
+  trial: z.boolean(),
   installationId: z.string(),
   id: z.string().nullable(),
   company: z.string().nullable(),

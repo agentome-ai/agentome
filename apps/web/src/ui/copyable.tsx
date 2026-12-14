@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { t } from '../i18n';
 import { Button } from './button';
 
 /**
@@ -28,7 +29,7 @@ export function Copyable({ label, value }: { label: string; value: string }) {
         {value}
       </code>
       <Button size="sm" className="shrink-0" onClick={() => void copy()}>
-        {copied ? 'Copied' : label}
+        {copied ? t('common.copied') : label}
       </Button>
     </div>
   );

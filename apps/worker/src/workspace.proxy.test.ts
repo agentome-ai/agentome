@@ -19,7 +19,13 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { launchPackage } from '../test/fake-server.js';
-import { branchArtifact, prepareWorkspace, removeRun, removeWorkspace } from './workspace.js';
+import {
+  branchArtifact,
+  prepareWorkspace,
+  readyFolder,
+  removeRun,
+  removeWorkspace,
+} from './workspace.js';
 
 // The clone and the kept commits through the git proxy, played here by `git
 // http-backend` behind Basic authentication with the run's git name and password.
@@ -287,5 +293,53 @@ describe("an agent's folder that stays, in a person's place", () => {
     await prepareWorkspace(home, second, place);
     expect(readFileSync(theirs, 'utf8')).toBe('{"token":"kept"}\n');
     expect(lstatSync(join(folder, '.git', 'config')).isSymbolicLink()).toBe(false);
+  });
+});
+
+describe("an agent's own volume", () => {
+  // readyFolder as the folder's container runs it, on a folder of the test's in place of /agent.
+  const ready = async (root: string, runId: string, more: object = {}) => {
+    const launch = proxied();
+    const workspace = await prepareWorkspace(join(dir, `home-${runId}`), launch, options);
+    const repo = join(root, '0123456789abcdef');
+    return readyFolder(
+      {
+        folders: root,
+        repo,
+        kept: true,
+        remote: { url: workspace.remote!.url, helper: workspace.remote!.helper },
+        runId,
+        agentId: launch.agent.id,
+        agentName: 'Acme',
+        timeout: 60_000,
+        ...more,
+      },
+      options.signal,
+    );
+  };
+
+  it('is not stopped by what a run left beside the repositories: a link, a file', async () => {
+    const root = mkdtempSync(join(dir, 'volume-links-'));
+    symlinkSync('/nowhere/at/all', join(root, 'junk'));
+    writeFileSync(join(root, '.agentome-copied'), '');
+    const old = join(root, 'fedcba9876543210');
+    mkdirSync(old);
+    const ready1 = await ready(root, '1a2b3c4d-0000-4000-8000-000000000001', { diskBytes: 1 });
+    expect(ready1.base).toBeDefined();
+    // The other repository went to make room; the link and the file are left alone.
+    expect(existsSync(old)).toBe(false);
+    expect(lstatSync(join(root, 'junk')).isSymbolicLink()).toBe(true);
+  });
+
+  it("saves what the last run left before the run's own folder goes for room", async () => {
+    const root = mkdtempSync(join(dir, 'volume-full-'));
+    await ready(root, '2a2b3c4d-0000-4000-8000-000000000002');
+    const repo = join(root, '0123456789abcdef');
+    writeFileSync(join(repo, 'README.md'), 'acme, left over\n');
+    const again = await ready(root, '3a2b3c4d-0000-4000-8000-000000000003', { diskBytes: 1 });
+    expect(again.leftover).toBe('agent/leftover-3a2b3c4d');
+    expect(await git(bare, 'show', 'agent/leftover-3a2b3c4d:README.md')).toBe('acme, left over\n');
+    // Cloned afresh: the tracked files are main's.
+    expect(readFileSync(join(repo, 'README.md'), 'utf8')).toBe('acme\n');
   });
 });

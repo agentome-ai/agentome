@@ -45,9 +45,11 @@ describe('migrate', () => {
       'agents',
       'api_tokens',
       'catalog_items',
+      'chat_messages',
       'cost_events',
       'installation',
       'invitations',
+      'jira_authorizations',
       'knowledge_documents',
       'knowledge_sources',
       'log_entries',
@@ -106,11 +108,17 @@ describe('migrate', () => {
       await old.execute(sql`create table public.seats (id uuid primary key)`);
       await old.execute(sql`create table public.users (id uuid primary key)`);
       await old.execute(sql`create table public.projects (id uuid primary key)`);
+      await old.execute(sql`create table public.project_connections (id uuid primary key)`);
       await old.execute(sql`create table public.pairing_codes (id uuid primary key)`);
       await old.execute(sql`create table public.runs (id uuid primary key)`);
       await old.execute(sql`create table public.installation (id integer primary key)`);
       await old.execute(sql`create table public.tasks (id uuid primary key)`);
       await old.execute(sql`create table public.catalog_items (id uuid primary key)`);
+      await old.execute(sql`create table public.agents (id uuid primary key)`);
+      await old.execute(sql`create table public.teams (id uuid primary key)`);
+      await old.execute(
+        sql`create table public.task_comments (id uuid primary key, created_at timestamptz)`,
+      );
       await old.execute(
         sql`create type public.seat_kind as enum ('subscription-laptop', 'api-server', 'local-model')`,
       );
@@ -123,8 +131,9 @@ describe('migrate', () => {
       const tables = await old.execute(
         sql`select 1 from information_schema.tables where table_schema = 'public'`,
       );
-      // The eight above, and two_factors and skill_files, which migrations after the baseline make.
-      expect(tables).toHaveLength(10);
+      // The twelve above, and two_factors, skill_files, chat_messages and jira_authorizations,
+      // which migrations after the baseline make.
+      expect(tables).toHaveLength(16);
     } finally {
       await old.$client.end();
     }

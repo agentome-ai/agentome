@@ -28,6 +28,7 @@ const view = {
   goals: '',
   repositories: [],
   allowedHosts: ['gitlab.acme.com'],
+  networkMode: 'closed',
   week: {
     runs: 4,
     ended: 4,
@@ -344,9 +345,43 @@ describe('a project', () => {
     );
   });
 
+  it('lets an admin switch the network mode, and asks before opening it to any host', async () => {
+    const { user, calls } = open('/projects/p1', {
+      'GET /api/projects/p1': view,
+      'PATCH /api/projects/p1': (body) => ({
+        json: { ...view, networkMode: (body as { networkMode: string }).networkMode },
+      }),
+    });
+    const modes = await screen.findByRole('radiogroup', { name: 'Network mode' });
+    expect(within(modes).getByRole('radio', { name: 'Closed' }).getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    await user.click(within(modes).getByRole('radio', { name: 'Development' }));
+    expect(calls.find((call) => call.route === 'PATCH /api/projects/p1')?.body).toEqual({
+      networkMode: 'development',
+    });
+    expect(await screen.findByText(/also reach PyPI, npm, GitHub/)).toBeTruthy();
+    // Open is asked first: nothing changes on the click alone, nor on Cancel.
+    const patches = () => calls.filter((call) => call.route === 'PATCH /api/projects/p1').length;
+    await user.click(within(modes).getByRole('radio', { name: 'Open' }));
+    let sure = await screen.findByRole('dialog', { name: 'Open the network to any host?' });
+    expect(within(sure).getByText(/send the code and data it read anywhere/)).toBeTruthy();
+    await user.click(within(sure).getByRole('button', { name: 'Cancel' }));
+    expect(patches()).toBe(1);
+    await user.click(within(modes).getByRole('radio', { name: 'Open' }));
+    sure = await screen.findByRole('dialog', { name: 'Open the network to any host?' });
+    await user.click(within(sure).getByRole('button', { name: 'Open network' }));
+    expect(calls.filter((call) => call.route === 'PATCH /api/projects/p1').at(-1)?.body).toEqual({
+      networkMode: 'open',
+    });
+    expect(await screen.findByText(/any public host on any port/)).toBeTruthy();
+  });
+
   it('shows a member the hosts, with nothing to change', async () => {
     open('/projects/p1', { 'GET /api/projects/p1': view }, member);
     await screen.findByRole('list', { name: 'Allowed hosts' });
+    expect(screen.queryByRole('radiogroup', { name: 'Network mode' })).toBeNull();
+    expect(screen.getByText('Closed')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add host' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Actions for gitlab.acme.com' })).toBeNull();
   });

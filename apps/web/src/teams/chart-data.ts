@@ -63,11 +63,19 @@ export function onChart(roots: ChartNode[]): Set<string> {
   return ids;
 }
 
-/** A team's members set, with its manual steps kept to the members it still has. */
+/**
+ * A team's members set, with its manual steps kept to the members it still has. A new member
+ * of a manual team works in a step of its own, after the others, as the team editor adds one:
+ * in no step it would be in the team and never given work.
+ */
 function setMembers(team: TeamSummary, members: string[]) {
   const steps = team.steps
     .map((step) => ({ ...step, agents: step.agents.filter((id) => members.includes(id)) }))
     .filter((step) => step.agents.length > 0);
+  if (team.mode === 'manual') {
+    const had = new Set(team.members.map((member) => member.id));
+    for (const id of members) if (!had.has(id)) steps.push({ agents: [id], note: '' });
+  }
   return api<TeamSummary>(`/api/teams/${team.id}`, {
     method: 'PATCH',
     body: { members, steps },

@@ -9,6 +9,8 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { spawn } from 'node:child_process';
+import type { SpawnOptions } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +19,7 @@ import { normalizeUsage } from '@agentome/costs';
 import { RunEvent, foldRunStatus } from '@agentome/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { claudeSignedOut, KILL_GRACE_MS, placeRefusal, probe, runClaude } from './launcher.js';
+import { claudeSignIn, KILL_GRACE_MS, placeRefusal, probe, runClaude } from './launcher.js';
 import type { ClaudeRunOptions, UsageTotals } from './launcher.js';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
@@ -231,6 +233,24 @@ describe('runClaude: the invocation', () => {
     expect(noWorkspace.outcome.error?.message).toContain('does not exist');
     expect(noSettings.outcome.error?.message).toContain('has no settings.json');
     expect(invocations()).toEqual([]);
+  });
+
+  it('leaves the workspace of a run in its own container to that container', async () => {
+    // An agent's folder is in its own volume, which only the run's containers mount.
+    const inContainer = join(dir, 'agent', '1ab1ac5df14db86e');
+    const asked: (string | undefined)[] = [];
+    const ownContainer = ((file: string, args: string[], spawnOptions: SpawnOptions) => {
+      asked.push(spawnOptions.cwd?.toString());
+      return spawn(file, args, { ...spawnOptions, cwd: workspace });
+    }) as typeof spawn;
+    const { outcome } = await run(
+      options(
+        { CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl') },
+        { cwd: inContainer, spawn: ownContainer },
+      ),
+    );
+    expect(outcome.status).toBe('done');
+    expect(asked).toEqual([inContainer]);
   });
 });
 
@@ -659,18 +679,28 @@ describe('probe', () => {
   });
 });
 
-describe('claudeSignedOut', () => {
+describe('claudeSignIn', () => {
   it('believes a CLI that says it is signed out, and nothing else', async () => {
     const out = join(dir, 'signed-out');
     const env = { PATH: process.env.PATH, CLAUDE_FAKE_LOGGED_OUT: out };
-    expect(await claudeSignedOut({ cliPath: FAKE, env })).toBe(false);
+    expect(await claudeSignIn({ cliPath: FAKE, env })).toEqual({ signedOut: false, plan: 'max' });
     writeFileSync(out, '');
-    expect(await claudeSignedOut({ cliPath: FAKE, env })).toBe(true);
+    expect(await claudeSignIn({ cliPath: FAKE, env })).toEqual({ signedOut: true });
     // A token from `claude setup-token` is the sign-in, whatever `auth status` makes of it.
     const token = { ...env, CLAUDE_CODE_OAUTH_TOKEN: 'token' };
-    expect(await claudeSignedOut({ cliPath: FAKE, env: token })).toBe(false);
+    expect(await claudeSignIn({ cliPath: FAKE, env: token })).toEqual({
+      signedOut: false,
+      plan: 'token',
+    });
     // A CLI that is not there says nothing: the run it cannot start tells that.
-    expect(await claudeSignedOut({ cliPath: join(dir, 'no-claude-here'), env })).toBe(false);
+    expect(await claudeSignIn({ cliPath: join(dir, 'no-claude-here'), env })).toEqual({
+      signedOut: false,
+    });
+  });
+
+  it('names no plan that is not a plain word', async () => {
+    const env = { PATH: process.env.PATH, CLAUDE_FAKE_PLAN: 'max <b>' };
+    expect(await claudeSignIn({ cliPath: FAKE, env })).toEqual({ signedOut: false });
   });
 });
 

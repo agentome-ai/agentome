@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { type ApiError, api, asApiError, fieldErrors, type Role } from '../api';
+import { type Key, t } from '../i18n';
 import { Button } from '../ui/button';
 import { Field, FormError, PasswordInput } from '../ui/field';
 import { Input } from '../ui/input';
@@ -17,28 +18,28 @@ type Invitation = {
 };
 type Lookup = ({ valid: true } & Invitation) | { valid: false; reason: Reason };
 
-const unavailable: Record<Reason, { title: string; text: string }> = {
+const unavailable: Record<Reason, { title: Key; text: Key }> = {
   unknown: {
-    title: "This invitation link doesn't work",
-    text: 'Check that you copied the whole link, or ask an admin for a new one.',
+    title: 'auth.invite.unknown',
+    text: 'auth.invite.unknownText',
   },
   expired: {
-    title: 'This invitation has expired',
-    text: 'Ask the admin who invited you for a new link.',
+    title: 'auth.invite.expired',
+    text: 'auth.invite.askNew',
   },
   revoked: {
-    title: 'This invitation was revoked',
-    text: 'Ask the admin who invited you for a new link.',
+    title: 'auth.invite.revoked',
+    text: 'auth.invite.askNew',
   },
   accepted: {
-    title: 'This invitation was already used',
-    text: 'Sign in with the account it created.',
+    title: 'auth.invite.accepted',
+    text: 'auth.invite.acceptedText',
   },
 };
 
-const signInLink = (
+const SignInLink = () => (
   <Link to="/login" className="font-medium text-ink underline underline-offset-2">
-    Sign in
+    {t('auth.signIn')}
   </Link>
 );
 
@@ -57,16 +58,16 @@ export function InvitePage() {
 
   if (loadError) {
     return (
-      <AuthPage title="Couldn't check the invitation" description={loadError.message}>
-        <Button onClick={load}>Retry</Button>
+      <AuthPage title={t('auth.invite.checkFailed')} description={loadError.message}>
+        <Button onClick={load}>{t('common.retry')}</Button>
       </AuthPage>
     );
   }
   if (!lookup) {
     return (
-      <AuthPage title="Join Agentome">
+      <AuthPage title={t('auth.invite.title')}>
         <p role="status" className="text-ink-2">
-          Checking the invitation…
+          {t('auth.invite.checking')}
         </p>
       </AuthPage>
     );
@@ -74,8 +75,12 @@ export function InvitePage() {
   if (!lookup.valid) {
     const { title, text } = unavailable[lookup.reason];
     return (
-      <AuthPage title={title} description={text}>
-        {lookup.reason === 'accepted' && <p>{signInLink}</p>}
+      <AuthPage title={t(title)} description={t(text)}>
+        {lookup.reason === 'accepted' && (
+          <p>
+            <SignInLink />
+          </p>
+        )}
       </AuthPage>
     );
   }
@@ -103,10 +108,8 @@ function AcceptForm(props: {
       password: String(form.get('password')),
     };
     const invalid = {
-      name: body.name ? undefined : 'Enter your name.',
-      email: looksLikeEmail(body.email)
-        ? undefined
-        : 'Enter an email address like ann@example.com.',
+      name: body.name ? undefined : t('auth.field.nameMissing'),
+      email: looksLikeEmail(body.email) ? undefined : t('auth.field.emailInvalid'),
       password: passwordError(body.password),
     };
     setErrors(invalid);
@@ -131,14 +134,14 @@ function AcceptForm(props: {
   }
 
   return (
-    <AuthPage title="Join Agentome" description={inviteSentence(props.invitation)}>
+    <AuthPage title={t('auth.invite.title')} description={inviteSentence(props.invitation)}>
       <form ref={formRef} noValidate onSubmit={submit} className="grid gap-4">
-        <Field label="Your name" error={errors.name}>
+        <Field label={t('auth.field.yourName')} error={errors.name}>
           {(control) => <Input {...control} name="name" autoComplete="name" />}
         </Field>
         <Field
-          label="Email"
-          hint={boundEmail ? 'The invitation is for this address.' : undefined}
+          label={t('auth.field.email')}
+          hint={boundEmail ? t('auth.invite.bound') : undefined}
           error={errors.email}
         >
           {(control) => (
@@ -152,22 +155,33 @@ function AcceptForm(props: {
             />
           )}
         </Field>
-        <Field label="Password" hint="At least 12 characters." error={errors.password}>
+        <Field
+          label={t('auth.field.password')}
+          hint={t('auth.password.hint')}
+          error={errors.password}
+        >
           {(control) => <PasswordInput {...control} name="password" autoComplete="new-password" />}
         </Field>
         {formError && <FormError>{formError}</FormError>}
         <Button type="submit" variant="primary" disabled={pending} className="mt-2 w-full">
-          {pending ? 'Creating the account…' : 'Create account'}
+          {t(pending ? 'auth.setup.creating' : 'auth.invite.create')}
         </Button>
       </form>
-      <p className="mt-6 text-ink-2">Already have an account? {signInLink}</p>
+      <p className="mt-6 text-ink-2">
+        {t('auth.invite.haveAccount')} <SignInLink />
+      </p>
     </AuthPage>
   );
 }
 
 /** "Ann Admin invited you to join Acme as a member.": who asks, to where, as what. */
 function inviteSentence({ role, invitedBy, orgName }: Invitation): string {
-  const as = role === 'admin' ? 'an admin' : 'a member';
-  if (invitedBy && orgName) return `${invitedBy} invited you to join ${orgName} as ${as}.`;
-  return `You're invited as ${as}.`;
+  const admin = role === 'admin';
+  if (invitedBy && orgName) {
+    return t(admin ? 'auth.invite.byAdmin' : 'auth.invite.byMember', {
+      who: invitedBy,
+      org: orgName,
+    });
+  }
+  return t(admin ? 'auth.invite.asAdmin' : 'auth.invite.asMember');
 }

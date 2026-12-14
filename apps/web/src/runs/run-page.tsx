@@ -153,10 +153,11 @@ function RunView({ run, reload }: { run: RunDetail; reload: () => Promise<void> 
       />
       <div
         className={cn(
-          // One reading column for the facts, the result, the team, the plan and the transcript,
-          // and the results beside it: with a column as wide as the page the facts card ran
-          // 400 px past everything under it.
-          'grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-8 pt-6 pb-24 lg:grid-cols-[minmax(0,820px)_300px] 2xl:grid-cols-[minmax(0,820px)_340px]',
+          // One column for the facts, the result, the team, the plan and the transcript, and the
+          // results at the right edge of the page's column: held to 820 px, a wide screen kept a
+          // third of the page empty past the results. The facts, team and plan fill the column;
+          // the result and the transcript keep a reading measure of their own.
+          'grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-8 pt-6 pb-24 lg:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_340px]',
           frame.wide,
         )}
       >
@@ -360,6 +361,21 @@ function repeatsAnswer({ kind, meta }: Artifact, answer: FinalAnswer) {
 }
 
 function NoEvents({ run, connection }: { run: RunDetail; connection: Connection }) {
+  // An agent that works by itself waits for the server seat, which an admin starts once.
+  if (connection !== 'connecting' && run.status === 'queued' && run.waitsFor === 'server-seat') {
+    return (
+      <p className="max-w-[72ch] text-ink-2">
+        Waiting for the server seat: this agent works by itself, and no server seat is taking runs.
+        An admin starts it on the server with{' '}
+        <code>docker compose --profile server-seat up -d</code> and connects it once with the
+        command that{' '}
+        <Link to="/admin/computers" className={textLink}>
+          Admin → Computers
+        </Link>{' '}
+        gives under Connect a computer. The run starts as soon as it does.
+      </p>
+    );
+  }
   const text =
     connection === 'connecting'
       ? 'Loading the transcript…'

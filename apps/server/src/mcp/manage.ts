@@ -79,6 +79,9 @@ const TOOLS: Record<string, { name: string; readOnly: boolean }> = {
   'PATCH /api/teams/:id': { name: 'update_team', readOnly: false },
   'POST /api/teams/:id/duplicate': { name: 'duplicate_team', readOnly: false },
   'DELETE /api/teams/:id': { name: 'remove_team', readOnly: false },
+  // The team's chat (beta): reading it and writing to it, as on the team's page.
+  'GET /api/teams/:id/chat': { name: 'read_team_chat', readOnly: true },
+  'POST /api/teams/:id/chat': { name: 'write_team_chat', readOnly: false },
   'GET /api/projects/:id/knowledge': { name: 'list_knowledge_sources', readOnly: true },
   'POST /api/projects/:id/knowledge': { name: 'add_knowledge_source', readOnly: false },
   'POST /api/knowledge/:id/sync': { name: 'sync_knowledge_source', readOnly: false },
@@ -97,6 +100,34 @@ const TOOLS: Record<string, { name: string; readOnly: boolean }> = {
   'GET /api/model-connections': { name: 'list_model_connections', readOnly: true },
   'GET /api/models': { name: 'list_models', readOnly: true },
   'POST /api/model-connections/:id/check': { name: 'check_model_connection', readOnly: false },
+  // The rest of what a person does with agents, tasks and projects in the web app. Deleting a
+  // memory document or a connection stays there: the owner keeps both out of Claude's reach.
+  'GET /api/agents/:id/workspace-preview': { name: 'get_agent_workspace_preview', readOnly: true },
+  'POST /api/agents/:id/archive': { name: 'archive_agent', readOnly: false },
+  'POST /api/agents/:id/unarchive': { name: 'unarchive_agent', readOnly: false },
+  'POST /api/agents/:id/duplicate': { name: 'duplicate_agent', readOnly: false },
+  'GET /api/tasks/:id/changes': { name: 'get_task_changes', readOnly: true },
+  'GET /api/tasks/folders': { name: 'list_task_folders', readOnly: true },
+  'POST /api/projects': { name: 'create_project', readOnly: false },
+  'DELETE /api/projects/:id/agents/:agentId': {
+    name: 'remove_agent_from_project',
+    readOnly: false,
+  },
+  'GET /api/projects/:id/refused-hosts': { name: 'list_refused_hosts', readOnly: true },
+  'GET /api/library/skills/:id/agents': { name: 'list_skill_agents', readOnly: true },
+  'GET /api/library/mcp/:id/agents': { name: 'list_mcp_server_agents', readOnly: true },
+  // Code hosts: reading, testing and syncing. A token is pasted in the web app, as a model's key.
+  'GET /api/connections': { name: 'list_connections', readOnly: true },
+  'GET /api/connections/:id': { name: 'get_connection', readOnly: true },
+  'POST /api/connections/:id/test': { name: 'test_connection', readOnly: false },
+  'POST /api/connections/:id/sync': { name: 'sync_connection', readOnly: false },
+  // Computers: seeing them and naming them. Pairing and revoking stay in the web app.
+  'GET /api/seats': { name: 'list_seats', readOnly: true },
+  'PATCH /api/seats/:id': { name: 'update_seat', readOnly: false },
+  'GET /api/me': { name: 'get_me', readOnly: true },
+  'GET /api/users': { name: 'list_users', readOnly: true },
+  'GET /api/admin/version': { name: 'get_version', readOnly: true },
+  'GET /api/admin/logs/level': { name: 'get_log_level', readOnly: true },
 };
 
 type Shape = Record<string, z.ZodType>;

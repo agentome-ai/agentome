@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { t } from '../i18n';
 import { api } from '../api';
 
 // The installation's version, and a newer release when there is one. The admin's browser asks
@@ -34,8 +35,12 @@ export function isNewer(latest: string, running: string): boolean {
 /** How the build reads in Admin: "Agentome 0.2.0, build 572776f", or a development build. */
 export function buildLabel(build: Pick<Build, 'version' | 'commit'>): string {
   const commit = build.commit ? build.commit.slice(0, 7) : undefined;
-  if (!build.version) return commit ? `Development build ${commit}` : 'Development build';
-  return `Agentome ${build.version}${commit ? `, build ${commit}` : ''}`;
+  if (!build.version) {
+    return commit ? t('admin.devBuildOf', { commit }) : t('admin.devBuild');
+  }
+  return commit
+    ? t('admin.buildOf', { version: build.version, commit })
+    : `Agentome ${build.version}`;
 }
 
 function remembered(): { at: number; release: Release | null } | undefined {

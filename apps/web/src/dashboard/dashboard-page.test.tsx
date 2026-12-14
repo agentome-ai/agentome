@@ -212,7 +212,13 @@ function renderDashboard(lists: Record<string, object[]>, cut: string[] = []) {
     },
     ...routes,
   });
-  render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <App /> }])} />);
+  render(
+    <RouterProvider
+      router={createMemoryRouter([{ path: '*', element: <App /> }], {
+        initialEntries: ['/dashboard'],
+      })}
+    />,
+  );
 }
 
 describe('the dashboard', () => {

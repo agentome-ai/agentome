@@ -1,8 +1,8 @@
 import { and, asc, type Db, eq, projectConnections, runs, tasks } from '@agentome/db';
 import { CodeHostError } from '../code-host/errors.js';
-import { decryptSecret } from '../connections/crypto.js';
 import { ConnectionConfig } from '../connections/service.js';
-import { addComment, inProject, linkIssue, moveIssue, type JiraConnection } from './client.js';
+import { addComment, inProject, linkIssue, moveIssue } from './client.js';
+import { jiraConnectionOf, NotSignedIn } from './oauth.js';
 
 // What a task of a Jira issue sends back to it: a run starts, the issue goes to "in
 // progress"; a change request opens, it is linked and goes to "in review"; it merges, the issue
@@ -40,11 +40,8 @@ export async function issueOf(
   for (const { issue, connection } of found) {
     const config = ConnectionConfig.parse({ kind: 'jira', ...connection.config });
     if (!issue || config.kind !== 'jira' || !inProject(config.projectKey, issue)) continue;
-    const jira: JiraConnection = {
-      baseUrl: config.baseUrl,
-      token: decryptSecret(key, connection.tokenCiphertext),
-      request: { fetchImpl },
-    };
+    // With OAuth, the sign-in of the agent's owner; without it, `unauthorized` says who.
+    const jira = await jiraConnectionOf(db, key, connection, config, fetchImpl);
     return { key: issue, connection: jira, config };
   }
   return null;
@@ -69,10 +66,11 @@ export async function pushToJira(
   job: JiraJob,
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
-  const issue = await issueOf(db, key, job.taskId, fetchImpl);
-  if (!issue) return;
-  const { connection, config } = issue;
   try {
+    // Inside: a connection whose owner has not signed in says so on the task.
+    const issue = await issueOf(db, key, job.taskId, fetchImpl);
+    if (!issue) return;
+    const { connection, config } = issue;
     if (job.step === 'start') await moveIssue(connection, issue.key, config.inProgress);
     if (job.step === 'done') await moveIssue(connection, issue.key, config.done);
     if (job.step === 'review') {
@@ -90,7 +88,8 @@ export async function pushToJira(
       .update(tasks)
       .set({ externalError: `Jira: ${error.message}`.slice(0, 500) })
       .where(eq(tasks.id, job.taskId));
-    if (!FINAL.has(error.kind)) throw error;
+    // No sign-in yet is no answer from Jira: the step waits for the owner to sign in.
+    if (!FINAL.has(error.kind) || error instanceof NotSignedIn) throw error;
   }
 }
 

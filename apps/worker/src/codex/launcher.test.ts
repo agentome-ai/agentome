@@ -5,13 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { RunEvent } from '@agentome/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  type CodexRunOptions,
-  codexArgs,
-  codexSignedOut,
-  nodeRoots,
-  runCodex,
-} from './launcher.js';
+import { type CodexRunOptions, codexArgs, codexSignIn, nodeRoots, runCodex } from './launcher.js';
 
 // The codex launcher against fake-codex, which replays what codex-cli 0.163.0 printed.
 
@@ -351,13 +345,18 @@ describe('runCodex', () => {
   });
 });
 
-describe('codexSignedOut', () => {
+describe('codexSignIn', () => {
   it('believes a CLI that says it is signed out, and nothing else', async () => {
     const out = join(dir, 'signed-out');
     const env = { PATH: process.env.PATH, CODEX_FAKE_LOGGED_OUT: out };
-    expect(await codexSignedOut({ cliPath: FAKE, env })).toBe(false);
+    expect(await codexSignIn({ cliPath: FAKE, env })).toEqual({
+      signedOut: false,
+      plan: 'chatgpt',
+    });
     writeFileSync(out, '');
-    expect(await codexSignedOut({ cliPath: FAKE, env })).toBe(true);
-    expect(await codexSignedOut({ cliPath: join(dir, 'no-codex-here'), env })).toBe(false);
+    expect(await codexSignIn({ cliPath: FAKE, env })).toEqual({ signedOut: true });
+    expect(await codexSignIn({ cliPath: join(dir, 'no-codex-here'), env })).toEqual({
+      signedOut: false,
+    });
   });
 });

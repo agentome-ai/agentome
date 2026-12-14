@@ -1,4 +1,4 @@
-import { Copy, UsersRound } from 'lucide-react';
+import { Copy, MessagesSquare, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { type ApiError, api, asApiError } from '../api';
@@ -6,12 +6,14 @@ import { type Agent, useAgents } from '../agents/agents-data';
 import { ApiErrorState } from '../session';
 import { frame, PageHeader } from '../shell/page-header';
 import { LoadingState } from '../shell/states';
+import { BetaBadge } from '../ui/beta-badge';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { Combobox } from '../ui/combobox';
 import * as D from '../ui/dialog';
 import { FormError } from '../ui/field';
 import { InPlace } from '../ui/in-place';
+import { Switch } from '../ui/switch';
 import { AgentTile, tintOf } from '../ui/tint';
 import { TeamEditor } from './team-editor';
 import { agentLabel, type TeamChanges, type TeamSummary } from './teams-data';
@@ -75,7 +77,7 @@ export function TeamPage() {
   const header = (title: string, actions?: React.ReactNode, heading?: React.ReactNode) => (
     <PageHeader
       title={title}
-      crumbs={[{ label: 'Teams', to: '/teams' }]}
+      crumbs={[{ label: 'Teams', to: `/teams?team=${id}` }]}
       actions={actions}
       ownHeading={heading}
     />
@@ -178,6 +180,7 @@ export function TeamPage() {
           is split between the members, who work at the same time. Duplicate copies the team with
           copies of its agents, without their memory.
         </p>
+        <TeamChat team={team} onChange={change} />
         <TeamEditor
           team={team}
           ownerId={lead.owner.id}
@@ -188,6 +191,50 @@ export function TeamPage() {
         {failed && <FormError>{failed}</FormError>}
       </div>
     </>
+  );
+}
+
+/** Team chat (beta), on or off: people write requests to the team in its own chat. */
+function TeamChat(props: {
+  team: TeamSummary;
+  onChange: (changes: TeamChanges) => Promise<string | undefined>;
+}) {
+  const { team } = props;
+  const [pending, setPending] = useState(false);
+  const label = 'team-chat-label';
+  const about = 'team-chat-about';
+  return (
+    <div className="flex max-w-170 items-start gap-3 rounded-xl border border-line bg-raised px-3.5 py-3">
+      <MessagesSquare aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-2" />
+      <div className="grid flex-1 gap-0.5">
+        <span id={label} className="flex items-center gap-2 font-medium text-ink">
+          Team chat <BetaBadge />
+        </span>
+        <span id={about} className="text-small text-ink-2">
+          People write to the team in a chat. {team.lead.name} reads every message, answers, talks
+          to the members in the open and starts a task when there is work.
+        </span>
+        {team.chatEnabled && (
+          <Link
+            to={`/chat/${team.id}`}
+            className="mt-1 justify-self-start text-small text-ink-2 underline underline-offset-2"
+          >
+            Open the chat
+          </Link>
+        )}
+      </div>
+      <Switch
+        aria-labelledby={label}
+        aria-describedby={about}
+        className="mt-1"
+        checked={team.chatEnabled}
+        disabled={pending}
+        onCheckedChange={(chatEnabled) => {
+          setPending(true);
+          void props.onChange({ chatEnabled }).finally(() => setPending(false));
+        }}
+      />
+    </div>
   );
 }
 

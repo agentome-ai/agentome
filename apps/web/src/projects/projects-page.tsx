@@ -4,6 +4,8 @@ import { type ApiError, api, asApiError, fieldErrors, formatDate } from '../api'
 import { ApiErrorState, useMe } from '../session';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, LoadingState } from '../shell/states';
+import { matches } from '../ui/search';
+import { FilterSummary, Highlight, SearchField } from '../ui/search-field';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import * as D from '../ui/dialog';
@@ -18,6 +20,7 @@ export function ProjectsPage() {
   const me = useMe();
   const [projects, setProjects] = useState<ProjectSummary[]>();
   const [error, setError] = useState<ApiError>();
+  const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     setError(undefined);
@@ -30,6 +33,7 @@ export function ProjectsPage() {
   useEffect(() => void load(), [load]);
 
   const isAdmin = me.role === 'admin';
+  const shown = (projects ?? []).filter((project) => matches(query, project.name));
   // Every person makes projects; connecting one to a code host stays an admin's.
   const newProject = <NewProjectDialog />;
   return (
@@ -47,42 +51,67 @@ export function ProjectsPage() {
               : 'A project groups your agents’ work. Create one; an admin connects it to GitHub, GitLab or Jira.'}
           </EmptyState>
         ) : (
-          <Table phoneList className="-mx-3 w-[calc(100%+24px)] table-fixed">
-            <colgroup>
-              <col />
-              <col className="w-32" />
-              <col className="w-32" />
-              <col className="w-32 max-lg:hidden" />
-            </colgroup>
-            <thead>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead className="text-right">Agents</TableHead>
-                <TableHead className="text-right">Connections</TableHead>
-                <TableHead className="text-right max-lg:hidden">Created</TableHead>
-              </TableRow>
-            </thead>
-            <tbody>
-              {projects.map((project) => (
-                <TableRow key={project.id} className="hover:bg-hover">
-                  <TableCell primary className="font-medium">
-                    <Link
-                      to={`/projects/${project.id}`}
-                      className="flex min-w-0 items-center gap-2"
-                    >
-                      <Tint id={project.id} kind="project" />
-                      <span className="truncate">{project.name}</span>
-                    </Link>
-                  </TableCell>
-                  <Count value={project.agentCount} noun="agent" />
-                  <Count value={project.connectionCount} noun="connection" />
-                  <TableCell className="text-right text-ink-2 max-lg:hidden">
-                    {formatDate(project.createdAt)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </tbody>
-          </Table>
+          <>
+            <div role="search" className="mb-4 flex flex-wrap items-center gap-3">
+              <SearchField
+                label="Search projects"
+                value={query}
+                onChange={setQuery}
+                className="w-full md:w-72"
+              />
+              <FilterSummary
+                shown={shown.length}
+                total={projects.length}
+                noun="projects"
+                active={query.trim() !== ''}
+                onClear={() => setQuery('')}
+              />
+            </div>
+            {shown.length === 0 ? (
+              <EmptyState title="No projects match">
+                No project has “{query.trim()}” in its name.
+              </EmptyState>
+            ) : (
+              <Table phoneList className="-mx-3 w-[calc(100%+24px)] table-fixed">
+                <colgroup>
+                  <col />
+                  <col className="w-32" />
+                  <col className="w-32" />
+                  <col className="w-32 max-lg:hidden" />
+                </colgroup>
+                <thead>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead className="text-right">Agents</TableHead>
+                    <TableHead className="text-right">Connections</TableHead>
+                    <TableHead className="text-right max-lg:hidden">Created</TableHead>
+                  </TableRow>
+                </thead>
+                <tbody>
+                  {shown.map((project) => (
+                    <TableRow key={project.id} className="hover:bg-hover">
+                      <TableCell primary className="font-medium">
+                        <Link
+                          to={`/projects/${project.id}`}
+                          className="flex min-w-0 items-center gap-2"
+                        >
+                          <Tint id={project.id} kind="project" />
+                          <span className="truncate">
+                            <Highlight text={project.name} query={query} />
+                          </span>
+                        </Link>
+                      </TableCell>
+                      <Count value={project.agentCount} noun="agent" />
+                      <Count value={project.connectionCount} noun="connection" />
+                      <TableCell className="text-right text-ink-2 max-lg:hidden">
+                        {formatDate(project.createdAt)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </tbody>
+              </Table>
+            )}
+          </>
         )}
       </div>
     </>

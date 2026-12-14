@@ -250,6 +250,19 @@ export const tasksApi: Record<string, unknown> = {
     tasks: taskSummaries.filter((task) => task.status === 'review'),
     nextBefore: null,
   },
+  // The Tasks page and Team read each list whole: what is open, waiting for review and done.
+  ...Object.fromEntries(
+    (
+      [
+        ['open', 100],
+        ['review', 100],
+        ['done', 50],
+      ] as const
+    ).map(([status, limit]) => [
+      `GET /api/tasks?status=${status}&limit=${limit}`,
+      { tasks: taskSummaries.filter((task) => task.status === status), nextBefore: null },
+    ]),
+  ),
   'GET /api/tasks?agent=a1': {
     tasks: taskSummaries.filter((task) => task.agent.id === 'a1'),
     nextBefore: null,
@@ -558,11 +571,89 @@ export const deliveryTeam = {
     { agents: ['a5'], note: 'The refund screen is built' },
     { agents: ['a2', 'a5'], note: 'The e2e suite passes on the branch' },
   ],
+  chatEnabled: true,
+};
+
+// Team chat (beta): Ann says hi and the lead answers with no task; then real work, which the
+// lead starts as a task and talks over with a member in the open; Ann's latest message waits
+// while the lead writes.
+const person = { kind: 'person', id: 'u1', name: 'Ann Admin' };
+const lead = { kind: 'agent', id: 'a1', name: 'Payments backend' };
+const qa = { kind: 'agent', id: 'a2', name: 'Checkout QA' };
+const refunds = { id: 'k-chat1', title: 'Refund webhooks retry', status: 'open' };
+const said = (
+  id: string,
+  minutes: number,
+  author: { kind: string; id: string; name: string },
+  body: string,
+  more: Record<string, unknown> = {},
+) => ({
+  id,
+  kind: 'chat',
+  author,
+  to: null,
+  body,
+  createdAt: ago(minutes),
+  task: null,
+  delivery: author.kind === 'person' ? 'delivered' : null,
+  ...more,
+});
+export const teamChat = {
+  team: {
+    id: 't1',
+    name: 'Refunds delivery',
+    lead: { id: 'a1', key: 'lead', name: 'Payments backend' },
+    members: [
+      { id: 'a2', key: 'checkout-qa', name: 'Checkout QA' },
+      { id: 'a5', key: 'docs-site-frontend', name: 'Docs site frontend' },
+    ],
+  },
+  messages: [
+    said('m-chat1', 42, person, 'Morning! Anything on fire after yesterday’s release?'),
+    said(
+      'm-chat2',
+      41,
+      lead,
+      'Nothing on fire. Two webhook deliveries to Northwind failed overnight and were not retried; worth fixing this week.',
+    ),
+    said(
+      'm-chat3',
+      30,
+      person,
+      'Let’s fix it now: failed webhook deliveries should retry with backoff, and QA should cover it.',
+    ),
+    said('m-chat4', 29, lead, `Started a task: ${refunds.title}`, { task: refunds }),
+    said(
+      'm-chat5',
+      27,
+      lead,
+      'Can you write an e2e test for a delivery that fails twice and then succeeds?',
+      { kind: 'comment', task: refunds, to: { id: 'a2', name: 'Checkout QA' } },
+    ),
+    said(
+      'm-chat6',
+      18,
+      qa,
+      'Yes. Should the eighth failure stop retrying, or keep the last backoff of 6 hours?',
+      { kind: 'comment', task: refunds, to: { id: 'a1', name: 'Payments backend' } },
+    ),
+    said('m-chat7', 17, lead, 'Stop after the eighth, and mark the delivery failed.', {
+      kind: 'comment',
+      task: refunds,
+      to: { id: 'a2', name: 'Checkout QA' },
+    }),
+    said('m-chat8', 2, person, 'Also log each retry in the delivery history, please.', {
+      delivery: 'waiting',
+    }),
+  ],
+  nextBefore: null,
+  typing: [{ agentId: 'a1', name: 'Payments backend' }],
 };
 
 export const api: Record<string, unknown> = {
   'GET /api/teams': { teams: [deliveryTeam] },
   'GET /api/teams/t1': deliveryTeam,
+  'GET /api/teams/t1/chat': teamChat,
   'GET /api/teams/templates': {
     templates: [
       {
@@ -848,6 +939,7 @@ export const api: Record<string, unknown> = {
   'GET /api/projects/p1': {
     id: 'p1',
     name: 'Payments',
+    networkMode: 'closed',
     allowedHosts: [
       'gitlab.northfold.dev',
       '*.jira.northfold.dev',
@@ -908,9 +1000,16 @@ export const api: Record<string, unknown> = {
         name: 'Payments backend',
         roleTitle: 'Senior backend engineer',
         status: 'active',
+        inTeam: true,
       },
-      { id: 'a2', name: 'Checkout QA', roleTitle: 'QA engineer', status: 'active' },
-      { id: 'a5', name: 'Billing reviewer', roleTitle: 'Code reviewer', status: 'archived' },
+      { id: 'a2', name: 'Checkout QA', roleTitle: 'QA engineer', status: 'active', inTeam: true },
+      {
+        id: 'a5',
+        name: 'Billing reviewer',
+        roleTitle: 'Code reviewer',
+        status: 'archived',
+        inTeam: false,
+      },
     ],
     week: {
       runs: 14,
@@ -1051,10 +1150,37 @@ export const api: Record<string, unknown> = {
       {
         id: 'mc2',
         name: 'Northfold LiteLLM',
+        kind: 'gateway',
         models: [
           { id: 'claude-sonnet-4-5', engine: 'claude-code' },
           { id: 'gpt-5-codex', engine: 'codex' },
+          { id: 'qwen3-coder', engine: 'codex' },
         ],
+      },
+    ],
+  },
+  'GET /api/connections/jira/redirect-url': {
+    url: 'https://agentome.northfold.dev/api/connections/jira/oauth/callback',
+  },
+  'GET /api/connections/jira/accounts': {
+    accounts: [
+      {
+        connectionId: 'c4',
+        project: { id: 'p1', name: 'Payments' },
+        agent: { id: 'a1', name: 'Payments backend' },
+        baseUrl: 'https://jira.northfold.dev',
+        projectKey: 'PAY',
+        signedIn: true,
+        accountLogin: 'dana.kim',
+      },
+      {
+        connectionId: 'c5',
+        project: { id: 'p2', name: 'Delivery' },
+        agent: { id: 'a2', name: 'Release notes' },
+        baseUrl: 'https://jira.northfold.dev',
+        projectKey: 'REL',
+        signedIn: false,
+        accountLogin: null,
       },
     ],
   },
@@ -1161,6 +1287,26 @@ export const api: Record<string, unknown> = {
     ],
   },
   'GET /api/library/mcp/m1/agents': { agents: [{ id: 'a1', name: 'Payments backend' }] },
+  // The same, for every item at once: the Used by of the Skills and Tools lists.
+  'GET /api/library/usage': {
+    agents: [
+      {
+        id: 'a1',
+        name: 'Payments backend',
+        skills: [
+          { name: 'code-review', ownerId: 'u1' },
+          { name: 'issue-admin', ownerId: 'u1' },
+        ],
+        servers: ['m1'],
+      },
+      {
+        id: 'a2',
+        name: 'Checkout QA',
+        skills: [{ name: 'code-review', ownerId: 'u1' }],
+        servers: [],
+      },
+    ],
+  },
   'GET /api/library/mcp/m2/agents': { agents: [] },
   'GET /api/library/mcp/m3/agents': { agents: [] },
   'GET /api/agents/a1/memory': { documents: [memory[0], stripeNote] },
@@ -1185,6 +1331,7 @@ export const api: Record<string, unknown> = {
   'GET /api/license': {
     status: 'valid',
     enterprise: true,
+    trial: false,
     installationId: '3f2a-91c0-7be4-55d1',
     id: '6f1c2a4e-9b7d-4e21-8c3a-5d0f9e7b1a2c',
     company: 'Acme',

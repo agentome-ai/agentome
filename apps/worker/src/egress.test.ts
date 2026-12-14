@@ -25,7 +25,10 @@ describe("a run's way out", () => {
 
   it("reaches the project's services beside the agent directly, by their names", () => {
     const env = egressOf(
-      { AGENTOME_PLACE_EGRESS: 'place-egress:3128', NO_PROXY: 'agentome.internal,localhost,127.0.0.1' },
+      {
+        AGENTOME_PLACE_EGRESS: 'place-egress:3128',
+        NO_PROXY: 'agentome.internal,localhost,127.0.0.1',
+      },
       'token',
       ['db', 'cache'],
     );
@@ -39,7 +42,11 @@ describe("a run's way out", () => {
   });
 
   it('sends the CLI out as its CLI container and its commands as the run, in two containers', () => {
-    const place = { AGENTOME_PLACE_EGRESS: 'place-egress:3128', PATH: '/usr/bin', NO_PROXY: 'agentome.internal' };
+    const place = {
+      AGENTOME_PLACE_EGRESS: 'place-egress:3128',
+      PATH: '/usr/bin',
+      NO_PROXY: 'agentome.internal',
+    };
     const cli = egressOf(place, 'run token', ['db'], {
       runId: 'r1',
       cliToken: 'cli token',
@@ -52,6 +59,13 @@ describe("a run's way out", () => {
     // Git reaches the server there, by a name no public domain ends in.
     expect(commands.NO_PROXY).toBe('agentome.internal,db');
     expect(JSON.stringify(commands)).not.toContain('cli');
+  });
+
+  it("sends a server seat's CLI out as the run, in its container, never as the seat", () => {
+    const seat = { AGENTOME_PLACE_EGRESS: 'place-egress:3128', PATH: '/usr/bin' };
+    const cli = egressOf(seat, 'run token', [], { runId: 'r1' });
+    expect(cli.HTTPS_PROXY).toBe('http://run:run%20token@place-egress:3128');
+    expect(cli.NO_PROXY).toBe('localhost,127.0.0.1');
   });
 
   it("gives the sandbox the run's own Docker when it has one", () => {

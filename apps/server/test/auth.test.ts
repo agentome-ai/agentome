@@ -220,6 +220,7 @@ describe('the setup', () => {
       name: 'Ann Admin',
       email: 'ann@example.com',
       role: 'admin',
+      locale: null,
     });
     const [row] = await db.select().from(installation);
     expect(row).toMatchObject({ orgName: 'Acme', baseUrl: publicUrl });
@@ -656,6 +657,17 @@ describe('the account', () => {
   it('renames the person without a password', async () => {
     const renamed = await call('PATCH', '/api/me', { cookie, body: { name: 'Carol Diaz' } });
     expect(renamed.json()).toMatchObject({ name: 'Carol Diaz', email: carol.email });
+  });
+
+  it('keeps the language the person picks, and null to follow the browser', async () => {
+    expect((await call('GET', '/api/me', { cookie })).json()).toMatchObject({ locale: null });
+    const picked = await call('PATCH', '/api/me', { cookie, body: { locale: 'ru' } });
+    expect(picked.json()).toMatchObject({ locale: 'ru', name: 'Carol Diaz' });
+    expect((await call('GET', '/api/me', { cookie })).json()).toMatchObject({ locale: 'ru' });
+    const unknown = await call('PATCH', '/api/me', { cookie, body: { locale: 'de' } });
+    expect(unknown.statusCode).toBe(400);
+    const cleared = await call('PATCH', '/api/me', { cookie, body: { locale: null } });
+    expect(cleared.json()).toMatchObject({ locale: null });
   });
 
   it('changes the email only with the current password, and not to a taken one', async () => {

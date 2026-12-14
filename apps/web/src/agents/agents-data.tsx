@@ -1,3 +1,4 @@
+import { CODING_PLANS } from '@agentome/shared';
 import type { AgentMcpServer, AgentSkill } from '../library/skills-data';
 import type { Host } from '../ui/host-glyph';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
@@ -97,6 +98,10 @@ export const models = [
   { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
   { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
   { id: 'claude-fable-5-1', name: 'Claude Fable 5.1' },
+  // The coding plans of other vendors a person signs in to in their place: Claude Code runs them.
+  ...CODING_PLANS.flatMap((plan) =>
+    plan.models.map((id) => ({ id, name: `${id} · ${plan.name}` })),
+  ),
 ];
 
 /** What Codex takes as --model on a computer, under the person's ChatGPT sign-in. */
@@ -106,10 +111,53 @@ export const codexModels = [
 ];
 
 // The sidebar lists an agent only while it needs a look: its run is alive, waits for a person or
-// failed. The rest are on Agents and in ⌘K.
-const shown: RunStatus[] = ['queued', 'running', 'waiting_approval', 'failed'];
-export const sidebarStatus = (run: LastRun) =>
-  run && shown.includes(run.status) ? run.status : undefined;
+// failed. A failure needs one look, not a place for good: it goes once the person has opened it,
+// or a day after it ended. The rest are on Agents and in ⌘K.
+const live: RunStatus[] = ['queued', 'running', 'waiting_approval'];
+const FAILED_SHOWN_MS = 24 * 60 * 60 * 1000;
+export const sidebarStatus = (run: LastRun, seen: readonly string[], now = Date.now()) => {
+  if (!run) return undefined;
+  if (live.includes(run.status)) return run.status;
+  const fresh = now - Date.parse(run.at) < FAILED_SHOWN_MS;
+  return run.status === 'failed' && fresh && !seen.includes(run.id) ? run.status : undefined;
+};
+
+// Failed runs the person has opened, kept in this browser: newest last, a few dozen at most, as
+// older ones are past the day anyway.
+const seenKey = 'agentome-seen-failed-runs';
+const SEEN_KEPT = 50;
+
+// Reading localStorage throws when site data is blocked; then the marks last for this tab only.
+function storage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readSeen(): string[] {
+  try {
+    const value: unknown = JSON.parse(storage()?.getItem(seenKey) ?? '[]');
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The failed runs opened in this browser, and how to mark one opened. */
+export function useSeenFailedRuns(): [string[], (runId: string) => void] {
+  const [seen, setSeen] = useState(readSeen);
+  const markSeen = useCallback((runId: string) => {
+    setSeen((ids) => {
+      if (ids.includes(runId)) return ids;
+      const next = [...ids, runId].slice(-SEEN_KEPT);
+      storage()?.setItem(seenKey, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+  return [seen, markSeen];
+}
 
 type AgentsState = { agents: AgentSummary[]; reload: () => Promise<void> };
 const AgentsContext = createContext<AgentsState | null>(null);

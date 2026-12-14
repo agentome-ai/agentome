@@ -16,6 +16,7 @@ import { addSessionHooks, authRoutes, createAuth } from './auth.js';
 import type { Config } from './config.js';
 import { connectRoutes, loadWorkerBundle, WORKER_BUNDLE } from './connect.js';
 import { connectionRoutes } from './connections/routes.js';
+import { jiraSignInRoutes } from './jira/routes.js';
 import { gitRoutes } from './git/routes.js';
 import { apiTokenRoutes } from './api-tokens/routes.js';
 import { manageRoutes, routeCatalog } from './mcp/manage.js';
@@ -52,6 +53,7 @@ import { useSpanLogger } from './logs/span.js';
 import { createJobs, type Jobs } from './jobs.js';
 import { agentRoutes } from './routes/agents.js';
 import { mcpLibraryRoutes } from './library/mcp.js';
+import { libraryUsageRoutes } from './library/usage.js';
 import { skillRoutes } from './library/skills.js';
 import { memoryRoutes } from './memory/routes.js';
 import { healthRoutes } from './routes/health.js';
@@ -100,6 +102,7 @@ type BuildOptions = {
   jobs?: Jobs;
   mcpFetch?: FetchLike;
   licenseKey?: KeyObject;
+  trialKey?: KeyObject;
   placeLauncher?: Launcher;
   registryFetch?: FetchLike;
 };
@@ -109,8 +112,8 @@ type BuildOptions = {
  * is the process's pg-boss, which main starts after the migrations; a test starts its own.
  * `mcpFetch` lets a test reach a library MCP server or a model connection on this machine,
  * which the gateway refuses. `placeLauncher` is the place launcher, a test's own or none. `registryFetch` stands
- * in for the image registries a project's services are pinned at. `licenseKey` is the public key a test signs its licenses against;
- * never the environment, which would be a way around the license.
+ * in for the image registries a project's services are pinned at. `licenseKey` is the public key a test signs its licenses against,
+ * `trialKey` the one it signs trial keys against; never the environment, which would be a way around the license.
  */
 /** Calls one address may make to the API in a minute. */
 const API_CALLS_A_MINUTE = 1200;
@@ -122,13 +125,14 @@ export async function buildApp(
     jobs = createJobs(config),
     mcpFetch,
     licenseKey,
+    trialKey,
     registryFetch,
     placeLauncher = config.placeLauncherUrl === undefined
       ? undefined
       : placeLauncherClient(config.placeLauncherUrl, config.secretKey),
   }: BuildOptions = {},
 ) {
-  if (licenseKey) useLicenseKey(licenseKey);
+  if (licenseKey) useLicenseKey(licenseKey, trialKey);
   useInstallation(installationIdOf(config.secretKey));
   // The place launcher reads its key here: derived, never the installation's own.
   writePlacesKey(config.dataDir, config.secretKey);
@@ -249,6 +253,7 @@ export async function buildApp(
   await app.register(memoryRoutes, { db });
   await app.register(skillRoutes, { db });
   await app.register(mcpLibraryRoutes, { db, config, fetchImpl: mcpFetch });
+  await app.register(libraryUsageRoutes, { db });
   await app.register(taskRoutes, { db, config });
   await app.register(teamRoutes, { db });
   await app.register(projectRoutes, {
@@ -258,6 +263,7 @@ export async function buildApp(
   });
   await app.register(knowledgeRoutes, { db, config });
   await app.register(connectionRoutes, { db, config });
+  await app.register(jiraSignInRoutes, { db, config });
   await app.register(modelConnectionRoutes, { db, config, fetchImpl: mcpFetch });
   await app.register(relayRoutes, { db, config, fetchImpl: mcpFetch });
   // WebSockets carry one thing: the terminal of a person's place. Its frames are keystrokes.

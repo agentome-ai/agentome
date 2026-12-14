@@ -2,10 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { type Location, Navigate, useLocation, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { SeatsProvider } from './admin/seats-data';
-import { AgentsProvider, sidebarStatus, useAgents } from './agents/agents-data';
+import { AgentsProvider, sidebarStatus, useAgents, useSeenFailedRuns } from './agents/agents-data';
 import { ApprovalsProvider, useApprovals } from './approvals/approvals-data';
+import { useChatTeams } from './chat/chat-data';
+import { ChatDock, onChatPage, useChatDock } from './chat/chat-dock';
 import { useTasksInWork } from './tasks/tasks-in-work';
 import { type ApiError, api, asApiError, type Me } from './api';
+import { setLocale, t } from './i18n';
 import { AppShell, emptyShell } from './shell/app-shell';
 import { forgetDevice } from './shell/push';
 import { hideSplash } from './shell/splash';
@@ -48,7 +51,14 @@ export function SessionShell() {
 
   const load = useCallback(() => {
     setError(undefined);
-    api<Me>('/api/me').then(setMe, (caught) => setError(asApiError(caught)));
+    api<Me>('/api/me').then(
+      (loaded) => {
+        // The account's language wins over what this browser cached or says.
+        setLocale(loaded.locale);
+        setMe(loaded);
+      },
+      (caught) => setError(asApiError(caught)),
+    );
   }, []);
   useEffect(load, [load]);
   // The phone's splash covers the check; it goes once there is a shell, an error or a redirect.
@@ -62,7 +72,7 @@ export function SessionShell() {
       await api('/api/auth/sign-out', { body: {} });
       navigate('/login', { replace: true });
     } catch (caught) {
-      toast.error("Couldn't sign out", { description: asApiError(caught).message });
+      toast.error(t('session.signOutFailed'), { description: asApiError(caught).message });
     }
   }
 
@@ -72,14 +82,14 @@ export function SessionShell() {
   if (error) {
     return (
       <main className="mx-auto max-w-110 px-4 pt-[12vh]">
-        <ErrorState title="Couldn't open Agentome" onRetry={load}>
+        <ErrorState title={t('session.openFailed')} onRetry={load}>
           {error.message}
         </ErrorState>
       </main>
     );
   }
   // Blank paper for the moment it takes to check the session: no flash of the shell.
-  if (!me) return <div role="status" aria-label="Loading" className="min-h-dvh" />;
+  if (!me) return <div role="status" aria-label={t('common.loading')} className="min-h-dvh" />;
   // The person's computers and agents are asked for only once there is a session to ask with.
   return (
     <MeContext.Provider value={me}>
@@ -111,18 +121,43 @@ function ProductShell(props: {
   const { agents } = useAgents();
   const { approvals } = useApprovals();
   const tasksInWork = useTasksInWork();
+  const [seenFailed, markSeen] = useSeenFailedRuns();
+  const { pathname } = useLocation();
+  // Opening a failed run or its task, from the sidebar or anywhere else, is the look it needed.
+  useEffect(() => {
+    for (const { lastRun } of agents) {
+      if (lastRun?.status !== 'failed') continue;
+      if (
+        pathname === `/runs/${lastRun.id}` ||
+        (lastRun.taskId && pathname === `/tasks/${lastRun.taskId}`)
+      )
+        markSeen(lastRun.id);
+    }
+  }, [agents, pathname, markSeen]);
+  // The teams' chats are listed in the sidebar only while Team chat is open. The channels are a
+  // shortcut: when they fail to load the sidebar leaves them out and the page says so. The dock
+  // asks for them too, to show a team's chat only while it is on.
+  const onChat = onChatPage(pathname);
+  const docked = useChatDock() !== null;
+  const { teams: chats } = useChatTeams(onChat || docked);
   const data = {
     ...emptyShell,
     approvalsWaiting: approvals?.length ?? 0,
     tasksInWork,
     user: { name: props.name, email: props.email, admin: props.admin },
+    chats: onChat ? chats?.map(({ id, name }) => ({ id, name })) : undefined,
     agents: agents.flatMap(({ id, name, lastRun }) => {
-      const status = sidebarStatus(lastRun);
+      const status = sidebarStatus(lastRun, seenFailed);
       if (!status || !lastRun) return [];
       // An agent at work opens its work: the run's task, or the run when it has none.
       const to = lastRun.taskId ? `/tasks/${lastRun.taskId}` : `/runs/${lastRun.id}`;
       return [{ id, name, status, to }];
     }),
   };
-  return <AppShell data={data} onSignOut={props.onSignOut} onAccountSaved={props.onAccountSaved} />;
+  return (
+    <>
+      <AppShell data={data} onSignOut={props.onSignOut} onAccountSaved={props.onAccountSaved} />
+      <ChatDock teams={chats} />
+    </>
+  );
 }

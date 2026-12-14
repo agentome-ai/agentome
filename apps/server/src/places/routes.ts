@@ -23,7 +23,7 @@ import { clearShape, PlaceShape } from './shape.js';
 import { diskFull, overDisk } from './tend.js';
 import type { Launcher } from './client.js';
 import { cliEgressToken, placesKey } from './keys.js';
-import { RunAddresses } from './launcher.js';
+import { RunAddresses, RunServerAddress } from './launcher.js';
 import type { PlaceState } from './protocol.js';
 
 // A person's own place on the server, from Computers: they make it, wake it, put it to sleep
@@ -43,6 +43,8 @@ const Place = z.object({
       state: z.enum(['none', 'asleep', 'awake', 'unknown']),
       /** The CLIs the place's worker says are not signed in yet. */
       signedOut: z.array(z.string()),
+      /** The plan each signed-in CLI names there: `max`, `pro`, `chatgpt`, `api-key`, `token`. */
+      plans: z.record(z.string(), z.string()),
       lastSeenAt: z.iso.datetime().nullable(),
       /** Whether its person lets it take runs while they are away. */
       worksWhileAway: z.boolean(),
@@ -152,6 +154,7 @@ export const placeRoutes: FastifyPluginAsyncZod<{
         seatId: seat?.id ?? null,
         state,
         signedOut: seat?.capabilities.signedOut ?? [],
+        plans: seat?.capabilities.plans ?? {},
         lastSeenAt: seat?.lastSeenAt?.toISOString() ?? null,
         worksWhileAway: seat?.worksWhileAway ?? false,
         agents: own,
@@ -450,7 +453,14 @@ export const placeRoutes: FastifyPluginAsyncZod<{
     return { seat, run };
   }
 
-  const RunFolder = z.object({ folder: z.string().max(200).optional() });
+  const RunFolder = z.object({
+    folder: z.string().max(200).optional(),
+    /** The repository's folder in the agent's own volume, in place of `folder`. */
+    agentFolder: z
+      .string()
+      .regex(/^[0-9a-f]{16}$/)
+      .optional(),
+  });
 
   app.put(
     '/api/runs/:id/container',
@@ -483,8 +493,11 @@ export const placeRoutes: FastifyPluginAsyncZod<{
         shape.data.state === 'ready' &&
         shape.data.projectId === run.projectId &&
         shape.data.hash === wanted.hash;
+      // An agent's own volume: the server names the agent, by the run, never the worker.
+      const { agentFolder } = request.body;
       const addresses = await need().startRun(seat.ownerUserId, run.id, {
         ...(folder !== undefined && { folder }),
+        ...(agentFolder !== undefined && { agent: { id: run.agentId, folder: agentFolder } }),
         engine: run.engine,
         ...(ready &&
           run.projectId && {
@@ -494,6 +507,46 @@ export const placeRoutes: FastifyPluginAsyncZod<{
       request.log.info({ seatId: seat.id, runId: run.id }, "made a place's run its containers");
       // The CLI container's own way to its model: the run's token no longer opens the vendors.
       return { ...addresses, cliToken: cliEgressToken(placesKey(secretKey), run.id) };
+    },
+  );
+
+  app.put(
+    '/api/runs/:id/folder-step',
+    {
+      schema: {
+        summary:
+          "Makes the container of a place's run's folder steps, with its agent's volume: the place's worker asks",
+        params: z.object({ id: z.uuid() }),
+        body: z.object({}).strict(),
+        response: { 200: z.object({ sandbox: RunServerAddress }) },
+      },
+    },
+    async (request) => {
+      const { seat, run } = await placeRun(request, request.params.id);
+      const [live] = await db
+        .select({ id: runs.id })
+        .from(runs)
+        .where(and(eq(runs.id, run.id), isLive()));
+      if (!live) throw new AppError('run_in_progress', 'This run is not going any more');
+      const sandbox = await need().startFolder(seat.ownerUserId, run.id, run.agentId);
+      request.log.info({ seatId: seat.id, runId: run.id }, "made a place's run's folder container");
+      return { sandbox };
+    },
+  );
+
+  app.delete(
+    '/api/runs/:id/folder-step',
+    {
+      schema: {
+        summary: "Deletes the container of a place's run's folder steps: the place's worker asks",
+        params: z.object({ id: z.uuid() }),
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const { seat, run } = await placeRun(request, request.params.id);
+      await need().endFolder(seat.ownerUserId, run.id);
+      return reply.code(204).send(null);
     },
   );
 

@@ -15,6 +15,7 @@ import { Properties, Property, textLink } from '../ui/properties';
 import { formatWhen } from '../runs/run-data';
 import { TaskActivity } from './task-activity';
 import { Prose } from './prose';
+import { TaskResult } from './task-result';
 import { TaskStatusMark } from './task-status';
 import type { Task, TaskStatus } from './tasks-data';
 import { WaitingHere } from '../approvals/waiting-here';
@@ -216,11 +217,12 @@ function TaskView({ id }: { id: string }) {
           <h1 className="text-name">{task.title}</h1>
         </InPlace>,
       )}
-      {/* The run page's skeleton: what the task says on the left, what it is beside it, not at
-          the far edge of a wide screen. */}
+      {/* What the task says on the left, what it is at the right edge of the page's column, as
+          the agent editor has it: with the left column held to 820 px a wide screen kept a third
+          of the page empty past the properties. The description keeps its own measure. */}
       <div
         className={cn(
-          'grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-8 pt-6 pb-24 lg:grid-cols-[minmax(0,820px)_300px] 2xl:grid-cols-[minmax(0,820px)_340px]',
+          'grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-8 pt-6 pb-24 lg:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_340px]',
           frame.wide,
         )}
       >
@@ -297,12 +299,15 @@ function TaskView({ id }: { id: string }) {
           </Properties>
         </aside>
 
-        <div className="max-w-205 min-w-0 lg:order-1">
+        <div className="min-w-0 lg:order-1">
           <TaskFields task={task} onSaved={setTask} className="mb-6 lg:hidden" />
           <WaitingHere which={(call) => call.task?.id === task.id} />
           {task.parent && <AssignedBy parent={task.parent} />}
+          {/* What came of it first, then the changes it made, then what it was asked. */}
+          <TaskResult task={task} />
+          <TaskChangesSection task={task} />
           {/* The task's own text, with no heading of ours: it would read as one of its own. */}
-          <section aria-label="Description">
+          <section aria-label="Description" className="max-w-205">
             <InPlace
               label="Description"
               text={task.body}
@@ -317,13 +322,13 @@ function TaskView({ id }: { id: string }) {
               <Description body={task.body} />
             </InPlace>
           </section>
-          <TaskChangesSection task={task} />
           <AssignedTasks task={task} />
 
           <TaskActivity
             ref={runsList}
             task={task}
-            cannotRun={reason}
+            cannotRun={archived ? reason : undefined}
+            going={going}
             onCommented={async () => {
               void sidebar.reload();
               await load();

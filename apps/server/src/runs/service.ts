@@ -41,7 +41,8 @@ import {
 } from './launch.js';
 import { taskRepository } from '../tasks/repository.js';
 import { taskHistory } from './history.js';
-import { requireBudget } from '../budgets/service.js';
+import { chatHistory } from '../tasks/chat-run.js';
+import { requireAgentBudget, requireBudget } from '../budgets/service.js';
 import { licenseState, requireWritable } from '../license/service.js';
 
 /**
@@ -51,6 +52,25 @@ import { licenseState, requireWritable } from '../license/service.js';
  */
 export const LIVE_RUN_STATUSES = ['running', 'waiting_approval'] as const;
 export const isLive = () => inArray(runs.status, [...LIVE_RUN_STATUSES]);
+
+/** The seats whose runs keep their agent's folders in its own volume. */
+const VOLUME_SEATS = ['api-server', 'subscription-server'] as const;
+
+/**
+ * Whether the run's agent has a live run on a seat with agents' volumes: one run of an agent at a
+ * time there, since its runs share its folders. Over `agentId`, the agent of the row being read.
+ */
+const agentBusy = (agentId: SQL | typeof runs.agentId) =>
+  sql`exists (select 1 from ${runs} as other join ${seats} as other_seat on other_seat.id = other.seat_id
+    where other.agent_id = ${agentId}
+      and other.status in (${sql.join(
+        LIVE_RUN_STATUSES.map((status) => sql`${status}`),
+        sql`, `,
+      )})
+      and other_seat.kind in (${sql.join(
+        VOLUME_SEATS.map((kind) => sql`${kind}`),
+        sql`, `,
+      )}))`;
 
 /**
  * How long a run has stood waiting for a person, in seconds: its calls that had to be decided,
@@ -133,6 +153,24 @@ export async function enqueueRun(
 }
 
 /**
+ * Puts a run of a team's lead for its chat (beta) in the queue: a run with no task, that reads
+ * the chat's new messages in its CLAUDE.md and answers there. The person whose message it is for
+ * started it.
+ */
+export async function enqueueChatRun(db: Db | Tx, leadId: string, startedByUserId: string) {
+  await requireWritable(db);
+  const [lead] = await db.select().from(agents).where(eq(agents.id, leadId));
+  if (!lead) throw new AppError('not_found', 'Agent not found');
+  await requireAgentBudget(db, lead);
+  const [run] = await db
+    .insert(runs)
+    .values({ agentId: leadId, taskId: null, startedBy: 'user', startedByUserId })
+    .returning();
+  if (!run) throw new Error('The run was not inserted');
+  return run;
+}
+
+/**
  * Hands the oldest run this seat may take to it, or null. The queue is read with skip locked,
  * so two seats cannot take one run; the seat row is locked only once there is a run to take,
  * so a waiting seat costs one plain read a second, and two claims of one seat queue up there:
@@ -152,6 +190,7 @@ export async function claimRun(
   // Runs queued before the license ended do not start after it either.
   if ((await licenseState(db)).status === 'read_only') return null;
   const onServer = seat.kind === 'api-server';
+  const withVolumes = (VOLUME_SEATS as readonly string[]).includes(seat.kind);
   let shaping: ShapeTarget | undefined;
   let services: ServiceSpec[] | undefined;
   const launch = await db.transaction(async (tx) => {
@@ -170,6 +209,8 @@ export async function claimRun(
           eq(agents.status, 'active'),
           whose,
           inArray(agents.engine, seat.engines),
+          // The second run of an agent waits for its first, where they share its volume.
+          ...(withVolumes ? [sql`not ${agentBusy(runs.agentId)}`] : []),
         ),
       )
       .orderBy(asc(runs.createdAt), asc(runs.id))
@@ -194,6 +235,21 @@ export async function claimRun(
       .where(and(eq(runs.seatId, seat.id), isLive()))
       .limit(1);
     if (!active || busy) return null;
+    if (withVolumes) {
+      // Under the agent's lock, so two seats do not start two of its runs at once. Not waited
+      // for: whoever holds it (another claim, an archive cancelling the agent's runs, which locks
+      // the agent before its runs) is let finish, and this claim takes nothing now.
+      const [locked] = await tx
+        .select({ id: agents.id })
+        .from(agents)
+        .where(eq(agents.id, next.agent.id))
+        .for('update', { skipLocked: true });
+      if (!locked) return null;
+      const [other] = await tx.execute<{ busy: boolean }>(
+        sql`select ${agentBusy(sql`${next.agent.id}`)} as busy`,
+      );
+      if (other?.busy) return null;
+    }
     // A place on the server runs its owner's subscription only while the owner is there, or when
     // they let it work without them: read under the seat's lock, so a claim that was waiting gets
     // nothing once they have gone.
@@ -251,9 +307,16 @@ export async function claimRun(
     .from(agents)
     .where(eq(agents.id, launch.agent.id));
   const skills = (await skillsOf(db, agent?.skills)).map(launchSkill);
+  // A run with no task is its team's chat run (beta): it reads the chat's new messages.
+  const chat = launch.task ? null : await chatHistory(db, launch.run.id);
   // A team runs as Claude Code's subagents: a Codex agent leads none.
-  const team = launch.agent.engine === 'claude-code' ? await teamForRun(db, launch.agent.id) : null;
-  const history = launch.task ? await taskHistory(db, launch.task.id, launch.run.id) : '';
+  const team =
+    launch.agent.engine === 'claude-code'
+      ? await teamForRun(db, launch.agent.id, { chatRun: chat !== null })
+      : null;
+  const history = launch.task
+    ? await taskHistory(db, launch.task.id, launch.run.id)
+    : (chat?.section ?? '');
   // The member tokens open the gateway once the run holds their hashes.
   if (team?.record) {
     await db.update(runs).set({ team: team.record }).where(eq(runs.id, launch.run.id));
@@ -295,7 +358,9 @@ export async function claimRun(
         : profile,
     },
   };
-  return withGit(db, withContext, options);
+  const ready = await withGit(db, withContext, options);
+  // The worker runs a task's words; a chat run's tell it to read the chat. Its id is the run's.
+  return chat ? { ...ready, task: { id: launch.run.id, ...chat.prompt, repository: null } } : ready;
 }
 
 /**
@@ -403,15 +468,18 @@ async function withGit(
   return git ? { ...launch, workspace: { ...launch.workspace, git } } : launch;
 }
 
-/** What a run token opens: its own run, and only while the run is running. */
 /**
- * Who reports a run: its own token, or, for a run in a person's place, the place's seat. An
- * agent in a place holds its run's token, for the gateway and the way out; it
- * does not hold the place's, so it cannot write the run's transcript or end it.
+ * Who reports a run: its own token on a person's computer, or, for a run in a person's place or on
+ * a server seat, the seat. An agent there holds its run's token, for the gateway, the model's
+ * relay and the way out; it does not hold the seat's, so it cannot write the run's transcript
+ * or end it.
  */
 export type RunReporter = { tokenHash: string } | { seatId: string };
 
-const inPlace = sql`(select ${seats.id} from ${seats} where ${seats.kind} = 'subscription-server')`;
+/** The seats that report their runs by their own token: places, and server seats. */
+export const SEAT_REPORTED = ['subscription-server', 'api-server'] as const;
+
+const bySeat = sql`(select ${seats.id} from ${seats} where ${inArray(seats.kind, [...SEAT_REPORTED])})`;
 
 const live = (runId: string, by: RunReporter) =>
   'seatId' in by
@@ -420,10 +488,30 @@ const live = (runId: string, by: RunReporter) =>
         eq(runs.id, runId),
         eq(runs.tokenHash, by.tokenHash),
         isLive(),
-        // A run in a place is reported by the place: its token in the run's container is the
-        // agent's, and opens the gateway and the way out only.
-        sql`(${runs.seatId} is null or ${runs.seatId} not in ${inPlace})`,
+        // A run in a place or on a server seat is reported by the seat: its token is the
+        // agent's, and opens the gateway, the model's relay and the way out only.
+        sql`(${runs.seatId} is null or ${runs.seatId} not in ${bySeat})`,
       );
+
+/**
+ * Whether a run token opens a live run that its seat reports: such a run goes on, and only
+ * its seat's token reports it. Lets the refusal say so instead of saying the run has ended.
+ */
+export async function reportedBySeat(db: Db, runId: string, by: RunReporter) {
+  if ('seatId' in by) return false;
+  const [run] = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.id, runId),
+        eq(runs.tokenHash, by.tokenHash),
+        isLive(),
+        sql`${runs.seatId} in ${bySeat}`,
+      ),
+    );
+  return run !== undefined;
+}
 
 /**
  * A sign of life from a running run: locks its row, so the reaper and finish wait for the

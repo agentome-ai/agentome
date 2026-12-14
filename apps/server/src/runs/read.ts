@@ -118,6 +118,11 @@ export const RunDetail = RunSummary.extend({
       members: z.array(z.uuid()).optional(),
     }),
   ),
+  /**
+   * Why a queued run is not picked up, when the server can tell: `server-seat`, its agent works
+   * by itself and no server seat has asked for runs lately (none is started, or it is down).
+   */
+  waitsFor: z.enum(['server-seat']).nullable(),
   /** A team run's members by the key the transcript names them by; empty otherwise. */
   team: z.array(z.object({ key: z.string(), agentId: z.uuid(), name: z.string() })),
   cost: z.object({
@@ -353,8 +358,34 @@ export async function getRun(
       agentId,
       name: names.find((agent) => agent.id === agentId)?.name ?? key,
     })),
+    waitsFor: row.status === 'queued' ? await waitsFor(db, row.agentId) : null,
     cost: { rows: models, totalUsd: total?.usd ?? null, unpriced: total?.unpriced ?? false },
   };
+}
+
+/** A server seat asks every 25 seconds at most; one silent for this long is not there. */
+const SEAT_GONE_MS = 2 * 60_000;
+
+/** Whether a server seat asked for runs lately: one is started, connected and up. */
+export async function serverSeatUp(db: Db): Promise<boolean> {
+  const since = new Date(Date.now() - SEAT_GONE_MS);
+  const [seat] = await db
+    .select({ id: seats.id })
+    .from(seats)
+    .where(
+      and(eq(seats.kind, 'api-server'), eq(seats.status, 'active'), gt(seats.lastSeenAt, since)),
+    )
+    .limit(1);
+  return seat !== undefined;
+}
+
+async function waitsFor(db: Db, agentId: string): Promise<'server-seat' | null> {
+  const [agent] = await db
+    .select({ runsOn: agents.runsOn })
+    .from(agents)
+    .where(eq(agents.id, agentId));
+  if (agent?.runsOn !== 'server') return null;
+  return (await serverSeatUp(db)) ? null : 'server-seat';
 }
 
 /** 404 unless the person may read the run. */

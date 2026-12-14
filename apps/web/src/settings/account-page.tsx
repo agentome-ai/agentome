@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import { type ApiError, api, asApiError, fieldErrors } from '../api';
+import { type Locale, setLocale, t } from '../i18n';
 import { useMe } from '../session';
 import type { MoreContext } from '../shell/more-page';
 import { frame, PageHeader } from '../shell/page-header';
@@ -8,6 +9,7 @@ import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { FormError } from '../ui/field';
 import { Input } from '../ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Panel, Row } from './panel';
 import { TwoStepPanel } from './two-step';
 
@@ -16,18 +18,22 @@ import { TwoStepPanel } from './two-step';
 // and better-auth's change-password); a new password signs the person's other devices out. A
 // page of its own, in panels as Linear's settings, where it was a dialog.
 
-const wrongPassword = 'The current password is wrong. Check it, then try again.';
 const say = (error: ApiError) =>
-  error.code === 'invalid_password' ? wrongPassword : error.message;
+  error.code === 'invalid_password' ? t('settings.wrongPassword') : error.message;
 
 export function AccountPage() {
   const me = useMe();
   const { onAccountSaved } = useOutletContext<MoreContext>();
   return (
     <>
-      <PageHeader title="Account" titleIn="bar" phoneBack={{ label: 'More', to: '/more' }} />
+      <PageHeader
+        title={t('shell.account')}
+        titleIn="bar"
+        phoneBack={{ label: t('shell.more'), to: '/more' }}
+      />
       <div className={cn('grid gap-8 pt-8 pb-24 max-md:gap-5.5 max-md:pt-3', frame.read)}>
         <Profile name={me.name} email={me.email} onSaved={() => onAccountSaved?.()} />
+        <Language locale={me.locale} />
         <Password />
         <TwoStepPanel />
       </div>
@@ -72,13 +78,13 @@ function Profile(props: { name: string; email: string; onSaved: () => void }) {
   return (
     <form onSubmit={(event) => void save(event)} noValidate>
       <Panel
-        title="Profile"
+        title={t('settings.profile')}
         footer={
           <>
             {error && Object.keys(fields).length === 0 && <FormError>{say(error)}</FormError>}
             {saved && (
               <p role="status" className="text-ink-2">
-                Saved.
+                {t('settings.saved')}
               </p>
             )}
             <Button
@@ -86,12 +92,12 @@ function Profile(props: { name: string; email: string; onSaved: () => void }) {
               variant="primary"
               disabled={pending || !changed || (newEmail && currentPassword === '')}
             >
-              {pending ? 'Saving…' : 'Save changes'}
+              {t(pending ? 'common.saving' : 'settings.saveChanges')}
             </Button>
           </>
         }
       >
-        <Row label="Name" hint="How people and agents see you." error={fields.name}>
+        <Row label={t('settings.name')} hint={t('settings.nameHint')} error={fields.name}>
           {(control) => (
             <Input
               {...control}
@@ -104,7 +110,7 @@ function Profile(props: { name: string; email: string; onSaved: () => void }) {
             />
           )}
         </Row>
-        <Row label="Email" hint="You sign in with it." error={fields.email}>
+        <Row label={t('auth.field.email')} hint={t('settings.emailHint')} error={fields.email}>
           {(control) => (
             <Input
               {...control}
@@ -119,7 +125,7 @@ function Profile(props: { name: string; email: string; onSaved: () => void }) {
           )}
         </Row>
         {newEmail && (
-          <Row label="Current password" hint="Needed to change the email you sign in with.">
+          <Row label={t('settings.currentPassword')} hint={t('settings.currentPasswordHint')}>
             {(control) => (
               <Input
                 {...control}
@@ -133,6 +139,49 @@ function Profile(props: { name: string; email: string; onSaved: () => void }) {
         )}
       </Panel>
     </form>
+  );
+}
+
+// The person's language, theirs on every device: it saves on pick, and the page redraws in it.
+// Each language is named in itself, so that someone lost in the other one still finds theirs.
+function Language(props: { locale: Locale | null }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<ApiError>();
+
+  async function pick(value: string) {
+    const locale = value === 'en' || value === 'ru' ? value : null;
+    setPending(true);
+    setError(undefined);
+    try {
+      await api('/api/me', { method: 'PATCH', body: { locale } });
+      setLocale(locale);
+    } catch (caught) {
+      setError(asApiError(caught));
+      setPending(false);
+    }
+  }
+
+  return (
+    <Panel title={t('settings.language')} footer={error && <FormError>{error.message}</FormError>}>
+      <Row label={t('settings.language.label')} hint={t('settings.language.hint')}>
+        {(control) => (
+          <Select
+            value={props.locale ?? 'browser'}
+            onValueChange={(value) => void pick(value)}
+            disabled={pending}
+          >
+            <SelectTrigger {...control}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="browser">{t('settings.language.browser')}</SelectItem>
+              <SelectItem value="en">English</SelectItem>
+              <SelectItem value="ru">Русский</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
+      </Row>
+    </Panel>
   );
 }
 
@@ -166,13 +215,13 @@ function Password() {
   return (
     <form onSubmit={(event) => void change(event)} noValidate>
       <Panel
-        title="Password"
+        title={t('auth.field.password')}
         footer={
           <>
             {error && <FormError>{say(error)}</FormError>}
             {changed && (
               <p role="status" className="text-ink-2">
-                Password changed. Your other devices are signed out.
+                {t('settings.passwordChanged')}
               </p>
             )}
             <Button
@@ -180,12 +229,12 @@ function Password() {
               variant="primary"
               disabled={pending || currentPassword === '' || newPassword.length < 12}
             >
-              {pending ? 'Changing…' : 'Change password'}
+              {t(pending ? 'settings.changing' : 'settings.changePassword')}
             </Button>
           </>
         }
       >
-        <Row label="Current password">
+        <Row label={t('settings.currentPassword')}>
           {(control) => (
             <Input
               {...control}
@@ -196,7 +245,7 @@ function Password() {
             />
           )}
         </Row>
-        <Row label="New password" hint="At least 12 characters. Your other devices are signed out.">
+        <Row label={t('auth.field.newPassword')} hint={t('settings.newPasswordHint')}>
           {(control) => (
             <Input
               {...control}

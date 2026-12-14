@@ -28,6 +28,14 @@ export const Name = z.string().trim().min(1, 'Name the connection').max(100);
 export const engineOf = (model: string): 'claude-code' | 'codex' =>
   /claude/i.test(model) ? 'claude-code' : 'codex';
 
+/**
+ * The engines that can run a connection's model. A gateway such as LiteLLM speaks Anthropic's
+ * format and OpenAI's for every model it serves, so Claude Code and Codex both run any of them;
+ * Anthropic's and OpenAI's own APIs serve their own models in their own format only.
+ */
+export const enginesOf = (kind: ModelConnectionKind, model: string): ('claude-code' | 'codex')[] =>
+  kind === 'gateway' ? ['claude-code', 'codex'] : [engineOf(model)];
+
 const ModelList = z.object({ data: z.array(z.object({ id: z.string() })) });
 
 /** Reads a connection's models; an answer that is not a model list says what went wrong. */
@@ -78,7 +86,11 @@ export function viewOf(row: Row) {
     name: row.name,
     kind: row.kind,
     baseUrl: row.baseUrl,
-    models: row.models.map((id) => ({ id, engine: engineOf(id) })),
+    models: row.models.map((id) => ({
+      id,
+      engine: engineOf(id),
+      engines: enginesOf(row.kind, id),
+    })),
     checkedAt: row.checkedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };

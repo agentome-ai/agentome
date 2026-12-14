@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router';
+import { textLink } from '../ui/properties';
 import { toast } from 'sonner';
 import { isOnline } from '../admin/seats-data';
+import { byVendor } from '../admin/model-vendors';
 import { AgentSheet, type SheetAction } from '../agent-sheet/agent-sheet';
 import { ApiError, api, asApiError, download, fieldErrors, formatDate, timeAgo } from '../api';
 import { ApiErrorState, useMe } from '../session';
@@ -16,11 +18,19 @@ import { Field, FormError } from '../ui/field';
 import { Input, Textarea } from '../ui/input';
 import { RadioGroup, RadioSegment, RadioTab } from '../ui/radio-group';
 import { Switch } from '../ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select';
 import { AgentTeams } from '../teams/agent-teams';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { type Agent, codexModels, models, useAgents } from './agents-data';
 import { MemorySection } from './memory-section';
+import { PlaceFolders } from './place-folders';
 import { QualitySection } from './quality-section';
 import { SchedulesSection } from './schedules-section';
 import { McpServersPicker } from './mcp-section';
@@ -40,8 +50,28 @@ const Markdown = lazy(() =>
 type ServerConnection = {
   id: string;
   name: string;
-  models: { id: string; engine: 'claude-code' | 'codex' }[];
+  /** Absent from an older server. */
+  kind?: 'anthropic' | 'openai' | 'gateway';
+  /** `engines` is absent from an older server, which names only `kind`. */
+  models: { id: string; engine: 'claude-code' | 'codex'; engines?: ('claude-code' | 'codex')[] }[];
 };
+
+/**
+ * The models of a connection an engine can run. A gateway such as LiteLLM speaks both formats
+ * for every model it serves, so either engine runs any of them; Anthropic's and OpenAI's own
+ * APIs serve their own models in their own format only.
+ */
+export function modelsFor(
+  connection: ServerConnection | undefined,
+  engine: string,
+): ServerConnection['models'] {
+  if (!connection) return [];
+  return connection.models.filter((model) =>
+    model.engines
+      ? (model.engines as string[]).includes(engine)
+      : connection.kind === 'gateway' || model.engine === engine,
+  );
+}
 
 // The draft holds every editable field as the text of its control; a change is a field whose
 // text differs from the saved agent's.
@@ -84,17 +114,13 @@ const sections: [id: string, title: string, fields: readonly Key[]][] = [
   ['identity', 'Identity', ['name', 'roleTitle']],
   ['instructions', 'Instructions', ['instructions']],
   ['skills', 'Skills', []],
-  ['team', 'Team', []],
+  ['team', 'Teams', []],
   ['tools', 'Tools & policies', []],
   ['memory', 'Memory', []],
   ['schedules', 'Schedules', []],
   ['access', 'Access', []],
   ['budget', 'Budget', budgetKeys],
-  [
-    'engine',
-    'Engine & model',
-    ['engine', 'modelPref', 'runsOn', 'modelConnectionId', 'serverShell'],
-  ],
+  ['engine', 'Model', ['engine', 'modelPref', 'runsOn', 'modelConnectionId', 'serverShell']],
   ['quality', 'Quality', []],
 ];
 const sectionIds = sections.map(([id]) => id);
@@ -149,11 +175,17 @@ function AgentEditor({ id }: { id: string }) {
   const [dialog, setDialog] = useState<'preview' | 'archive' | 'transfer'>();
   // What an agent may work with on the server: the admin's model connections, without keys.
   const [connections, setConnections] = useState<ServerConnection[]>([]);
+  // Whether a server seat is up to take this agent's runs when it works by itself; absent from
+  // an older server, which says nothing of it.
+  const [serverSeat, setServerSeat] = useState<boolean>();
   // Free has no agents on the server and no monthly budgets; the server says so too.
   const free = useEnterprise() === false;
   useEffect(() => {
-    api<{ connections: ServerConnection[] }>('/api/models').then(
-      (answer) => setConnections(answer.connections),
+    api<{ connections: ServerConnection[]; serverSeat?: boolean }>('/api/models').then(
+      (answer) => {
+        setConnections(answer.connections);
+        setServerSeat(answer.serverSeat);
+      },
       () => setConnections([]),
     );
   }, []);
@@ -333,6 +365,11 @@ function AgentEditor({ id }: { id: string }) {
     agent.modelPref && !models.some((model) => model.id === agent.modelPref)
       ? [...models, { id: agent.modelPref, name: agent.modelPref }]
       : models;
+  const serverConnection = connections.find((c) => c.id === draft.modelConnectionId);
+  // What pays for its runs, which the section asks first: the owner's plan, or a connection's key.
+  const paidBy =
+    draft.runsOn === 'server' ? 'api' : draft.engine === 'codex' ? 'chatgpt' : 'claude';
+  const offered = modelsFor(serverConnection, draft.engine);
   const usd = problems.usdPerMonth ? agent.budget?.usdPerMonth : budgetOf(draft)?.usdPerMonth;
   const seat = agent.seat;
 
@@ -493,7 +530,7 @@ function AgentEditor({ id }: { id: string }) {
             />
           </Section>
 
-          <Section id="team" title="Team">
+          <Section id="team" title="Teams">
             <AgentTeams
               agentId={agent.id}
               agentName={agent.name}
@@ -597,64 +634,64 @@ function AgentEditor({ id }: { id: string }) {
             )}
           </Section>
 
-          <Section id="engine" title="Engine & model">
+          <Section id="engine" title="Model">
             <div className="grid gap-4">
+              {/* What pays for its runs comes first: the engine follows from it. */}
               <div className="grid gap-1.5">
-                <span id="engine-label" className="font-medium">
-                  Engine
+                <span id="paid-by" className="font-medium">
+                  Runs on
                 </span>
                 <RadioGroup
-                  aria-labelledby="engine-label"
-                  value={draft.engine}
+                  aria-labelledby="paid-by"
+                  value={paidBy}
                   onValueChange={(value) => {
-                    edit('engine', value);
-                    // Each engine has models of its own.
+                    if (value === 'api') {
+                      edit('runsOn', 'server');
+                    } else {
+                      edit('runsOn', 'laptop');
+                      edit('engine', value === 'chatgpt' ? 'codex' : 'claude-code');
+                      edit('modelConnectionId', '');
+                    }
                     edit('modelPref', '');
                   }}
-                  className="grid w-full max-w-120 grid-cols-2 gap-2"
+                  className="grid w-full max-w-180 grid-cols-3 gap-2 max-md:grid-cols-1"
                 >
-                  <RadioTab value="claude-code">Claude Code</RadioTab>
-                  <RadioTab value="codex">Codex</RadioTab>
-                </RadioGroup>
-                <span className="text-small text-ink-3">
-                  {draft.engine === 'codex'
-                    ? 'OpenAI’s Codex: under the owner’s ChatGPT sign-in, or by itself on a model connection’s GPT or company model. It leads no team.'
-                    : 'Anthropic’s Claude Code: under the owner’s Claude subscription, or by itself on a model connection’s Claude model.'}
-                </span>
-              </div>
-              <div className="grid gap-1.5">
-                <span id="runs-on" className="font-medium">
-                  Where it works
-                </span>
-                <RadioGroup
-                  aria-labelledby="runs-on"
-                  value={draft.runsOn}
-                  onValueChange={(value) => {
-                    edit('runsOn', value);
-                    // An owner's computer's model is the subscription's; a server's comes from a connection.
-                    edit('modelPref', '');
-                  }}
-                  className="grid w-full max-w-120 grid-cols-2 gap-2"
-                >
-                  <RadioTab value="laptop">With its owner</RadioTab>
+                  <RadioTab value="claude">Claude subscription</RadioTab>
+                  <RadioTab value="chatgpt">ChatGPT subscription</RadioTab>
                   <RadioTab
-                    value="server"
+                    value="api"
                     disabled={(connections.length === 0 || free) && draft.runsOn !== 'server'}
                   >
-                    By itself
+                    API key or LiteLLM
                   </RadioTab>
                 </RadioGroup>
-                <span className="text-small text-ink-3">
-                  {draft.runsOn === 'server'
-                    ? 'On the company’s server, with a model connection’s key: nobody needs to be at work, and actions wait for a person where the tool policies say so.'
-                    : `Under the owner’s ${draft.engine === 'codex' ? 'ChatGPT sign-in' : 'Claude subscription'}, while they are at work: in their place on the company’s server, or on their computer.${
-                        free
-                          ? ' Agents that work by themselves need a license key.'
-                          : connections.length === 0
-                            ? ' To work by itself it needs a model connection an admin adds in Admin → Models.'
-                            : ''
-                      }`}
+                <span className="max-w-180 text-small text-ink-3">
+                  {paidBy === 'api'
+                    ? 'A model connection from Admin → Models: an Anthropic or OpenAI key, or the company’s LiteLLM with any model it serves, Qwen and GLM among them. It works by itself on the server seat, with nobody at work; actions wait for a person where the tool policies say so.'
+                    : paidBy === 'chatgpt'
+                      ? 'The owner’s own ChatGPT plan, in Codex, while they are at work: in their place on the server or on their computer. It leads no team.'
+                      : 'The owner’s own Claude plan, in Claude Code, while they are at work: in their place on the server or on their computer.'}
+                  {paidBy !== 'api' &&
+                    (free
+                      ? ' An API key or LiteLLM needs a license key.'
+                      : connections.length === 0
+                        ? ' For an API key or LiteLLM, an admin adds a model connection in Admin → Models first.'
+                        : '')}
                 </span>
+                {paidBy === 'api' && serverSeat === false && (
+                  <p role="status" className="max-w-180 text-small text-waiting">
+                    No server seat is running, so this agent’s runs wait in the queue. An admin
+                    starts it once:{' '}
+                    {me.role === 'admin' ? (
+                      <Link to="/admin/computers" className={textLink}>
+                        Admin → Computers
+                      </Link>
+                    ) : (
+                      'Admin → Computers'
+                    )}{' '}
+                    says how.
+                  </p>
+                )}
               </div>
               {draft.runsOn === 'server' ? (
                 <>
@@ -665,6 +702,11 @@ function AgentEditor({ id }: { id: string }) {
                         onValueChange={(value) => {
                           edit('modelConnectionId', value);
                           edit('modelPref', '');
+                          // Anthropic's API runs in Claude Code, OpenAI's in Codex; a gateway's
+                          // models in either, Claude Code unless the person picks Codex below.
+                          const kind = connections.find((c) => c.id === value)?.kind;
+                          if (kind === 'anthropic') edit('engine', 'claude-code');
+                          if (kind === 'openai') edit('engine', 'codex');
                         }}
                       >
                         <SelectTrigger
@@ -687,9 +729,11 @@ function AgentEditor({ id }: { id: string }) {
                   <Field
                     label="Model"
                     hint={
-                      draft.engine === 'codex'
-                        ? 'Codex runs the models that are not Claude’s.'
-                        : 'Claude Code runs Claude models only.'
+                      !serverConnection
+                        ? 'Pick a connection first: the models are its.'
+                        : offered.length === 0
+                          ? `${serverConnection.name} lists no model yet: an admin checks it again in Admin → Models.`
+                          : undefined
                     }
                     error={errorOf('modelPref')}
                   >
@@ -697,27 +741,58 @@ function AgentEditor({ id }: { id: string }) {
                       <Select
                         value={draft.modelPref}
                         onValueChange={(value) => edit('modelPref', value)}
-                        disabled={!draft.modelConnectionId}
+                        disabled={offered.length === 0}
                       >
                         <SelectTrigger
                           {...control}
                           data-field="modelPref"
                           className="w-80 max-w-full"
                         >
-                          <SelectValue placeholder="Pick a model" />
+                          <SelectValue
+                            placeholder={
+                              !serverConnection
+                                ? 'Pick a connection first'
+                                : offered.length === 0
+                                  ? 'No models'
+                                  : 'Pick a model'
+                            }
+                          />
                         </SelectTrigger>
                         <SelectContent>
-                          {(connections.find((c) => c.id === draft.modelConnectionId)?.models ?? [])
-                            .filter((model) => model.engine === draft.engine)
-                            .map((model) => (
-                              <SelectItem key={model.id} value={model.id}>
-                                <code>{model.id}</code>
-                              </SelectItem>
-                            ))}
+                          {/* By vendor, as Admin → Models lists them: Claude, GPT, Other. */}
+                          {byVendor(offered).map(({ vendor, models }) => (
+                            <SelectGroup key={vendor} label={vendor}>
+                              {models.map((model) => (
+                                <SelectItem key={model.id} value={model.id}>
+                                  <code>{model.id}</code>
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          ))}
                         </SelectContent>
                       </Select>
                     )}
                   </Field>
+                  {serverConnection?.kind === 'gateway' && (
+                    <div className="grid gap-1.5">
+                      <span id="engine-label" className="font-medium">
+                        Coding agent
+                      </span>
+                      <RadioGroup
+                        aria-labelledby="engine-label"
+                        value={draft.engine}
+                        onValueChange={(value) => edit('engine', value)}
+                        className="grid w-full max-w-120 grid-cols-2 gap-2"
+                      >
+                        <RadioTab value="claude-code">Claude Code</RadioTab>
+                        <RadioTab value="codex">Codex</RadioTab>
+                      </RadioGroup>
+                      <span className="text-small text-ink-3">
+                        The program that works with the model, its tools and the code. Either runs
+                        any model of the gateway; Claude Code leads teams, Codex does not.
+                      </span>
+                    </div>
+                  )}
                   {me.role === 'admin' && (
                     <div className="flex max-w-120 items-start gap-3">
                       <Switch
@@ -743,7 +818,7 @@ function AgentEditor({ id }: { id: string }) {
                 <>
                   <Field
                     label="Model"
-                    hint={`Default lets ${draft.engine === 'codex' ? 'Codex' : 'Claude Code'} choose on the computer that runs the task.`}
+                    hint={`Default lets ${draft.engine === 'codex' ? 'Codex' : 'Claude Code'} choose, within the owner’s plan.`}
                     error={errorOf('modelPref')}
                   >
                     {(control) => (
@@ -776,6 +851,9 @@ function AgentEditor({ id }: { id: string }) {
                     )}
                   </Field>
                 </>
+              )}
+              {agent.runsOn === 'laptop' && draft.runsOn === 'laptop' && (
+                <PlaceFolders agentId={agent.id} agentName={agent.name} />
               )}
             </div>
           </Section>

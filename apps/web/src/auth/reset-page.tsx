@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api, asApiError } from '../api';
+import { t } from '../i18n';
 import { Button } from '../ui/button';
 import { Field, FormError, PasswordInput } from '../ui/field';
 import { AuthPage, useFocusFirstError } from './auth-page';
@@ -33,7 +34,7 @@ export function ResetPage() {
     const password = String(form.get('password'));
     const invalid = {
       password: passwordError(password),
-      confirm: String(form.get('confirm')) === password ? undefined : "The passwords don't match.",
+      confirm: String(form.get('confirm')) === password ? undefined : t('auth.password.mismatch'),
     };
     setErrors(invalid);
     setFormError(undefined);
@@ -47,7 +48,7 @@ export function ResetPage() {
       setPending(false);
       if (error.code === 'invalid_token') return setSpent(true);
       if (error.code === 'password_too_short' || error.code === 'password_too_long') {
-        return setErrors({ password: 'Use from 12 to 128 characters.' });
+        return setErrors({ password: t('auth.password.length') });
       }
       setFormError(error.message);
     }
@@ -55,33 +56,31 @@ export function ResetPage() {
 
   if (spent) {
     return (
-      <AuthPage
-        title="This link doesn't work any more"
-        description="A link for a new password works once, for an hour. Ask whoever runs your Agentome for a new one."
-      >
+      <AuthPage title={t('auth.reset.spent')} description={t('auth.reset.spentText')}>
         <p>
           <Link to="/login" className="font-medium text-ink underline underline-offset-2">
-            Sign in
+            {t('auth.signIn')}
           </Link>
         </p>
       </AuthPage>
     );
   }
   return (
-    <AuthPage
-      title="Set a new password"
-      description="It replaces the one you forgot, signs you out everywhere else and revokes your API tokens."
-    >
+    <AuthPage title={t('auth.reset.title')} description={t('auth.reset.description')}>
       <form ref={formRef} noValidate onSubmit={submit} className="grid gap-4">
-        <Field label="New password" hint="At least 12 characters." error={errors.password}>
+        <Field
+          label={t('auth.field.newPassword')}
+          hint={t('auth.password.hint')}
+          error={errors.password}
+        >
           {(control) => <PasswordInput {...control} name="password" autoComplete="new-password" />}
         </Field>
-        <Field label="Confirm password" error={errors.confirm}>
+        <Field label={t('auth.field.confirm')} error={errors.confirm}>
           {(control) => <PasswordInput {...control} name="confirm" autoComplete="new-password" />}
         </Field>
         {formError && <FormError>{formError}</FormError>}
         <Button type="submit" variant="primary" disabled={pending} className="mt-2 w-full">
-          {pending ? 'Saving…' : 'Set the password'}
+          {t(pending ? 'common.saving' : 'auth.reset.submit')}
         </Button>
       </form>
     </AuthPage>

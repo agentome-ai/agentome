@@ -57,7 +57,12 @@ const call = (method: 'GET' | 'POST', url: string, payload?: object) =>
   app.inject({ method, url, headers: { cookie }, ...(payload && { payload }) });
 
 type View = {
-  comments: { body: string; author: { kind: string; name: string }; runId: string | null }[];
+  comments: {
+    body: string;
+    author: { kind: string; name: string };
+    runId: string | null;
+    delivery: string | null;
+  }[];
   runs: { id: string; summary: string | null }[];
 };
 
@@ -74,9 +79,16 @@ describe('the thread of a task', () => {
     const taskId = made.json<{ task: { id: string } }>().task.id;
     const first = made.json<{ run: { id: string } }>().run.id;
 
-    // While the first run is queued, a comment with a run is refused, and nothing is kept.
-    const busy = await call('POST', `/api/tasks/${taskId}/comments`, { body: 'x', run: true });
-    expect(busy.statusCode).toBe(409);
+    // While the first run is queued, a comment with a run waits for it instead of queuing one.
+    const busy = await call('POST', `/api/tasks/${taskId}/comments`, {
+      body: 'Use the design in Figma.',
+      run: true,
+    });
+    expect(busy.statusCode).toBe(201);
+    expect(busy.json<{ run: unknown; waiting: boolean }>()).toMatchObject({
+      run: null,
+      waiting: true,
+    });
     expect((await call('POST', `/api/tasks/${taskId}/comments`, { body: '  ' })).statusCode).toBe(
       400,
     );
@@ -109,6 +121,11 @@ describe('the thread of a task', () => {
 
     const view = (await call('GET', `/api/tasks/${taskId}`)).json<View>();
     expect(view.comments).toEqual([
+      expect.objectContaining({
+        body: 'Use the design in Figma.',
+        author: expect.objectContaining({ kind: 'person', name: 'Admin' }),
+        delivery: 'waiting',
+      }),
       expect.objectContaining({
         body: 'The screen is on agent/refunds.',
         author: expect.objectContaining({ kind: 'agent', name: 'Checkout frontend' }),

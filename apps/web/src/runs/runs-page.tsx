@@ -6,7 +6,7 @@ import { useRunEvents } from '../dashboard/plans';
 import { type ApiError, api, asApiError, shortAgo, timeAgo } from '../api';
 import { ApiErrorState } from '../session';
 import { frame, PageHeader } from '../shell/page-header';
-import { mainSections } from '../shell/sections';
+import { t } from '../i18n';
 import { EmptyState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
@@ -30,8 +30,6 @@ const views = { live: 'Live', done: 'Done', failed: 'Failed', all: 'All' } as co
 type View = keyof typeof views;
 const LIVE = new Set(['queued', 'running', 'waiting_approval']);
 const REFRESH_MS = 5_000;
-// The sidebar's entry for /runs holds the copy of its empty state.
-const empty = mainSections.find((section) => section.path === '/runs')?.empty;
 
 // [label, <col> width, cell classes]. Narrow screens drop Computer, then Started; the <col> and
 // its cells hide together, so the cells after them keep their columns. A phone lists the task over
@@ -211,8 +209,8 @@ export function RunsPage() {
               Pick another agent or status, or show all runs.
             </EmptyState>
           ) : (
-            <EmptyState title={empty?.title ?? 'No runs yet'} preview="rows">
-              {empty?.text}
+            <EmptyState title={t('section.runs.empty.title')} preview="rows">
+              {t('section.runs.empty.text')}
             </EmptyState>
           )
         ) : (

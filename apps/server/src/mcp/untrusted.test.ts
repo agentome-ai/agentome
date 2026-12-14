@@ -30,7 +30,10 @@ describe('text from outside the platform', () => {
       content: [{ type: 'text', text: 'No such issue' }, image],
     });
     expect(marked.isError).toBe(true);
-    expect(marked.content[0]).toEqual({ type: 'text', text: untrusted('tracker', 'No such issue') });
+    expect(marked.content[0]).toEqual({
+      type: 'text',
+      text: untrusted('tracker', 'No such issue'),
+    });
     expect(marked.content[1]).toEqual(image);
   });
 });

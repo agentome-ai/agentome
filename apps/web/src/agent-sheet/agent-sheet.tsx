@@ -166,7 +166,7 @@ export function AgentSheet(props: AgentSheetProps) {
           <Field label="Last run" className="border-l pl-3">
             {props.lastRun ? (
               <Status status={props.lastRun.status}>
-                {statusLabel[props.lastRun.status]}, {props.lastRun.when}
+                {statusLabel(props.lastRun.status)}, {props.lastRun.when}
               </Status>
             ) : (
               <Quiet>Never run</Quiet>

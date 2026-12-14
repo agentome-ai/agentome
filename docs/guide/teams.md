@@ -12,6 +12,7 @@ to its members, and they work at the same time.
 - [The Teams page](#the-teams-page)
 - [A project's team](#a-projects-team)
 - [The team run on the run page](#the-team-run-on-the-run-page)
+- [Team chat (beta)](#team-chat-beta)
 - [Change, duplicate or delete a team](#change-duplicate-or-delete-a-team)
 
 Free includes one team. Needs a license key for more than one, and so for nested teams.
@@ -38,7 +39,7 @@ when members share the branch.
 
 ## Create a team
 
-1. Open **Teams** in the sidebar and click **New team**.
+1. Open **Teams** in the sidebar, click **Teams chart**, then **New team**.
 2. Pick **Your agents**.
 3. Enter a **Name**.
 4. Under **Lead**, pick one of your active agents. Its runs are where the team works.
@@ -55,7 +56,7 @@ The template creates five agents from role templates, and their team:
   **QA engineer** checks every acceptance criterion. These are the team's three steps, in manual
   mode.
 
-1. Open **Teams** and click **New team**.
+1. Open **Teams**, click **Teams chart**, then **New team**.
 2. Pick **Development team**, and change the **Name** if you like.
 3. Click **Create team**. The team's page opens, with its agents and steps.
 
@@ -131,6 +132,10 @@ Needs a license key.
 A team can have, among its members, an agent that leads a team of its own. That agent is not a
 member the lead calls inside its run. It is a lead under it, and it takes work down as a whole task.
 
+The lists show such a team as part of the one above it, not as a team of its own: on **Teams** and
+in the chart's **List**, the agents it leads sit under it, inside the top team. Its own page, with its
+order and steps, opens from its menu on the chart.
+
 1. The lead sees the agents under it that lead teams, and hands each one a task with the
    `assign_task` tool: a title and a description that stands on its own.
 2. Each assigned task is a new task in the same project and the same repository, given to that lead.
@@ -157,30 +162,47 @@ Limits:
 
 If the monthly budget is spent, an assigned task is made but does not start, and the lead is told.
 
-## The Teams page
+## Teams in the sidebar
 
-**Teams** shows your teams two ways: **Chart** and **List**.
+**Teams** is the home page, at `/teams`. On the left are your agents, team by team, the lead first and marked
+**Lead**; the agents a member leads sit under that member, inside the same team, and an agent in two
+teams is in both. **No team** holds the rest. Each team shows how many agents it has, down to the
+last level, and how much waits on you.
+
+- Click the arrow beside a team to fold or unfold it. Every team starts folded; one opens when
+  you click it, or when the address names it or an agent in it; **Fold all** and **Unfold all** do every team at once. A search
+  opens every team it finds, by an agent's name or role or by the team's name.
+- Click a team's name to see its work on the right: its lead and members, what waits on you, and
+  every task of the team, each with whose it is. Click a member to see that agent's work alone.
+- Type in **Give _team_ a task** at the bottom to give the team a task: it goes to the lead, who
+  splits it between the members.
+- **Team settings** opens the team's page; **Teams chart** at the top opens the chart.
+
+## The teams chart
+
+**Teams chart**, at `/teams/chart`, shows your teams two ways: **Chart** and **List**.
 
 ![The Teams chart: Payments backend over Checkout QA in the Refunds delivery team, and agents in no team below.](img/teams.jpg)
 
 ### Chart
 
-The chart reads from the top lead down: a lead over its members, and a member that leads a team over
-that team, each team's branch in its own colour.
+The chart reads from the top lead down: a lead over its members, and a member that leads agents of
+its own over them, each branch in its own colour. Only a top team shows its name.
 
 You arrange your own agents on it. Other people's agents are shown, not changed.
 
 - **Drag** one of your agents onto another: the first goes into the second's team. An agent that
   leads no team yet gets one, named after it, with **The lead decides** as its order.
 - Click the add button beside an agent to **Put an agent under** it.
-- Open an agent's menu for **Move under…**, **Open** its team, or **Remove from** its team.
+- Open an agent's menu for **Move under…**, **Open** its team, or **Remove from** its team (**Take
+  out from under** the member it is under).
 
 **Your agents in no team** lists the rest. Drag an agent there to take it out of its team.
 
 ### List
 
-The list has a row per team: **Team**, **Lead**, **Members** and **Order**. A team under another is
-indented under it. Click a row to open the team.
+The list has a row per top team: **Team**, **Lead**, **Members** and **Order**. **Members** names
+everyone under the lead, down to the agents its members lead. Click a row to open the team.
 
 ## A project's team
 
@@ -209,6 +231,25 @@ A team's run is the lead's run. **Runs** lists the lead alone; the run page show
   transcript.
 
 A task a lead assigned to a team below has a run of its own, on that task's page.
+
+## Team chat (beta)
+
+Team chat is one conversation with a whole team. You write to the team as you would to a colleague;
+the lead reads every message and decides what to do with it.
+
+- **Turn it on** with the **Team chat** switch on the team's page. It is off for every team until
+  someone turns it on, and marked **Beta**.
+- **Write** under **Team chat** in the sidebar. Type `@` to address one member; the message then
+  shows → and the member's name, and the lead passes it on.
+- **Talk or work.** A greeting or a question gets a short answer in the chat and no task. Real work
+  becomes a task with a short title the lead writes, in one of the team's projects, with a link in
+  the chat. The task runs as any other, and what the lead and members say about it shows in the
+  same timeline.
+- **Keep open on other pages** keeps the chat in a dock while you move around the app.
+- **Cost.** Each message starts a short run of the lead, counted against the lead's budget only.
+
+While a task's run goes, a comment you write in its thread waits for the run, which reads it as it
+works, or the next run starts with it.
 
 ## Change, duplicate or delete a team
 

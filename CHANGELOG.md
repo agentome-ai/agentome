@@ -6,6 +6,60 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+Teams get a home page and a chat, each agent keeps its folders in a volume of its own, a project
+picks how much of the internet its runs reach, Jira Data Center signs in with OAuth 2.0, a trial
+comes by email, and the interface speaks Russian. The server seat runs each run in containers of its
+own. **Take a backup first**: the database has four forward migrations,
+and the server seat needs the new `seat-guard` service (see Upgrading from 0.4.9 below).
+
+### Upgrading from 0.4.9
+
+- **Back up first.** `agentome update --version 0.5.0` takes one itself, into `backups/before-update-<time>.tar.gz`; an update by hand runs `agentome backup` before it. The server applies four migrations at its start, forward only: a project's network mode, team chat, each person's language and Jira's sign-ins. Going back to 0.4.9 needs that backup.
+- **Server seat:** take the new `compose.yaml`, with its `seat-guard` service and volume, and start the profile again (`docker compose --profile server-seat up -d`). Update the seat's image together with the server: a seat from before this release reports its runs by their own tokens, which the server now refuses. A seat without its guard runs no agent with a shell; its run fails with `sandbox_unavailable`. A `compose.local.yaml` that overrides the seat keeps `AGENTOME_SEAT_GUARD`. Where Docker has no gVisor, the runs go under runc and say so; `AGENTOME_SEAT_RUNTIME=runc` says it outright.
+- **Places and the server seat:** each agent's folders move into a Docker volume of its own at its first run, copied from where they were; `AGENTOME_AGENT_DISK_GB` (default 20) bounds it, so plan the disk for it. One run of an agent goes at a time. Pull the new seat image ahead (`docker pull agentome/agentome-seat:0.5.0`) so the first runs do not wait for it.
+- **Kubernetes:** apply the new manifests; there is no seat guard there, and the folders stay where they were.
+
+### Security
+
+- **The server seat runs each run's CLI and the agent's commands in containers of their own.** An agent with a shell on the server seat ran its commands beside the seat's connection, whose token takes the server agents of everyone: it could read the token and take another person's agent's run. Now the seat makes two containers for each run through its own docker guard, the new `seat-guard` service, as a person's place does: they mount only the run's folders and the CLI, never the seat's connection, and run under gVisor where Docker has it. Where it has not they run under runc, apart from the seat but on the host's kernel, and the run says so in its transcript (`weaker_isolation`). `AGENTOME_SEAT_RUNTIME` names the runtime instead (deploy/OPERATIONS.md, The seat's runs in containers of their own).
+- A server seat's runs are reported by the seat's token only: the run's token, which the agent holds as its model key, no longer writes the run's transcript or ends it.
+
+### Added
+
+- **Team chat, beta.** A team's page turns on its chat: one conversation with the team, where the lead answers, hands work to its members and starts a task only for real work. **@** writes to one agent of the team. A comment on a task while its run goes waits for the run to read it instead of being refused. **Keep open on other pages** docks the chat at the bottom right. The management MCP reads and writes it (`read_team_chat`, `write_team_chat`). Off, a team works as before.
+- **A project's network mode**, set by an admin in the project's settings: **Closed**, as before; **Development** also opens PyPI, npm, GitHub, GitHub Container Registry and Docker Hub; **Open** any public host on any port. It applies to runs in places on the server. The company's addresses still open only by an exact host of the list. The egress proxy picks a change up within 15 seconds.
+- **Each agent keeps its working folders in a Docker volume of its own**, in a person's place and on the server seat: it goes with the agent when the agent is given to someone else, a copy starts empty, and **Start fresh** on the agent's page deletes it. Each run still has containers of its own, deleted at its end. The volume holds no token, sign-in or key; `AGENTOME_AGENT_DISK_GB` (default 20) bounds it, dropping the repositories a run does not use, oldest first.
+- **The interface in Russian**, first part: each person picks their language under **Account → Language** (the browser's, English or Russian), kept on their account and used on every device. Translated so far: navigation and ⌘K, sign-in and setup, Account, Help, and all of Admin. The rest follows in the next releases.
+- **Jira Data Center with OAuth 2.0.** A Jira connection signs in with a personal access token, as before, or through an incoming application link of Jira: its client ID and secret, and the redirect URL to copy into Jira. The owner of the connection's agent (for a project's team, the lead's owner) signs in under **Settings → Jira accounts**, and the poll, the steps back to Jira and the agent's `jira_*` tools act as that person. A connection nobody signed in to says so, with who signs in and where. The guide's Integrations has the application link and the sign-in.
+- **A 30-day Enterprise trial by email**, from the product: the setup asks for one by default, and Admin → License without a key has **Try Enterprise for 30 days**, with a separate unticked box for news. The admin's browser asks agentome.ai, which mails a key with an **Activate the trial** link; one trial an installation and a company. A line over every page says when the trial ends.
+- **Coding plans of other vendors** in a person's place: GLM (Z.ai), Kimi, MiniMax and Qwen. `agentome-seat sign-in <plan> [--china]` in the place's terminal keeps the plan's key on the place's volume; an agent on Claude Code with the plan's model (`glm-5.4 · GLM Coding Plan` under **Model**) runs on it in its owner's place, straight to the vendor, never through the server. **Subscriptions** lists the plans signed in. The guide's _Coding plans of other vendors_ has the addresses and models.
+- A place on the server says what each CLI there is signed in with: **Subscriptions** lists Claude Code (Claude Pro, Max, Team, Enterprise, or a long-lived token) and Codex (a ChatGPT account or an OpenAI API key), or that it is not signed in. The worker reads the plan from `claude auth status` and `codex login status`, never from the sign-in itself.
+- A place and the server seat are told apart: **Admin → Computers** names each row's kind, **Place on the server** or **Server seat**, and while no server seat is connected an admin sees what it is and **Connect the server seat**. An agent set to **By itself** says its runs will wait while no seat is running.
+- **Tasks filter by team**: **All teams** beside the project filter, kept in the address as `?team=`.
+- The management MCP (`/mcp/manage`, `agentome mcp`) has 21 more of the API's routes as tools: archiving, bringing back and copying an agent; what a task changed; creating a project and taking an agent off one, and the hosts its runs were refused; which agents have a skill or an MCP server; code host connections; seats; people, the server's version and its log level. The API reference lists every tool.
+
+### Changed
+
+- **The web app's home is Teams** (`/teams`): the agents team by team, each folding, its lead first, with what waits on you; the picked agent's or team's work, where a step is approved, a result accepted and a task given as a message. The chart moved to `/teams/chart`. **Tasks** is one list grouped by Needs you, Working, Queue and Done, or by agent or project, with Accept and Retry in the row and a side panel on the result. The menu is Teams, Tasks, Approvals, Projects, Skills and Tools; the Dashboard is at `/dashboard`, and Runs and Agents are reached by address and ⌘K. Lists have search and filters kept in the address; Skills and Tools say which agents use each. Old links lead to their new place.
+- A team a member leads shows inside the team above it, not as a team of its own in a list.
+- An agent's **Model** section starts with what it runs on: **Claude subscription**, **ChatGPT subscription** or **API key or LiteLLM**. The coding agent (Claude Code or Codex) follows the connection and is asked only for a gateway such as LiteLLM, which serves both.
+- A task's and a run's page fill the page's column, with the properties and results at its right edge.
+- The sidebar's **Your agents** shows a failed agent until its run or task is opened, or for a day after the run ended.
+- Teams chart opens folded, each lead's team opened from its arrow.
+
+### Fixed
+
+- An agent dragged or put under a lead whose team is in manual mode gets a step of its own after the others, as **Add an agent** gives it; it joined in no step and was never given work.
+- A run's **Team** counts a member whose assignment is long: a tool input over 4,000 characters lost the member's name, and the member read as "Not called yet".
+- A Jira connection's **Issues go to** lists the project's team only, not every agent left on the project.
+- A queued run of an agent that works by itself says when it waits for the server seat, with the command that connects one; it said only "Waiting for a computer".
+- An agent on a gateway connection, such as the company's LiteLLM, is offered every model the gateway serves, for Claude Code and Codex alike; a LiteLLM serving Qwen alone offered nothing. A connection that offers the engine nothing says so, with what to do.
+- A model connection's models go by vendor, **Claude**, **GPT** or **Other**, in Admin → Models and under **Model**; a gateway's Qwen or GLM was listed under Codex.
+- New model connection: **Connect** is no longer greyed out with nothing said; pressed with a field empty, it marks the field and says what to fill in.
+- The code from the browser pastes into Claude Code's sign-in in a place's terminal: its prompt does not take a bracketed paste, so a one-line paste now goes without the marks. Ctrl+V pastes there too, and Ctrl+C copies what is selected.
+
 ## [0.4.9] - 2026-12-07
 
 Admin is for admins only, and adding an MCP server says why it could not be reached. The database
@@ -359,7 +413,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.4.9...HEAD
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/agentome-ai/agentome/compare/v0.4.9...v0.5.0
 [0.4.9]: https://github.com/agentome-ai/agentome/compare/v0.4.8...v0.4.9
 [0.4.8]: https://github.com/agentome-ai/agentome/compare/v0.4.6...v0.4.8
 [0.4.6]: https://github.com/agentome-ai/agentome/compare/v0.4.5...v0.4.6

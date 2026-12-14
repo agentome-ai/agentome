@@ -1,4 +1,5 @@
 import { type ComponentProps, type ReactNode, useId, useState } from 'react';
+import { t } from '../i18n';
 import { cn } from './cn';
 import { Input } from './input';
 import { StatusMarker } from './status';
@@ -48,10 +49,10 @@ export function PasswordInput({ className, ...props }: ComponentProps<'input'>) 
       <button
         type="button"
         onClick={() => setShown(!shown)}
-        aria-label={`${shown ? 'Hide' : 'Show'} password`}
+        aria-label={t(shown ? 'common.password.hideLabel' : 'common.password.showLabel')}
         className="absolute inset-y-1 right-1 rounded-sm px-2 text-small font-medium text-ink-2 hover:bg-hover hover:text-ink"
       >
-        {shown ? 'Hide' : 'Show'}
+        {t(shown ? 'common.password.hide' : 'common.password.show')}
       </button>
     </div>
   );

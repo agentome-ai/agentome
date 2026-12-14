@@ -147,7 +147,7 @@ export function DashboardPage() {
             label="Ready for review"
             value={atLeast(review.length, moreReview)}
             note={review[0]?.changeRequest ? changeName(review[0].changeRequest.url) : 'tasks'}
-            to="/tasks?status=review"
+            to="/tasks?state=needs"
           />
           <Stat
             label="Failed today"

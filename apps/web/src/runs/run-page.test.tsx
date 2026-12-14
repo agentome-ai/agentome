@@ -240,6 +240,23 @@ describe('the run page', () => {
     expect(screen.getByText('Not picked up yet')).toBeTruthy();
   });
 
+  it('says a run of an agent that works by itself waits for the server seat, and how to start it', async () => {
+    renderRun({
+      'GET /api/runs/r1': {
+        ...run,
+        status: 'queued',
+        seat: null,
+        startedAt: null,
+        waitsFor: 'server-seat',
+      },
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Add a README' });
+    latest().emit('status', { status: 'queued' });
+    expect(screen.getByText(/Waiting for the server seat/)).toBeTruthy();
+    expect(screen.getByText('docker compose --profile server-seat up -d')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Admin → Computers' })).toBeTruthy();
+  });
+
   it('cancels a queued run at once and leaves the focus on its status', async () => {
     const queued: RunDetail = { ...run, status: 'queued', seat: null, startedAt: null };
     let detail = queued;

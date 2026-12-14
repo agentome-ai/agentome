@@ -20,7 +20,7 @@
   --line-control: #85858f; /* 3:1 against every surface: field, radio and tab borders */
   --ink: #111113; /* Ink */
   --ink-2: #52525b; /* Pencil: a clear step above ink-3, so colour carries the hierarchy */
-  --ink-3: #6b6b74;
+  --ink-3: #68686f; /* 4.5:1 on --bg-selected too, where a picked row puts it */
   --ink-inverse: #ffffff;
   --primary-hover: #2a2a2e;
   --accent: #2563eb; /* Sign-off: the approve button, a picked radio */
@@ -31,8 +31,8 @@
   --on-accent: #ffffff;
   /* State colours, each for one meaning: */
   --running: #a86a00; /* an agent working */
-  --waiting: #b45309; /* an agent waiting for a person */
-  --review: #18804a; /* a task waiting for a person's review */
+  --waiting: #a54a07; /* an agent waiting for a person */
+  --review: #157843; /* a task waiting for a person's review */
   --failed: #c03a30;
   --done: #6550d0;
   --mark-muted: #85858f;
@@ -197,6 +197,7 @@
   --animate-nudge: nudge 360ms ease-out;
   --animate-rise: rise 160ms ease-out;
   --animate-unfold: unfold 160ms ease-out;
+  --animate-typing: typing 1.2s ease-in-out infinite;
 
   @keyframes overlay-in {
     from {
@@ -222,6 +223,17 @@
     from {
       grid-template-rows: 0fr;
       opacity: 0;
+    }
+  }
+  /* The team chat's dots while an agent writes an answer: each dot brightens in turn. */
+  @keyframes typing {
+    0%,
+    60%,
+    100% {
+      opacity: 0.35;
+    }
+    30% {
+      opacity: 1;
     }
   }
   /* Once, when a new request starts waiting: the one motion that asks for attention unasked. */

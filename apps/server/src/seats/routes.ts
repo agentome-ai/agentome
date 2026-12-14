@@ -244,18 +244,20 @@ export const seatRoutes: FastifyPluginAsyncZod<{
       if (found.kind === 'subscription-laptop' && !config.computers) {
         throw new AppError('forbidden', `${COMPUTERS_OFF}: this computer takes no runs`);
       }
-      const { engines, worker, signedOut = [], platform } = request.query;
+      const { engines, worker, signedOut = [], plans, platform } = request.query;
       const changed = engines !== undefined && !sameSet(engines, found.engines);
       // A worker that names no build is one from before it did: what an earlier one said goes,
       // and so does a sign-in it no longer reports as missing.
       const said = {
         worker,
         signedOut: signedOut.length ? signedOut : undefined,
+        ...(plans !== undefined && { plans }),
         ...(platform !== undefined && { platform }),
       };
       const capabilities =
         worker === found.capabilities.worker &&
         sameSet(signedOut, found.capabilities.signedOut ?? []) &&
+        (plans === undefined || samePlans(plans, found.capabilities.plans ?? {})) &&
         (platform === undefined || platform === found.capabilities.platform)
           ? undefined
           : { ...found.capabilities, ...said };
@@ -548,6 +550,12 @@ async function pairingRefusal(tx: Tx, codeHash: string) {
 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((item) => b.includes(item));
+
+const samePlans = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>) =>
+  sameSet(
+    Object.entries(a).map((pair) => pair.join(':')),
+    Object.entries(b).map((pair) => pair.join(':')),
+  );
 
 /** The server seat's worker comes in its image, which starts again from the server's version. */
 const SEAT_IMAGE_COMMAND = 'docker compose --profile server-seat up -d';

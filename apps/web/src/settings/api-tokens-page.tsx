@@ -1,6 +1,7 @@
 import { CalendarClock, Ellipsis, KeyRound, Plus, ShieldCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, asApiError, formatDate, timeAgo } from '../api';
+import { type Key, t } from '../i18n';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, ErrorState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
@@ -30,15 +31,23 @@ type Token = {
 type Made = Token & { token: string };
 
 const DAY = 24 * 60 * 60 * 1000;
-const EXPIRY = [
-  { value: '7', label: '7 days' },
-  { value: '30', label: '30 days' },
-  { value: '90', label: '90 days' },
-  { value: '365', label: '1 year' },
-  { value: 'custom', label: 'Custom' },
-  { value: 'never', label: 'No expiry' },
+const EXPIRY: { value: string; label: Key }[] = [
+  { value: '7', label: 'settings.tokens.days7' },
+  { value: '30', label: 'settings.tokens.days30' },
+  { value: '90', label: 'settings.tokens.days90' },
+  { value: '365', label: 'settings.tokens.year' },
+  { value: 'custom', label: 'settings.tokens.custom' },
+  { value: 'never', label: 'settings.tokens.noExpiry' },
 ];
-const scopeLabel: Record<Scope, string> = { write: 'Read and write', read: 'Read only' };
+const scopeKey: Record<Scope, Key> = {
+  write: 'settings.tokens.write',
+  read: 'settings.tokens.read',
+};
+const scopeLabel = (scope: Scope) => t(scopeKey[scope]);
+const expiryLabel = (value: string) => {
+  const option = EXPIRY.find((o) => o.value === value);
+  return option ? t(option.label) : '';
+};
 
 /** The days a custom expiry asks for, or undefined while it is not a whole number up to 365. */
 function customDays(text: string): number | undefined {
@@ -72,31 +81,28 @@ export function ApiTokensPage() {
   const newToken = (
     <Button variant="primary" onClick={() => setCreating(true)}>
       <Plus aria-hidden="true" className="size-3.5" />
-      New token
+      {t('settings.tokens.new')}
     </Button>
   );
   return (
     <>
       <PageHeader
-        title="API tokens"
+        title={t('shell.apiTokens')}
         titleIn="bar"
-        phoneBack={{ label: 'More', to: '/more' }}
+        phoneBack={{ label: t('shell.more'), to: '/more' }}
         actions={tokens?.length ? newToken : undefined}
       />
       <div className={cn('pt-6 pb-24 max-md:pt-2', frame.wide)}>
-        <p className="mb-4 max-w-[72ch] text-ink-2">
-          A token acts as you: Claude Code or a script can do with it what you can do here, or only
-          read. Revoke one the moment it is not needed.
-        </p>
+        <p className="mb-4 max-w-[72ch] text-ink-2">{t('settings.tokens.intro')}</p>
         {error && !tokens ? (
-          <ErrorState title="Couldn't load your tokens" onRetry={load}>
+          <ErrorState title={t('settings.tokens.loadFailed')} onRetry={load}>
             {error}
           </ErrorState>
         ) : !tokens ? (
-          <LoadingState label="Loading your tokens" />
+          <LoadingState label={t('settings.tokens.loading')} />
         ) : tokens.length === 0 ? (
-          <EmptyState title="No tokens yet" action={newToken}>
-            Make one to connect Claude Code or a script to Agentome.
+          <EmptyState title={t('settings.tokens.empty')} action={newToken}>
+            {t('settings.tokens.emptyText')}
           </EmptyState>
         ) : (
           <>
@@ -116,7 +122,11 @@ export function ApiTokensPage() {
 
 function Tokens(props: { tokens: Token[]; onRevoke: (id: string) => void }) {
   return (
-    <Table phoneList aria-label="Your tokens" className="-mx-3 w-[calc(100%+24px)] table-fixed">
+    <Table
+      phoneList
+      aria-label={t('settings.tokens.table')}
+      className="-mx-3 w-[calc(100%+24px)] table-fixed"
+    >
       <colgroup>
         <col />
         <col className="w-36" />
@@ -126,12 +136,12 @@ function Tokens(props: { tokens: Token[]; onRevoke: (id: string) => void }) {
       </colgroup>
       <thead>
         <TableRow>
-          <TableHead>Name</TableHead>
-          <TableHead>Access</TableHead>
-          <TableHead>Expires</TableHead>
-          <TableHead className="max-lg:hidden">Last used</TableHead>
+          <TableHead>{t('settings.name')}</TableHead>
+          <TableHead>{t('settings.tokens.access')}</TableHead>
+          <TableHead>{t('settings.tokens.expires')}</TableHead>
+          <TableHead className="max-lg:hidden">{t('settings.tokens.lastUsed')}</TableHead>
           <TableHead>
-            <span className="sr-only">Actions</span>
+            <span className="sr-only">{t('common.actions')}</span>
           </TableHead>
         </TableRow>
       </thead>
@@ -149,26 +159,30 @@ function Tokens(props: { tokens: Token[]; onRevoke: (id: string) => void }) {
                 <span className="truncate">{token.name}</span>
               </span>
             </TableCell>
-            <TableCell className="text-ink-2">{scopeLabel[token.scope]}</TableCell>
+            <TableCell className="text-ink-2">{scopeLabel(token.scope)}</TableCell>
             <TableCell>
               <Expiry at={token.expiresAt} />
             </TableCell>
             {/* A phone has no room for when it was used: the menu and the date say enough. */}
             <TableCell className="text-ink-3 max-lg:hidden">
               {token.lastUsedAt
-                ? `Used ${timeAgo(token.lastUsedAt)}`
-                : `Made ${formatDate(token.createdAt)}`}
+                ? t('settings.tokens.used', { when: timeAgo(token.lastUsedAt) })
+                : t('settings.tokens.made', { when: formatDate(token.createdAt) })}
             </TableCell>
             <TableCell data-menu className="py-0 pr-2 text-right">
               <M.DropdownMenu>
                 <M.DropdownMenuTrigger asChild>
-                  <Button variant="quiet" size="icon-sm" aria-label={`Actions for ${token.name}`}>
+                  <Button
+                    variant="quiet"
+                    size="icon-sm"
+                    aria-label={t('common.actionsFor', { what: token.name })}
+                  >
                     <Ellipsis />
                   </Button>
                 </M.DropdownMenuTrigger>
                 <M.DropdownMenuContent align="end">
                   <M.DropdownMenuItem variant="danger" onSelect={() => props.onRevoke(token.id)}>
-                    Revoke
+                    {t('settings.tokens.revoke')}
                   </M.DropdownMenuItem>
                 </M.DropdownMenuContent>
               </M.DropdownMenu>
@@ -181,11 +195,13 @@ function Tokens(props: { tokens: Token[]; onRevoke: (id: string) => void }) {
 }
 
 function Expiry(props: { at: string | null }) {
-  if (!props.at) return <span className="text-ink-3">No expiry</span>;
+  if (!props.at) return <span className="text-ink-3">{t('settings.tokens.noExpiry')}</span>;
   const past = new Date(props.at).getTime() <= Date.now();
   return (
     <span className={past ? 'text-failed' : 'text-ink-2'}>
-      {past ? 'Expired' : 'Expires'} {formatDate(props.at)}
+      {t(past ? 'settings.tokens.expiredOn' : 'settings.tokens.expiresOn', {
+        date: formatDate(props.at),
+      })}
     </span>
   );
 }
@@ -262,21 +278,21 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
     <div className="flex items-center gap-2 pt-3 pr-3 pl-5 max-md:grid max-md:grid-cols-[1fr_auto_1fr] max-md:border-b max-md:border-line max-md:px-2 max-md:py-2">
       <D.DialogClose asChild>
         <Button variant="quiet" type="button" className="justify-self-start md:hidden">
-          {made ? 'Close' : 'Cancel'}
+          {t(made ? 'common.close' : 'common.cancel')}
         </Button>
       </D.DialogClose>
       <D.DialogTitle className="text-ui text-ink-2 max-md:text-section max-md:text-ink">
         {title}
       </D.DialogTitle>
       <D.DialogDescription className="sr-only">
-        A token that acts as you, for Claude Code or a script.
+        {t('settings.tokens.dialogDescription')}
       </D.DialogDescription>
       <D.DialogClose asChild>
         <Button
           variant="quiet"
           size="icon-sm"
           type="button"
-          aria-label="Close"
+          aria-label={t('common.close')}
           className="ml-auto max-md:hidden"
         >
           <X aria-hidden="true" className="size-4" />
@@ -289,20 +305,17 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
     const command = `claude mcp add --transport http agentome ${window.location.origin}/mcp/manage --header "Authorization: Bearer ${made.token}"`;
     return (
       <div className="flex flex-col">
-        {header('New token')}
+        {header(t('settings.tokens.new'))}
         <div className="grid gap-3 px-5 pt-3 pb-5 max-md:px-4 max-md:pt-4">
-          <p className="text-title">{made.name} is ready</p>
-          <p className="text-ink-2">Copy it now: it is shown once.</p>
-          <Copyable label="Copy token" value={made.token} />
-          <p className="mt-2 text-small text-ink-2">
-            To connect Claude Code, run this once. It keeps the token in your shell history and in
-            Claude Code's own config: revoke the token here if either leaks.
-          </p>
-          <Copyable label="Copy command" value={command} />
+          <p className="text-title">{t('settings.tokens.ready', { name: made.name })}</p>
+          <p className="text-ink-2">{t('settings.tokens.copyNow')}</p>
+          <Copyable label={t('settings.tokens.copyToken')} value={made.token} />
+          <p className="mt-2 text-small text-ink-2">{t('settings.tokens.connect')}</p>
+          <Copyable label={t('settings.tokens.copyCommand')} value={command} />
         </div>
         <div className="flex justify-end border-t border-line py-3 pr-4 pl-5 max-md:px-4">
           <D.DialogClose asChild>
-            <Button variant="primary">Done</Button>
+            <Button variant="primary">{t('common.done')}</Button>
           </D.DialogClose>
         </div>
       </div>
@@ -321,12 +334,12 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
         form.current?.requestSubmit();
       }}
     >
-      {header('New token')}
+      {header(t('settings.tokens.new'))}
       <div className="grid gap-1.5 px-5 pt-3 max-md:px-4 max-md:pt-4">
         <input
           data-field="name"
-          aria-label="Token name"
-          placeholder="Token name"
+          aria-label={t('settings.tokens.name')}
+          placeholder={t('settings.tokens.name')}
           maxLength={100}
           value={name}
           aria-invalid={unnamed || undefined}
@@ -337,23 +350,23 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
             setUnnamed(false);
           }}
         />
-        <p className="text-read text-ink-3">
-          Name it after what will hold it: Claude Code on my MacBook, the weekly report script.
-        </p>
+        <p className="text-read text-ink-3">{t('settings.tokens.nameHint')}</p>
       </div>
       <div className="grid gap-3 px-5 pt-4 pb-4 max-md:px-4">
-        <div role="group" aria-label="About this token" className="flex flex-wrap gap-1.5">
+        <div
+          role="group"
+          aria-label={t('settings.tokens.about')}
+          className="flex flex-wrap gap-1.5"
+        >
           <Select value={expiry} onValueChange={setExpiry}>
-            <SelectChip aria-label={`Expires: ${EXPIRY.find((o) => o.value === expiry)?.label}`}>
+            <SelectChip aria-label={`${t('settings.tokens.expires')}: ${expiryLabel(expiry)}`}>
               <CalendarClock aria-hidden="true" className="text-ink-3" />
-              <span className="truncate">
-                {EXPIRY.find((option) => option.value === expiry)?.label}
-              </span>
+              <span className="truncate">{expiryLabel(expiry)}</span>
             </SelectChip>
             <SelectContent>
               {EXPIRY.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
-                  {option.label}
+                  {t(option.label)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -361,37 +374,37 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
           {expiry === 'custom' && (
             <label className={cn(fieldChip, 'cursor-text', days === undefined && 'border-failed')}>
               <input
-                aria-label="Days"
+                aria-label={t('settings.tokens.daysLabel')}
                 aria-invalid={days === undefined || undefined}
                 inputMode="numeric"
                 value={custom}
                 onChange={(event) => setCustom(event.target.value.trim())}
                 className="w-9 bg-transparent text-right outline-none"
               />
-              <span className="text-ink-2">days</span>
+              <span className="text-ink-2">{t('settings.tokens.daysUnit')}</span>
             </label>
           )}
           <Select value={scope} onValueChange={(value) => setScope(value as Scope)}>
-            <SelectChip aria-label={`Access: ${scopeLabel[scope]}`}>
+            <SelectChip aria-label={`${t('settings.tokens.access')}: ${scopeLabel(scope)}`}>
               <ShieldCheck aria-hidden="true" className="text-ink-3" />
-              <span className="truncate">{scopeLabel[scope]}</span>
+              <span className="truncate">{scopeLabel(scope)}</span>
             </SelectChip>
             <SelectContent>
-              <SelectItem value="write" description="Everything you can do here">
-                Read and write
+              <SelectItem value="write" description={t('settings.tokens.writeHint')}>
+                {t('settings.tokens.write')}
               </SelectItem>
-              <SelectItem value="read" description="Sees everything, changes nothing">
-                Read only
+              <SelectItem value="read" description={t('settings.tokens.readHint')}>
+                {t('settings.tokens.read')}
               </SelectItem>
             </SelectContent>
           </Select>
         </div>
         {expiry === 'custom' && days === undefined && (
-          <p className="text-small text-failed">A custom expiry is from 1 to 365 days.</p>
+          <p className="text-small text-failed">{t('settings.tokens.customRange')}</p>
         )}
         {unnamed && (
           <p id="token-name-missing" className="text-small text-failed">
-            Name the token first.
+            {t('settings.tokens.nameFirst')}
           </p>
         )}
         {error && <p className="text-small text-failed">{error}</p>}
@@ -408,7 +421,7 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
           title="⌘↵"
           className="ml-auto"
         >
-          {pending ? 'Creating…' : 'Create token'}
+          {t(pending ? 'common.creating' : 'settings.tokens.create')}
         </Button>
       </div>
     </form>
@@ -417,7 +430,9 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
 
 /** Under the chips: the date a new token would stop, from today. */
 function until(days: number | null | undefined): string {
-  if (days === undefined) return 'Pick how long it works';
-  if (days === null) return 'Works until you revoke it';
-  return `Works until ${formatDate(new Date(Date.now() + days * DAY).toISOString())}`;
+  if (days === undefined) return t('settings.tokens.pickHowLong');
+  if (days === null) return t('settings.tokens.untilRevoked');
+  return t('settings.tokens.worksUntil', {
+    date: formatDate(new Date(Date.now() + days * DAY).toISOString()),
+  });
 }

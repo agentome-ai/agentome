@@ -11,6 +11,10 @@ import { z } from 'zod';
  */
 export const SERVER_NAME = 'agentome.internal';
 
+// The languages of the web app. A person picks theirs on the Account page.
+export const Locale = z.enum(['en', 'ru']);
+export type Locale = z.infer<typeof Locale>;
+
 export const RunStatus = z.enum([
   'queued',
   'running',
@@ -64,5 +68,7 @@ export const ModelConnectionKind = z.enum(['anthropic', 'openai', 'gateway']);
 export type ModelConnectionKind = z.infer<typeof ModelConnectionKind>;
 
 export * from './banner.js';
+export * from './coding-plans.js';
 export * from './run-events.js';
 export * from './skill-files.js';
+export * from './seat-runs.js';

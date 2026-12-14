@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { z } from 'zod';
+import { AGENT_HOME } from '@agentome/shared';
 import { MAX_SERVICES, ServiceSpec } from '../projects/devcontainer.js';
 import {
   NONCE_HEADER,
@@ -59,7 +60,18 @@ export interface Places {
   startRun: (id: string, runId: string, run: RunSpec) => Promise<RunAddresses>;
   /** Deletes a run's containers and every process in them. Nothing when they are gone already. */
   endRun: (id: string, runId: string) => Promise<void>;
+  /**
+   * The container of a run's folder steps, alone: a sandbox with the agent's volume,
+   * made at its first run, and the git proxy's password; no service, no sign-in. Docker only.
+   */
+  startFolder?: (id: string, runId: string, agentId: string) => Promise<RunServerAddress>;
+  /** Deletes it. Nothing when it is gone already. */
+  endFolder?: (id: string, runId: string) => Promise<void>;
 }
+
+/** Where a run's container serves, with its key. */
+export const RunServerAddress = z.object({ host: z.string(), port: z.number(), key: z.string() });
+export type RunServerAddress = z.infer<typeof RunServerAddress>;
 
 /** Where a run's containers serve their worker and their CLI container (apps/worker/src/remote.ts). */
 export const RUN_PORTS = { cli: 7419, sandbox: 7420 } as const;
@@ -113,9 +125,18 @@ export const Shape = z.object({
 });
 export type Shape = z.infer<typeof Shape>;
 
+/** An agent's own volume, and its folder there for the run's repository. */
+export const AgentFolder = z.object({
+  id: z.uuid(),
+  folder: z.string().regex(/^[0-9a-f]{16}$/),
+});
+export type AgentFolder = z.infer<typeof AgentFolder>;
+
 /** What a run's container holds of the place: its agent's folder, and the services it runs with. */
 export const RunSpec = z.object({
   folder: z.string().regex(FOLDER).optional(),
+  /** The agent's folder in its own volume, in place of `folder` on the place's volume. */
+  agent: AgentFolder.optional(),
   shape: Shape.optional(),
   /** The agent's engine, as the server has it: a Codex run's CLI container gets no working folder. */
   engine: z.enum(['claude-code', 'codex']).optional(),
@@ -222,10 +243,19 @@ export const sandboxMounts = (runId: string) =>
  * commands and edits run on its executor in the sandbox, and a repository's `.codex` (its hooks,
  * its MCP servers) is never read beside the sign-in. The folders are there for Codex's own `-C`.
  */
-export function codexCliFolders(runId: string, folder: string | undefined): string[] {
+export function codexCliFolders(
+  runId: string,
+  folder: string | undefined,
+  agent?: AgentFolder,
+): string[] {
   // The folder Codex works in must be there: the CLI is started in it, and a missing one is
   // `spawn codex ENOENT`. Without a kept folder that is the run's own `repo`.
-  return [`/seat/runs/${runId}`, folder ? `/seat/${folder}` : `/seat/runs/${runId}/repo`];
+  const work = agent
+    ? `${AGENT_HOME}/${agent.folder}`
+    : folder
+      ? `/seat/${folder}`
+      : `/seat/runs/${runId}/repo`;
+  return [`/seat/runs/${runId}`, work];
 }
 
 export function runMounts(runId: string, folder: string | undefined) {
@@ -334,6 +364,31 @@ export async function handleOrder(
       }
       await places.removeFolders(person, agent);
       return { status: 204 };
+    } catch (error) {
+      return failed(error);
+    }
+  }
+  const folderOrder = /^\/places\/([^/]+)\/runs\/([^/]+)\/folder$/.exec(order.path);
+  if (folderOrder) {
+    const [, person, runId] = folderOrder;
+    if (!person || !runId || !PLACE_ID.test(person) || !PLACE_ID.test(runId)) {
+      return { status: 404, body: { error: 'No such order' } };
+    }
+    try {
+      if (!places.startFolder || !places.endFolder) {
+        throw new Refusal(501, 'This launcher keeps agents’ folders in the place’s volume');
+      }
+      if (order.method === 'DELETE') {
+        await places.endFolder(person, runId);
+        return { status: 204 };
+      }
+      if (order.method !== 'PUT') return { status: 404, body: { error: 'No such order' } };
+      const asked = z.object({ agent: z.uuid() }).safeParse(JSON.parse(order.body || '{}'));
+      if (!asked.success) return { status: 400, body: { error: 'Not an agent' } };
+      if ((await places.status(person)).state !== 'awake') {
+        throw new Refusal(409, 'The place is not awake');
+      }
+      return { status: 200, body: await places.startFolder(person, runId, asked.data.agent) };
     } catch (error) {
       return failed(error);
     }

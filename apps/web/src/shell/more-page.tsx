@@ -1,6 +1,7 @@
-import { Bell, ChevronRight, KeyRound, Laptop, Search, SunMoon } from 'lucide-react';
+import { Bell, ChevronRight, KanbanSquare, KeyRound, Laptop, Search, SunMoon } from 'lucide-react';
 import * as React from 'react';
 import { Link, useOutletContext } from 'react-router';
+import { type Key, t } from '../i18n';
 import { useTheme, type Theme } from '../theme';
 import { cn } from '../ui/cn';
 import { Logo } from '../ui/logo';
@@ -40,21 +41,21 @@ export function MorePage() {
       <div className="grid gap-4 pt-2">
         <Logo className="h-8.5 justify-self-start" />
         {/* The lit tab names the screen; the heading stays for a screen reader. */}
-        <h1 className="sr-only">More</h1>
+        <h1 className="sr-only">{t('shell.more')}</h1>
         <button
           type="button"
           onClick={onSearch}
           className="flex h-9.5 items-center gap-2 rounded-lg bg-selected px-3 text-read text-ink-3"
         >
           <Search aria-hidden="true" className="size-4" />
-          Search
+          {t('shell.search')}
         </button>
       </div>
 
       {user && (
         <Link
           to="/settings/account"
-          aria-label={`Account: ${user.name}`}
+          aria-label={`${t('shell.account')}: ${user.name}`}
           className={cn(group, 'flex items-center gap-3 px-3.5 py-3 text-left active:bg-hover')}
         >
           <span
@@ -72,7 +73,7 @@ export function MorePage() {
       )}
 
       <section>
-        <h2 className={caption}>Workforce</h2>
+        <h2 className={caption}>{t('section.group.workforce')}</h2>
         <ul className={group}>
           {pages.map((section) => (
             <PageRow key={section.path} section={section} />
@@ -82,7 +83,7 @@ export function MorePage() {
 
       {data.agents.length > 0 && (
         <section>
-          <h2 className={caption}>Your agents</h2>
+          <h2 className={caption}>{t('shell.yourAgents')}</h2>
           <ul className={group}>
             {data.agents.map((agent) => (
               <li key={agent.id} className={row}>
@@ -97,7 +98,7 @@ export function MorePage() {
                   )}
                   <span className="min-w-0 flex-1 truncate">{agent.name}</span>
                   {agent.status && (
-                    <span className="shrink-0 text-ui text-ink-3">{statusLabel[agent.status]}</span>
+                    <span className="shrink-0 text-ui text-ink-3">{statusLabel(agent.status)}</span>
                   )}
                   <Chevron />
                 </Link>
@@ -108,33 +109,40 @@ export function MorePage() {
       )}
 
       <section>
-        <h2 className={caption}>Settings</h2>
+        <h2 className={caption}>{t('shell.settings')}</h2>
         <ul className={group}>
           <li className={row}>
             <SunMoon aria-hidden="true" className="size-4.5 shrink-0 text-ink-2" />
             <span id="more-theme" className="flex-1">
-              Theme
+              {t('shell.theme')}
             </span>
             <ThemeSwitch theme={theme} onChange={setTheme} />
           </li>
           <li className={row}>
             <Link to="/settings/notifications" className="flex min-h-12 flex-1 items-center gap-3">
               <Bell aria-hidden="true" className="size-4.5 shrink-0 text-ink-2" />
-              <span className="flex-1">Notifications</span>
+              <span className="flex-1">{t('shell.notifications')}</span>
               <Chevron />
             </Link>
           </li>
           <li className={row}>
             <Link to="/settings/api-tokens" className="flex min-h-12 flex-1 items-center gap-3">
               <KeyRound aria-hidden="true" className="size-4.5 shrink-0 text-ink-2" />
-              <span className="flex-1">API tokens</span>
+              <span className="flex-1">{t('shell.apiTokens')}</span>
+              <Chevron />
+            </Link>
+          </li>
+          <li className={row}>
+            <Link to="/settings/jira" className="flex min-h-12 flex-1 items-center gap-3">
+              <KanbanSquare aria-hidden="true" className="size-4.5 shrink-0 text-ink-2" />
+              <span className="flex-1">{t('shell.jiraAccounts')}</span>
               <Chevron />
             </Link>
           </li>
           <li className={row}>
             <Link to={computersPath} className="flex min-h-12 flex-1 items-center gap-3">
               <Laptop aria-hidden="true" className="size-4.5 shrink-0 text-ink-2" />
-              <span className="flex-1">Computers</span>
+              <span className="flex-1">{t('shell.computers')}</span>
               <Chevron />
             </Link>
           </li>
@@ -150,7 +158,7 @@ export function MorePage() {
           onClick={onSignOut}
           className={cn(group, 'min-h-12 font-medium text-failed active:bg-hover')}
         >
-          Sign out
+          {t('shell.signOut')}
         </button>
       )}
     </div>
@@ -162,17 +170,17 @@ function PageRow({ section }: { section: Section }) {
     <li className={row}>
       <Link to={section.path} className="flex min-h-12 flex-1 items-center gap-3">
         <section.icon aria-hidden="true" className="size-4.5 shrink-0 text-ink-2" />
-        <span className="flex-1">{section.label}</span>
+        <span className="flex-1">{t(section.label)}</span>
         <Chevron />
       </Link>
     </li>
   );
 }
 
-const themes: [Theme, string][] = [
-  ['light', 'Light'],
-  ['dark', 'Dark'],
-  ['system', 'Auto'],
+const themes: [Theme, Key][] = [
+  ['light', 'shell.theme.light'],
+  ['dark', 'shell.theme.dark'],
+  ['system', 'shell.theme.auto'],
 ];
 
 /** The theme as a phone's segmented control: three choices, the one in use raised. */
@@ -192,7 +200,7 @@ function ThemeSwitch({ theme, onChange }: { theme: Theme; onChange: (theme: Them
           onClick={() => onChange(value)}
           className="rounded-md px-2.5 py-1 text-ink-2 aria-checked:bg-raised aria-checked:text-ink aria-checked:shadow-sm"
         >
-          {label}
+          {t(label)}
         </button>
       ))}
     </span>

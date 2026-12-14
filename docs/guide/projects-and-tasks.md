@@ -141,6 +141,20 @@ Each connection shows as a chip on the project's page:
 - A Jira connection shows its server and filter.
 - A connection with an agent's own token adds **for** and the agent's name.
 
+### Network
+
+A project's **Network** section says what its runs in places on the server may reach. An admin
+picks the **Network mode**:
+
+- **Closed**, the default: Agentome, the model and the hosts listed in the section, nothing else.
+- **Development**: also PyPI, npm, GitHub, GitHub Container Registry and Docker Hub, at public
+  addresses, so an agent can install packages and pull images.
+- **Open**: any public host on any port. Agentome asks before it opens the network this way.
+
+In every mode, an address inside the company opens only when its host is listed in the section, and
+the server's own and cloud metadata addresses never do. Runs on a person's computer are not bound by
+the mode. What the egress proxy refused shows in Admin → Logs.
+
 ### Knowledge
 
 Knowledge is Markdown from the project's repositories that its agents can search while they work. An
@@ -271,6 +285,10 @@ folder.
 
 - The tabs filter by status: **Open** (the default), **In review**, **Done** and **All**.
 - The agent filter, **All agents** by default, narrows the list to one agent.
+- The project filter, **All projects** by default, narrows it to the tasks filed in one project.
+- The team filter, **All teams** by default, narrows it to the tasks of a team's lead and its
+  members. It shows once there is a team.
+- The filters combine, and each is kept in the page's address.
 - Each row shows the **Title**, **Agent**, **Status**, **Last run** and **Created**. While a run
   goes, the status reads as the run does: **Queued**, **Running** or **Waiting for you**.
 - **Load more** brings the next page.

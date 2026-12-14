@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router';
 import { api } from '../api';
+import { t } from '../i18n';
 import { TwoStepSetup } from '../settings/two-step';
 import { Button } from '../ui/button';
 import { AuthPage } from './auth-page';
@@ -9,10 +10,7 @@ import { AuthPage } from './auth-page';
 export function TwoStepPage() {
   const navigate = useNavigate();
   return (
-    <AuthPage
-      title="Set up two-step sign-in"
-      description="Admins sign in with a code from an authenticator app as well as their password. Confirm your password to start."
-    >
+    <AuthPage title={t('auth.twoStep.title')} description={t('auth.twoStep.description')}>
       <TwoStepSetup onDone={() => navigate('/', { replace: true })} />
       <Button
         variant="quiet"
@@ -23,7 +21,7 @@ export function TwoStepPage() {
           )
         }
       >
-        Sign out
+        {t('shell.signOut')}
       </Button>
     </AuthPage>
   );

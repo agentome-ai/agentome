@@ -31,11 +31,9 @@ export function AgentFilter({
             {faces.length > 0 && (
               <span aria-hidden="true" className="flex">
                 {faces.map((agent) => (
-                  // Each tile on the page's colour, so the one over it does not show through.
-                  <span
-                    key={agent.id}
-                    className="-ml-1 rounded-md bg-paper ring-2 ring-paper first:ml-0"
-                  >
+                  // Side by side: laid over each other, each tile hid the second letter of the
+                  // one before it, and PB read as PE.
+                  <span key={agent.id} className="ml-0.5 first:ml-0">
                     <AgentTile id={agent.id} name={agent.name} />
                   </span>
                 ))}
