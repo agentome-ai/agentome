@@ -1,16 +1,26 @@
 import * as Icon from 'lucide-react';
 import { PageHeader } from './page-header';
 import { EmptyState } from './states';
+import { type Key, t } from '../i18n';
 
 export type Section = {
   path: string;
-  label: string;
+  label: Key;
   icon: Icon.LucideIcon;
   /** The heading of the group this section opens in the sidebar: work above, the people below. */
-  group?: string;
+  group?: Key;
   /** Shown to an admin only: the server refuses everyone else, so a member never sees it. */
   adminOnly?: boolean;
-  empty: { title: string; text: string };
+  /**
+   * Out of the sidebar's list: a page that Team or another page opens, still in the palette, on
+   * More and at its address.
+   */
+  offMenu?: boolean;
+  /** Other words the palette finds it by, as its old name. */
+  keywords?: string;
+  /** A feature still in beta: the sidebar says so beside its name. */
+  beta?: boolean;
+  empty: { title: Key; text: Key };
 };
 
 /** The sections a person sees: an admin's own ones only to an admin. */
@@ -22,7 +32,7 @@ export const computersPath = '/admin/computers';
 
 // Below 768 px the sidebar is a tab bar at the thumb: the pages a push opens and the ones used
 // on the go. More opens the rest as a screen of its own (/more), as an app's More tab does.
-export const tabPaths = ['/', '/approvals', '/tasks', '/runs'];
+export const tabPaths = ['/teams', '/approvals', '/tasks', '/runs'];
 
 export const paletteKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
@@ -31,85 +41,112 @@ export const paletteKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' :
 // An empty page says, in one sentence, what it is for and the first thing to do.
 export const mainSections: Section[] = [
   {
-    path: '/',
-    label: 'Dashboard',
-    icon: Icon.Activity,
+    path: '/teams',
+    label: 'section.teams',
+    keywords: 'Home Team',
+    icon: Icon.UsersRound,
     empty: {
-      title: 'No runs yet',
-      text: 'Run a task to see who is working on what, what finished today and what it cost.',
-    },
-  },
-  {
-    path: '/approvals',
-    label: 'Approvals',
-    icon: Icon.Inbox,
-    empty: {
-      title: 'Nothing is waiting for you',
-      text: 'When an agent needs your approval for a step, the request waits here until you approve or deny it.',
+      title: 'section.teamsHome.empty.title',
+      text: 'section.teamsHome.empty.text',
     },
   },
   {
     path: '/tasks',
-    label: 'Tasks',
+    label: 'section.tasks',
     icon: Icon.ListChecks,
     empty: {
-      title: 'No tasks yet',
-      text: 'Create a task for an agent, then run it on a connected computer.',
+      title: 'section.tasks.empty.title',
+      text: 'section.tasks.empty.text',
     },
   },
   {
-    path: '/runs',
-    label: 'Runs',
-    icon: Icon.ScrollText,
+    path: '/approvals',
+    label: 'section.approvals',
+    icon: Icon.Inbox,
     empty: {
-      title: 'No runs yet',
-      text: 'Run a task from an agent page, and its transcript, artifacts and cost show up here.',
+      title: 'section.approvals.empty.title',
+      text: 'section.approvals.empty.text',
     },
   },
   {
-    path: '/agents',
-    label: 'Agents',
-    icon: Icon.IdCard,
-    group: 'Workforce',
+    path: '/chat',
+    label: 'section.chat',
+    keywords: 'Chat Channels Beta',
+    icon: Icon.MessagesSquare,
+    beta: true,
     empty: {
-      title: 'No agents yet',
-      text: 'Create an agent from a role template, then give it instructions, tools and a budget.',
-    },
-  },
-  {
-    path: '/teams',
-    label: 'Teams',
-    icon: Icon.UsersRound,
-    empty: {
-      title: 'No teams yet',
-      text: 'Create a team, give it a lead and add agents to it: the lead splits its tasks between them.',
+      title: 'section.chat.empty.title',
+      text: 'section.chat.empty.text',
     },
   },
   {
     path: '/projects',
-    label: 'Projects',
+    label: 'section.projects',
     icon: Icon.Folder,
     empty: {
-      title: 'No projects yet',
-      text: 'A project gives its agents the repositories of a code host. An admin creates one.',
+      title: 'section.projects.empty.title',
+      text: 'section.projects.empty.text',
     },
   },
   {
     path: '/skills',
-    label: 'Skills',
+    label: 'section.skills',
     icon: Icon.BookOpenText,
     empty: {
-      title: 'No skills yet',
-      text: 'Add a skill, a SKILL.md that tells an agent how to do one kind of work, and share it with every agent.',
+      title: 'section.skills.empty.title',
+      text: 'section.skills.empty.text',
     },
   },
   {
+    // Tools are the MCP servers agents use; the address stays, as OAuth sign-ins come back to it.
     path: '/mcp-servers',
-    label: 'MCP servers',
+    label: 'section.tools',
+    keywords: 'MCP servers',
     icon: Icon.Plug,
     empty: {
-      title: 'No MCP servers yet',
-      text: 'Add a remote MCP server to give agents more tools. Its secret stays on Agentome.',
+      title: 'section.mcpServers.empty.title',
+      text: 'section.mcpServers.empty.text',
+    },
+  },
+  {
+    path: '/dashboard',
+    label: 'section.dashboard',
+    icon: Icon.Activity,
+    offMenu: true,
+    empty: {
+      title: 'section.dashboard.empty.title',
+      text: 'section.dashboard.empty.text',
+    },
+  },
+  {
+    path: '/runs',
+    label: 'section.runs',
+    icon: Icon.ScrollText,
+    offMenu: true,
+    empty: {
+      title: 'section.runs.empty.title',
+      text: 'section.runs.empty.text',
+    },
+  },
+  {
+    path: '/agents',
+    label: 'section.agents',
+    icon: Icon.IdCard,
+    offMenu: true,
+    empty: {
+      title: 'section.agents.empty.title',
+      text: 'section.agents.empty.text',
+    },
+  },
+  {
+    path: '/teams/chart',
+    label: 'section.teamsChart',
+    keywords: 'Org chart',
+    icon: Icon.Network,
+    offMenu: true,
+    empty: {
+      title: 'section.teams.empty.title',
+      text: 'section.teams.empty.text',
     },
   },
 ];
@@ -117,21 +154,21 @@ export const mainSections: Section[] = [
 export const footerSections: Section[] = [
   {
     path: '/admin',
-    label: 'Admin',
+    label: 'section.admin',
     icon: Icon.SlidersHorizontal,
     adminOnly: true,
     empty: {
-      title: 'Nothing set up yet',
-      text: 'Invite people, connect computers and add code hosts for the whole company here.',
+      title: 'section.admin.empty.title',
+      text: 'section.admin.empty.text',
     },
   },
   {
     path: '/help',
-    label: 'Help',
+    label: 'section.help',
     icon: Icon.CircleQuestionMark,
     empty: {
-      title: 'Keyboard shortcuts',
-      text: `Press ${paletteKey} anywhere to jump to a page, or [ to collapse the sidebar.`,
+      title: 'section.help.empty.title',
+      text: 'section.help.empty.text',
     },
   },
 ];
@@ -139,8 +176,10 @@ export const footerSections: Section[] = [
 export function SectionPage({ section }: { section: Section }) {
   return (
     <>
-      <PageHeader title={section.label} />
-      <EmptyState title={section.empty.title}>{section.empty.text}</EmptyState>
+      <PageHeader title={t(section.label)} />
+      <EmptyState title={t(section.empty.title)}>
+        {t(section.empty.text, { key: paletteKey })}
+      </EmptyState>
     </>
   );
 }

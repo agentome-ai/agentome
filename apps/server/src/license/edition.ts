@@ -41,10 +41,20 @@ export type LicenseTerms = {
   agents: number | null;
   /** The installation it is made out to; without one the key works anywhere. */
   installation?: string;
+  /** A trial key, signed by agentome.ai's trial pair rather than the owner's. */
+  trial?: boolean;
 };
 
 /** The database, or a transaction in it. */
 export type Reader = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** What a budget check needs of an agent: its limit, and whether its owner let it go on. */
+export type BudgetedAgent = {
+  id: string;
+  name: string;
+  budget: unknown;
+  budgetResumedAt: Date | null;
+};
 
 export type Edition = {
   readonly name: 'community' | 'enterprise';
@@ -55,6 +65,8 @@ export type Edition = {
    * Thrown before anything is written, so a caller in a transaction keeps the rest of its work.
    */
   requireBudget(db: Reader, taskId: string): Promise<void>;
+  /** The same for one agent's own month: a run of a team's lead for its chat. */
+  requireAgentBudget(db: Reader, agent: BudgetedAgent): Promise<void>;
   /** After a run's costs are in: notifications for owners near their limit, by id, to push. */
   notifyBudget(db: Db, runId: string): Promise<string[]>;
   /** Routes of the edition's own features, registered with the rest of the API. */
@@ -103,6 +115,7 @@ export const communityEdition: Edition = {
     );
   },
   requireBudget: async () => {},
+  requireAgentBudget: async () => {},
   notifyBudget: async () => [],
 };
 

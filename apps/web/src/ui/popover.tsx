@@ -6,6 +6,8 @@ import { overlayPanel } from './select';
 // shadcn/ui popover, restyled to the shared overlay panel.
 const Popover = PopoverPrimitive.Root;
 const PopoverTrigger = PopoverPrimitive.Trigger;
+// What the panel stands beside when no button opens it: the @ list beside the chat's message box.
+const PopoverAnchor = PopoverPrimitive.Anchor;
 
 function PopoverContent({
   className,
@@ -25,4 +27,4 @@ function PopoverContent({
   );
 }
 
-export { Popover, PopoverContent, PopoverTrigger };
+export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger };

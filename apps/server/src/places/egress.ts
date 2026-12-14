@@ -1,5 +1,15 @@
 import { timingSafeEqual } from 'node:crypto';
-import { and, type Db, eq, projects, runs, seats, tasks } from '@agentome/db';
+import {
+  and,
+  type Db,
+  eq,
+  type projectNetworkModeEnum,
+  projects,
+  runs,
+  seats,
+  tasks,
+} from '@agentome/db';
+import { CODING_PLAN_HOSTS } from '@agentome/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import {
@@ -32,6 +42,8 @@ export const VENDOR_HOSTS = [
   'api.openai.com',
   'auth.openai.com',
   'chatgpt.com',
+  // The coding plans of other vendors a person may sign in to in their place: their API hosts.
+  ...CODING_PLAN_HOSTS,
 ];
 
 const NPM_REGISTRY = 'registry.npmjs.org';
@@ -47,6 +59,42 @@ export type HostMatch = { pattern: string; exact: boolean };
 /** What an allowed host's entry says, without its marks: whether it reaches public addresses only. */
 export const PUBLIC_ONLY = 'public:';
 
+/** The entry of an open project: any host, on any port, at a public address. */
+export const ANY_PUBLIC_HOST = '*';
+
+/**
+ * What a project in development mode reaches besides its own hosts: the public package
+ * registries and code hosts a build installs from. Each at public addresses only: a name the
+ * company resolves to its own network is not what this mode opens.
+ */
+export const DEVELOPMENT_HOSTS = [
+  'pypi.org',
+  'files.pythonhosted.org',
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'github.com',
+  'api.github.com',
+  'codeload.github.com',
+  // raw, objects, release-assets, pkg-containers: where GitHub hands out files and image layers.
+  '*.githubusercontent.com',
+  'ghcr.io',
+  'registry-1.docker.io',
+  'auth.docker.io',
+  // Docker Hub hands out an image's layers from either CDN.
+  'production.cloudflare.docker.com',
+  'production.cloudfront.docker.com',
+].map((host) => (host.startsWith('*.') ? host : `${PUBLIC_ONLY}${host}`));
+
+export type NetworkMode = (typeof projectNetworkModeEnum.enumValues)[number];
+
+/** What a project's runs may reach, Agentome aside: its hosts, and what its mode adds. */
+export function projectHosts(mode: NetworkMode | null, hosts: readonly string[] | null): string[] {
+  const own = hosts ?? [];
+  if (mode === 'open') return [...own, ANY_PUBLIC_HOST];
+  if (mode === 'development') return [...own, ...DEVELOPMENT_HOSTS];
+  return [...own];
+}
+
 /**
  * The pattern of `patterns` that lets `host:port` out, if one does: the host exactly, or under a
  * `*.` one, on the pattern's port, 443 when it names none.
@@ -58,6 +106,7 @@ export function hostAllowed(
 ): HostMatch | undefined {
   const name = host.toLowerCase().replace(/\.$/, '');
   for (const pattern of patterns) {
+    if (pattern === ANY_PUBLIC_HOST) return { pattern, exact: false };
     const publicOnly = pattern.startsWith(PUBLIC_ONLY);
     const entry = publicOnly ? pattern.slice(PUBLIC_ONLY.length) : pattern;
     const colon = entry.lastIndexOf(':');
@@ -166,7 +215,12 @@ async function whoIs(
       return undefined;
     }
     const [run] = await db
-      .select({ id: runs.id, seatId: runs.seatId, hosts: projects.allowedHosts })
+      .select({
+        id: runs.id,
+        seatId: runs.seatId,
+        hosts: projects.allowedHosts,
+        mode: projects.networkMode,
+      })
       .from(runs)
       .leftJoin(tasks, eq(tasks.id, runs.taskId))
       .leftJoin(projects, eq(projects.id, tasks.projectId))
@@ -174,7 +228,7 @@ async function whoIs(
     if (!run) return undefined;
     return {
       who: `run ${run.id}`,
-      hosts: run.hosts ?? [],
+      hosts: projectHosts(run.mode, run.hosts),
       runId: run.id,
       seatId: run.seatId ?? undefined,
     };
@@ -182,7 +236,12 @@ async function whoIs(
   // A working run's, for its sandbox: its task's project's hosts and the server. Not the vendors:
   // with a key of its own a command would upload there what it read (review N3).
   const [run] = await db
-    .select({ id: runs.id, seatId: runs.seatId, hosts: projects.allowedHosts })
+    .select({
+      id: runs.id,
+      seatId: runs.seatId,
+      hosts: projects.allowedHosts,
+      mode: projects.networkMode,
+    })
     .from(runs)
     .leftJoin(tasks, eq(tasks.id, runs.taskId))
     .leftJoin(projects, eq(projects.id, tasks.projectId))
@@ -190,7 +249,7 @@ async function whoIs(
   if (!run) return undefined;
   return {
     who: `run ${run.id}`,
-    hosts: [own, ...(run.hosts ?? [])],
+    hosts: [own, ...projectHosts(run.mode, run.hosts)],
     runId: run.id,
     seatId: run.seatId ?? undefined,
   };

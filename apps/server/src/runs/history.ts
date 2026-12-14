@@ -1,4 +1,15 @@
-import { and, type Db, desc, eq, inArray, ne, runArtifacts, runs, toolCalls } from '@agentome/db';
+import {
+  and,
+  type Db,
+  desc,
+  eq,
+  inArray,
+  ne,
+  runArtifacts,
+  runs,
+  tasks,
+  toolCalls,
+} from '@agentome/db';
 import { z } from 'zod';
 import { threadSection } from '../tasks/thread.js';
 
@@ -25,7 +36,22 @@ export async function taskHistory(db: Db, taskId: string, runId: string): Promis
   // Why this run began, when no person started it: the agent starts from there.
   const [own] = await db.select({ reason: runs.reason }).from(runs).where(eq(runs.id, runId));
   const why = own?.reason ? `\n## Why this run\n\n${own.reason}\n` : '';
-  return why + (await threadSection(db, taskId)) + (await earlierRuns(db, taskId, runId));
+  return (
+    why +
+    (await chatSection(db, taskId)) +
+    (await threadSection(db, taskId, runId)) +
+    (await earlierRuns(db, taskId, runId))
+  );
+}
+
+/**
+ * A task from the team chat (beta): the lead started it for a person's message there, and the
+ * chat shows its thread as the team works.
+ */
+async function chatSection(db: Db, taskId: string): Promise<string> {
+  const [task] = await db.select({ source: tasks.source }).from(tasks).where(eq(tasks.id, taskId));
+  if (task?.source !== 'chat') return '';
+  return `\n## From the team chat\n\nA person asked for this task in your team's chat, and the chat shows its thread as you work. Before the work starts, say in the thread with task_comment what you will do and who does what, in a few lines. If the request is unclear in a way that changes the work, ask with ask_owner rather than guess.\n`;
 }
 
 async function earlierRuns(db: Db, taskId: string, runId: string): Promise<string> {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { type ApiError, api, asApiError, formatDate } from '../api';
+import { type Key, t } from '../i18n';
 import { ApiErrorState } from '../session';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, LoadingState } from '../shell/states';
@@ -138,7 +139,9 @@ export function LogsPage() {
       setEntries((was) => [...(was ?? []), ...page.entries]);
       setNextBefore(page.nextBefore);
     } catch (caught) {
-      toast.error("Couldn't load older lines", { description: asApiError(caught).message });
+      toast.error(t('admin.logs.olderFailed'), {
+        description: asApiError(caught).message,
+      });
     }
   }
 
@@ -156,19 +159,15 @@ export function LogsPage() {
   return (
     <>
       <PageHeader
-        title="Logs"
-        crumbs={[{ label: 'Admin', to: '/admin' }]}
+        title={t('admin.logs')}
+        crumbs={[{ label: t('section.admin'), to: '/admin' }]}
         actions={<ServerLevel />}
       />
       <div className={cn(frame.wide, 'grid grid-cols-[minmax(0,1fr)] gap-4 pt-4 pb-24')}>
-        <p className="max-w-170 text-ink-2 max-md:hidden">
-          The server’s and the computers’ log lines of the last month, newest first. A line with a
-          time is a span: a request, or a call out to a code host, Jira or an MCP server. Open its
-          trace to see everything that request did.
-        </p>
+        <p className="max-w-170 text-ink-2 max-md:hidden">{t('admin.logs.intro')}</p>
         <div className="flex flex-wrap items-center gap-2">
           <RadioGroup
-            aria-label="Level and above"
+            aria-label={t('admin.logs.levelAbove')}
             value={level}
             onValueChange={(value) => set('level', value)}
             className="inline-flex rounded-md border border-line-strong p-0.5"
@@ -180,25 +179,25 @@ export function LogsPage() {
             ))}
           </RadioGroup>
           <RadioGroup
-            aria-label="Source"
+            aria-label={t('admin.logs.source')}
             value={source}
             onValueChange={(value) => set('source', value === 'all' ? undefined : value)}
             className="inline-flex rounded-md border border-line-strong p-0.5"
           >
-            <RadioSegment value="all">All</RadioSegment>
-            <RadioSegment value="server">Server</RadioSegment>
-            <RadioSegment value="worker">Computers</RadioSegment>
+            <RadioSegment value="all">{t('admin.logs.all')}</RadioSegment>
+            <RadioSegment value="server">{t('admin.logs.server')}</RadioSegment>
+            <RadioSegment value="worker">{t('shell.computers')}</RadioSegment>
           </RadioGroup>
           {run && (
             <span className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-raised pr-1 pl-2.5 text-ui">
-              <span className="text-ink-3">Run</span>
+              <span className="text-ink-3">{t('app.run')}</span>
               <Link to={`/runs/${run}`} className="font-mono text-small hover:underline">
                 {run.slice(0, 8)}
               </Link>
               <Button
                 size="icon-sm"
                 variant="quiet"
-                aria-label="Show every run"
+                aria-label={t('admin.logs.everyRun')}
                 className="size-5"
                 onClick={() => set('run', undefined)}
               >
@@ -219,8 +218,8 @@ export function LogsPage() {
               className="pointer-events-none absolute top-2 left-2.5 size-4 text-ink-3"
             />
             <Input
-              aria-label="Search the lines"
-              placeholder="Search words, a path, an id"
+              aria-label={t('admin.logs.search')}
+              placeholder={t('admin.logs.searchPlaceholder')}
               value={text}
               onChange={(event) => setText(event.target.value)}
               className="pl-8"
@@ -232,23 +231,21 @@ export function LogsPage() {
             className="ml-auto aria-pressed:border-review/40 aria-pressed:text-review"
           >
             {live ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-            {live ? 'Live' : 'Go live'}
+            {t(live ? 'admin.logs.live' : 'admin.logs.goLive')}
           </Button>
         </div>
 
         {!entries ? (
           error ? (
-            <ApiErrorState title="Couldn't load the logs" error={error} onRetry={load} />
+            <ApiErrorState title={t('admin.logs.loadFailed')} error={error} onRetry={load} />
           ) : (
-            <LoadingState label="Loading the logs" />
+            <LoadingState label={t('admin.logs.loading')} />
           )
         ) : entries.length === 0 ? (
-          <EmptyState title="No lines match">
-            Try a lower level, another source, or fewer words. Lines older than a month are gone.
-          </EmptyState>
+          <EmptyState title={t('admin.logs.empty')}>{t('admin.logs.emptyText')}</EmptyState>
         ) : (
           <>
-            <ol aria-label="Log lines" className="-mx-3 grid grid-cols-[minmax(0,1fr)]">
+            <ol aria-label={t('admin.logs.lines')} className="-mx-3 grid grid-cols-[minmax(0,1fr)]">
               {entries.map((entry) => (
                 <Line
                   key={entry.id}
@@ -260,7 +257,7 @@ export function LogsPage() {
             </ol>
             {nextBefore !== null && (
               <Button className="justify-self-start" onClick={() => void older()}>
-                Load older lines
+                {t('admin.logs.older')}
               </Button>
             )}
           </>
@@ -399,12 +396,12 @@ function Line(props: { entry: LogEntry; open: boolean; onToggle: () => void; dat
                 className="inline-flex items-center gap-1 underline underline-offset-2"
               >
                 <Waypoints aria-hidden="true" className="size-3.5" />
-                Trace {entry.traceId.slice(0, 8)}
+                {t('admin.logs.trace', { id: entry.traceId.slice(0, 8) })}
               </Link>
             )}
             {entry.runId && (
               <Link to={`/runs/${entry.runId}`} className="underline underline-offset-2">
-                Run {entry.runId.slice(0, 8)}
+                {t('admin.logs.run', { id: entry.runId.slice(0, 8) })}
               </Link>
             )}
             {entry.runId && (
@@ -412,7 +409,7 @@ function Line(props: { entry: LogEntry; open: boolean; onToggle: () => void; dat
                 to={`/admin/logs?run=${entry.runId}&level=debug`}
                 className="underline underline-offset-2"
               >
-                Every line of this run
+                {t('admin.logs.runLines')}
               </Link>
             )}
           </div>
@@ -447,17 +444,19 @@ function ServerLevel() {
         }).then(
           (answer) => setLevel(answer.level),
           (caught: unknown) =>
-            toast.error("Couldn't change the level", { description: asApiError(caught).message }),
+            toast.error(t('admin.logs.levelFailed'), {
+              description: asApiError(caught).message,
+            }),
         )
       }
     >
-      <SelectTrigger aria-label="Server log level" className="h-8 w-auto gap-2 text-ui">
-        <span className="text-ink-3">Server writes</span>
+      <SelectTrigger aria-label={t('admin.logs.serverLevel')} className="h-8 w-auto gap-2 text-ui">
+        <span className="text-ink-3">{t('admin.logs.serverWrites')}</span>
         <SelectValue />
       </SelectTrigger>
       <SelectContent align="end">
         {(['trace', 'debug', 'info', 'warn', 'error'] as const).map((value) => (
-          <SelectItem key={value} value={value} description={levelHint[value]}>
+          <SelectItem key={value} value={value} description={t(levelHint[value])}>
             <span className="capitalize">{value}</span>
           </SelectItem>
         ))}
@@ -466,12 +465,12 @@ function ServerLevel() {
   );
 }
 
-const levelHint: Record<Exclude<Level, 'fatal'>, string> = {
-  trace: 'Everything, for a short look',
-  debug: 'Detail while something is being found',
-  info: 'Requests and calls out: the usual',
-  warn: 'What went wrong but went on',
-  error: 'Failures only',
+const levelHint: Record<Exclude<Level, 'fatal'>, Key> = {
+  trace: 'admin.logs.hint.trace',
+  debug: 'admin.logs.hint.debug',
+  info: 'admin.logs.hint.info',
+  warn: 'admin.logs.hint.warn',
+  error: 'admin.logs.hint.error',
 };
 
 /** /admin/logs/traces/:id: what one request did, as a waterfall of its spans and lines. */
@@ -493,19 +492,19 @@ export function TracePage() {
   useEffect(() => void load(), [load]);
 
   const crumbs = [
-    { label: 'Admin', to: '/admin' },
-    { label: 'Logs', to: '/admin/logs' },
+    { label: t('section.admin'), to: '/admin' },
+    { label: t('admin.logs'), to: '/admin/logs' },
   ];
-  const title = `Trace ${id.slice(0, 8)}`;
+  const title = t('admin.logs.trace', { id: id.slice(0, 8) });
   if (!trace) {
     return (
       <>
         <PageHeader title={title} crumbs={crumbs} />
         <div className={cn(frame.wide, 'pt-6')}>
           {error ? (
-            <ApiErrorState title="Couldn't load the trace" error={error} onRetry={load} />
+            <ApiErrorState title={t('admin.logs.traceFailed')} error={error} onRetry={load} />
           ) : (
-            <LoadingState label="Loading the trace" />
+            <LoadingState label={t('admin.logs.traceLoading')} />
           )}
         </div>
       </>
@@ -516,13 +515,16 @@ export function TracePage() {
       <PageHeader title={title} crumbs={crumbs} />
       <div className={cn(frame.wide, 'grid grid-cols-[minmax(0,1fr)] gap-6 pt-4 pb-24')}>
         {trace.entries.length === 0 ? (
-          <EmptyState title="Nothing in this trace">
-            Its lines may be older than a month, or were written below the level the server keeps.
+          <EmptyState title={t('admin.logs.traceEmpty')}>
+            {t('admin.logs.traceEmptyText')}
           </EmptyState>
         ) : (
           <>
             <Waterfall entries={trace.entries} />
-            <ol aria-label="Lines of the trace" className="-mx-3 grid grid-cols-[minmax(0,1fr)]">
+            <ol
+              aria-label={t('admin.logs.traceLines')}
+              className="-mx-3 grid grid-cols-[minmax(0,1fr)]"
+            >
               {trace.entries.map((entry) => (
                 <Line
                   key={entry.id}
@@ -557,7 +559,7 @@ function Waterfall({ entries }: { entries: LogEntry[] }) {
   const to = Math.max(...spans.map((span) => span.end));
   const total = Math.max(1, to - from);
   return (
-    <section aria-label="Waterfall" className="grid gap-2">
+    <section aria-label={t('admin.logs.waterfall')} className="grid gap-2">
       <p className="text-ink-2">
         {spans.length} {spans.length === 1 ? 'span' : 'spans'} over {ms(total)}, from{' '}
         {formatDate(new Date(from).toISOString())}

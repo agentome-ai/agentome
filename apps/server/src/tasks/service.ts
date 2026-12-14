@@ -368,6 +368,8 @@ export async function createTask(
     body: string;
     repository: string | null;
     run?: boolean;
+    /** A task its team's lead started from the team chat (beta). */
+    source?: 'manual' | 'chat';
   },
 ) {
   const created = await db.transaction(async (tx) => {
@@ -407,7 +409,7 @@ export async function createTask(
         title: input.title,
         body: input.body,
         repository,
-        source: 'manual',
+        source: input.source ?? 'manual',
         createdBy: userId,
       })
       .returning({ id: tasks.id });

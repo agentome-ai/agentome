@@ -12,6 +12,8 @@ import { notifyRunEnded, sendNotifications, vapidKeys } from './push/service.js'
 import { reapOrphanedRuns } from './runs/service.js';
 import { runDueSchedules } from './schedules/service.js';
 import { wakeParents } from './tasks/subtasks.js';
+import { wakeForChat } from './tasks/chat-run.js';
+import { wakeForComments } from './tasks/thread.js';
 import { processWebhook, type WebhookJob } from './webhooks/process.js';
 import { licenseState } from './license/service.js';
 import { placeLauncher } from './places/client.js';
@@ -94,12 +96,23 @@ export function createJobs(config: Config) {
         await boss.schedule(PLACES, '* * * * *');
         await boss.work(PLACES, () => tendPlaces(db, launcher, log, config.placeLimits.diskBytes));
       }
-      // Each minute, the tasks whose assigned tasks have all ended.
+      // Each minute, the tasks whose assigned tasks have all ended, or whose person wrote meanwhile,
+      // and the team chats likewise.
       await boss.createQueue(WAKE);
       await boss.schedule(WAKE, '* * * * *');
       await boss.work(WAKE, async () => {
         const woken = await wakeParents(db);
         if (woken.length > 0) log.info({ taskIds: woken }, 'ran the leads of assigned tasks again');
+        // And the tasks a person wrote to while a run went, which ended without reading it.
+        const answered = await wakeForComments(db);
+        if (answered.length > 0) {
+          log.info({ taskIds: answered }, 'ran tasks again for comments their runs did not read');
+        }
+        // And the team chats whose person wrote while the lead's chat run went, unread.
+        const chats = await wakeForChat(db);
+        if (chats.length > 0) {
+          log.info({ teamIds: chats }, 'ran leads again for chat messages their runs did not read');
+        }
       });
       // Each minute, the agents whose time with someone else is up.
       await boss.createQueue(RETURN_AGENTS);

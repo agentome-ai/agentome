@@ -88,12 +88,18 @@ export interface ClaudeRunLimits {
 export type ClaudeBilling =
   | { readonly mode: 'subscription' }
   | { readonly mode: 'api'; readonly apiKey: string }
-  | { readonly mode: 'gateway'; readonly baseUrl: string; readonly token: string };
+  | {
+      readonly mode: 'gateway';
+      readonly baseUrl: string;
+      readonly token: string;
+      /** Why there is no key, said to the person when the run is refused for it. */
+      readonly why?: string;
+    };
 
 export interface ClaudeRunOptions {
   /**
-   * How the CLI is started: here by default, or in the run's own container of a person's
-   * place, where the same paths hold the run's files.
+   * How the CLI is started: here by default, or in the run's own container, where the same paths
+   * hold the run's files and the agent's folder is in its own volume, mounted there alone.
    */
   readonly spawn?: typeof spawn;
   /** The workspace: the git worktree the agent works in. */
@@ -202,7 +208,7 @@ function problemWith(options: ClaudeRunOptions): string | undefined {
     return 'A run billed to an API key needs the key.';
   }
   if (options.billing.mode === 'gateway' && options.billing.token.trim() === '') {
-    return 'A run through a gateway needs its key.';
+    return options.billing.why ?? 'A run through a gateway needs its key.';
   }
   // A value that starts with `-` is a flag to the CLI, and its variadic options stop at the
   // first one: a tool list could otherwise carry `--dangerously-skip-permissions` in.
@@ -215,6 +221,9 @@ function problemWith(options: ClaudeRunOptions): string | undefined {
   if (!existsSync(join(options.profileDir, 'settings.json'))) {
     return `The agent profile ${options.profileDir} has no settings.json.`;
   }
+  // In a run's own container the working copy is that container's: an agent's folder is in its
+  // volume, which this computer does not mount. The container says if it is missing.
+  if (options.spawn !== undefined) return undefined;
   try {
     if (statSync(options.cwd).isDirectory()) return undefined;
   } catch {
@@ -588,7 +597,7 @@ export interface ClaudeProbe {
  * Can this computer run Claude Code, and who would pay? Never throws: "not installed" is an
  * answer. The sign-in is not checked here: `claude auth status` has reported a healthy login
  * whose first request then failed (2.1.90), and the only real check is a paid request. Its "no"
- * is believed, by `claudeSignedOut`.
+ * is believed, by `claudeSignIn`.
  */
 export async function probe(
   options: { readonly cliPath?: string; readonly env?: NodeJS.ProcessEnv } = {},
@@ -618,17 +627,29 @@ export async function probe(
   return { installed: true, version: /\b\d+\.\d+\.\d+\b/.exec(output)?.[0], billing };
 }
 
+/** What a CLI says of its sign-in: whether it is out, and on which plan when it is in. */
+export interface SignIn {
+  readonly signedOut: boolean;
+  /** A short word for the plan, such as `max` or `chatgpt`; absent when the CLI does not say. */
+  readonly plan?: string;
+}
+
+/** A plan's word as a CLI prints it, or nothing: it goes to the server and on to a page. */
+export const planWord = (said: unknown): string | undefined =>
+  typeof said === 'string' && /^[a-z0-9_-]{1,32}$/i.test(said) ? said.toLowerCase() : undefined;
+
 /**
- * Whether Claude Code says it is signed out on this computer. Only that "no" is believed:
- * a CLI that says yes, says nothing or does not answer counts as signed in, and a sign-in that
- * turns out refused is told by the run it fails.
+ * Whether Claude Code says it is signed out on this computer, and on which plan it is signed in.
+ * Only that "no" is believed: a CLI that says yes, says nothing or does not answer counts as
+ * signed in, and a sign-in that turns out refused is told by the run it fails. The plan is the
+ * `subscriptionType` its `auth status` prints; the sign-in itself is never read.
  */
-export async function claudeSignedOut(
+export async function claudeSignIn(
   options: { readonly cliPath?: string; readonly env?: NodeJS.ProcessEnv } = {},
-): Promise<boolean> {
+): Promise<SignIn> {
   const env = claudeEnvironment(options.env ?? process.env, { mode: 'subscription' });
   // A token from `claude setup-token` is the sign-in: what `auth status` makes of it is not asked.
-  if ((env.CLAUDE_CODE_OAUTH_TOKEN ?? '').trim() !== '') return false;
+  if ((env.CLAUDE_CODE_OAUTH_TOKEN ?? '').trim() !== '') return { signedOut: false, plan: 'token' };
   const settings = { env, timeout: PROBE_TIMEOUT_MS, killSignal: 'SIGKILL' as const };
   const [file, ...first] = cliCommand(options.cliPath ?? 'claude', env);
   const output = await new Promise<string>((resolve) => {
@@ -643,5 +664,13 @@ export async function claudeSignedOut(
       resolve('');
     }
   });
-  return /"loggedIn":\s*false/.test(output);
+  if (/"loggedIn":\s*false/.test(output)) return { signedOut: true };
+  let said: unknown;
+  try {
+    said = (JSON.parse(output) as { subscriptionType?: unknown }).subscriptionType;
+  } catch {
+    // Not JSON: signed in as far as anyone can tell, on a plan it does not name.
+  }
+  const plan = planWord(said);
+  return plan ? { signedOut: false, plan } : { signedOut: false };
 }

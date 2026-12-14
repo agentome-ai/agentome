@@ -27,7 +27,8 @@ import {
 // Enterprise edition's (edition.ts); the Community edition reads none, so it is always Free. An
 // installation over Free without a key that holds is read-only: viewing and history work,
 // nothing new runs and nothing changes, until a new key or until it is cut back to Free. The
-// key's agent limit is soft: the peak is kept and shown, never enforced.
+// key's agent limit is soft: the peak is kept and shown, never enforced. A trial key comes from
+// agentome.ai, signed by a pair of its own: a month for one installation, without grace.
 
 const DAY_MS = 86_400_000;
 const GRACE_DAYS = 14;
@@ -53,6 +54,9 @@ export function useInstallation(id: string): void {
   forgetLicense();
 }
 
+/** The id keys are made out to here, which a trial key is asked for with. */
+export const currentInstallation = () => installationId;
+
 const invalid = (message: string) => new AppError('invalid_license', message);
 
 /** What a key licenses, by the edition, or invalid_license saying what is wrong with it. */
@@ -66,6 +70,8 @@ export type OverFree = 'agents' | 'teams' | 'server_agents' | 'budgets';
 export type LicenseState = {
   /** free: no key and within Free; valid, grace: a key; read_only: over Free without one. */
   status: LicenseStatus;
+  /** The key is a trial from agentome.ai, which ends without grace. */
+  trial: boolean;
   /** Enterprise works: a key in its term or its grace. */
   enterprise: boolean;
   installationId: string;
@@ -160,7 +166,7 @@ async function readState(db: Store, clock: number): Promise<LicenseState> {
   // installation, licenses nothing: the installation is Free.
   const license = keyOf(row?.license ?? null);
   const ends = license ? Date.parse(license.expiresAt) : null;
-  const graceEnds = ends === null ? null : ends + GRACE_DAYS * DAY_MS;
+  const graceEnds = ends === null ? null : ends + (license?.trial ? 0 : GRACE_DAYS) * DAY_MS;
   let peak = row?.peak ?? 0;
   if (row && active > peak) {
     peak = active;
@@ -178,11 +184,12 @@ async function readState(db: Store, clock: number): Promise<LicenseState> {
   return {
     status,
     enterprise: status === 'valid' || status === 'grace',
+    trial: license?.trial === true,
     installationId,
     id: license?.id ?? null,
     company: license?.company ?? null,
     expiresAt: ends === null ? null : new Date(ends).toISOString(),
-    graceEndsAt: graceEnds === null ? null : new Date(graceEnds).toISOString(),
+    graceEndsAt: graceEnds === null || license?.trial ? null : new Date(graceEnds).toISOString(),
     agents: { limit: license?.agents ?? null, active, peak },
     over,
   };

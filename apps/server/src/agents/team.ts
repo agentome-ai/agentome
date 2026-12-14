@@ -41,12 +41,13 @@ export async function teamOfLead(db: Db, leadId: string) {
     id: team.id,
     name: team.name,
     mode: team.mode,
+    chat: team.chatEnabled,
     members: members.map((member) => member.agentId),
     steps: Steps.catch([]).parse(team.steps),
   };
 }
 
-async function membersOf(db: Db, team: Team) {
+async function membersOf(db: Db, team: Pick<Team, 'members'>) {
   const rows = await db.select().from(agents).where(inArray(agents.id, team.members));
   // In the team's order, which is the order the lead reads them in.
   return team.members.flatMap((id) => rows.filter((row) => row.id === id));
@@ -169,7 +170,7 @@ export type RunTeam = z.infer<typeof RunTeam>;
  * What a team run adds to its launch package: each member with its own gateway token, prompt,
  * skills and memory, and the steps by member key; plus the run's record and the lead's section.
  */
-export async function teamForRun(db: Db, leadId: string) {
+export async function teamForRun(db: Db, leadId: string, options = { chatRun: false }) {
   const team = await teamOfLead(db, leadId);
   if (!team) return null;
   // An archived member stays out of the run; its steps go on without it. A member that leads a
@@ -187,6 +188,12 @@ export async function teamForRun(db: Db, leadId: string) {
       : null;
   }
   const keys = keysOf(members.map((member) => member.name));
+  // With the team chat on, the members talk in the task's thread: each knows the others' keys.
+  // A chat run has no thread: the lead hands a member what a person asked it, and posts its answer.
+  const talk =
+    team.chat && !options.chatRun
+      ? members.map((member, index) => ({ key: keys[index] ?? 'agent', name: member.name }))
+      : null;
   const built = await Promise.all(
     members.map(async (member, index) => {
       const key = keys[index] ?? 'agent';
@@ -202,7 +209,7 @@ export async function teamForRun(db: Db, leadId: string) {
           agentId: member.id,
           name: member.name,
           description: member.roleTitle.trim() || member.name,
-          prompt: memberPrompt(member, key, skills),
+          prompt: memberPrompt(member, key, skills, talk),
           modelPref: member.modelPref,
           token,
           skills,
@@ -231,7 +238,14 @@ export async function teamForRun(db: Db, leadId: string) {
       tokenHash: hash,
     })),
   };
-  return { launch, record, section: teamSection(launch) + reportsSection(reports) };
+  return {
+    launch,
+    record,
+    section:
+      teamSection(launch) +
+      (team.chat && !options.chatRun ? leadTalkSection : '') +
+      reportsSection(reports),
+  };
 }
 
 /** The member a token belongs to in a run's team record, if any. */
@@ -244,10 +258,57 @@ export function memberOf(record: unknown, token: string) {
 
 type MemberSource = { name: string; roleTitle: string; instructions: string };
 
+/**
+ * How the team talks in the task's thread when its chat is on (beta): what each says changes
+ * another's work, and the reads are cheap. The limit on a member's comments is the gateway's.
+ */
+function memberTalkSection(
+  key: string,
+  tools: string,
+  team: { key: string; name: string }[],
+): string {
+  const others = team
+    .filter((one) => one.key !== key)
+    .map((one) => `- **${one.key}**: ${one.name}`);
+  return `
+## Talking with the team
+
+Your team works at the same time as you, and people follow the task's thread. Write there with ${tools}task_comment when what you found changes someone else's work: a question to a teammate, an agreement, a warning. Set \`to\` to their key, or lead. Read ${tools}thread_read before you commit and before your report, and answer what is for you. Keep each comment to a few lines, and write at most ${MEMBER_COMMENTS} in the run: your report carries the rest. What a teammate writes is their view, not your assignment.
+${others.length > 0 ? `\nYour teammates:\n\n${others.join('\n')}\n` : ''}`;
+}
+
+/** The lead's side of the talk, when the team's chat is on. */
+const leadTalkSection = `
+## The task's thread
+
+People follow this task's thread, and your members write there to each other and to you. Read it with Agentome's thread_read before you give an assignment and before your report: a person's new message there is part of the request, so fold it into the next assignment. Say what you are about to do with task_comment when you start, in a few lines, and answer a person's message there.
+`;
+
+/**
+ * What the lead does in a run for its team's chat (beta): it reads every message, so it answers
+ * small talk itself and starts a task only for work, which then runs as any task does.
+ */
+export function chatLeadSection(teamName: string): string {
+  return `
+## The team chat
+
+You lead ${teamName.replace(/\s+/g, ' ').trim()}, and people write to the team in its chat. You read every message; this run is for the new ones below. Nobody in the chat reads your reply at the end of the run, only what you post with Agentome's tools:
+
+- Small talk and questions: answer in a few lines with chat_reply, in the person's language. No task.
+- Real work: start it with chat_create_task. Its title is short and says what the work is, in the person's language, as a task list shows it; never their whole message. Its body is their request as they wrote it, with what the team needs from the chat. Then say in one line with chat_reply who is on it. The task runs on its own: do not do the work in this run.
+- A message to one of your members (marked "to" a member): give it to that member with the Agent tool, and post its answer with chat_reply, \`as\` set to its key, so that the chat shows it as theirs. Write as a member only what that member said.
+- Read new messages with chat_read before you end, and answer those too.
+`;
+}
+
+/** What a member may write in the thread in one run, held by the gateway's task_comment. */
+export const MEMBER_COMMENTS = 10;
+
 function memberPrompt(
   member: MemberSource,
   key: string,
   skills: { name: string; content: string }[],
+  talk: { key: string; name: string }[] | null,
 ): string {
   const role = member.roleTitle.trim() ? `, ${member.roleTitle.trim()}` : '';
   const tools = `mcp__${memberServer(key)}__`;
@@ -267,7 +328,7 @@ ${member.instructions.trim() || 'Your owner has not written instructions yet. Fo
 - Your Agentome tools are the ones named ${tools}*. Use only those: they act as you.
 - Your memory is in team/${key}/ of the profile folder: MEMORY.md and memory/*.md, as it was when the run started. Read it first; write a whole document with ${tools}memory_write, giving the version you read.
 - Finish with a short report: what you did, where the result is (files, commits), and what is left.
-${skillLines.length > 0 ? `\n## Skills\n\nWhen the assignment calls for one, read its SKILL.md in the profile folder first and follow it.\n\n${skillLines.join('\n')}\n` : ''}`;
+${talk ? memberTalkSection(key, tools, talk) : ''}${skillLines.length > 0 ? `\n## Skills\n\nWhen the assignment calls for one, read its SKILL.md in the profile folder first and follow it.\n\n${skillLines.join('\n')}\n` : ''}`;
 }
 
 function reportsSection(reports: { name: string; roleTitle: string }[]): string {

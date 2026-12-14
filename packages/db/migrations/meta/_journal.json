@@ -92,6 +92,34 @@
       "when": 1795608069828,
       "tag": "0012_skill_files",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796739144119,
+      "tag": "0013_network_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797258883110,
+      "tag": "0014_team_chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797259008228,
+      "tag": "0015_user_locale",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797259921059,
+      "tag": "0016_jira_authorizations",
+      "breakpoints": true
     }
   ]
 }

@@ -25,6 +25,8 @@ const statusByCode = {
   method_not_allowed: 405,
   agent_archived: 409,
   budget_reached: 409,
+  // The team's chat (beta) is off: someone turns it on on the team's page.
+  chat_off: 409,
   connection_exists: 409,
   connection_unauthorized: 400,
   connection_unreachable: 502,

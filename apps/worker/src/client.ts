@@ -217,6 +217,7 @@ export function seatClient({ serverUrl, token }: Pick<Connection, 'serverUrl' | 
       engines?: readonly string[],
       build?: string,
       signedOut: readonly string[] = [],
+      plans: readonly string[] = [],
     ): Promise<{
       launch?: LaunchPackage;
       idleMinutes?: number;
@@ -230,10 +231,13 @@ export function seatClient({ serverUrl, token }: Pick<Connection, 'serverUrl' | 
       const worker = build ? `&worker=${build}` : '';
       // The engines that are here but not signed in: the server hands out no run of theirs.
       const out = signedOut.length ? `&signedOut=${encodeURIComponent(signedOut.join(','))}` : '';
+      // And the plan each signed-in one names, for its owner's page: `claude-code:max`.
+      // Always sent, empty too: a plan that is gone is gone from the page.
+      const named = `&plans=${encodeURIComponent(plans.join(','))}`;
       // Which system this is: a Windows computer gets runs only once an admin allows it to run
       // the agent's commands without a sandbox.
       const platform = `&platform=${encodeURIComponent(process.platform)}`;
-      const url = `${serverUrl}/api/seats/claim?wait=25${also}${worker}${out}${platform}`;
+      const url = `${serverUrl}/api/seats/claim?wait=25${also}${worker}${out}${named}${platform}`;
       const answer = await call(url, 'GET', { token, signal, timeoutMs: CLAIM_TIMEOUT_MS });
       const idle = Number(answer.headers.get('x-agentome-idle-minutes'));
       const idleMinutes = Number.isInteger(idle) && idle >= 1 ? idle : undefined;
@@ -293,18 +297,48 @@ export function seatClient({ serverUrl, token }: Pick<Connection, 'serverUrl' | 
      * folder for the repository: `folders/<agent>/<repository>` of the seat volume. The services
      * on Kubernetes start with it, so it may take minutes.
      */
-    async startContainer(id: string, folder: string | undefined, signal?: AbortSignal) {
+    async startContainer(
+      id: string,
+      folder: string | undefined,
+      signal?: AbortSignal,
+      /** The repository's folder in the agent's own volume, which the run's containers mount. */
+      agentFolder?: string,
+    ) {
       const answer = await call(
         `${serverUrl}/api/runs/${encodeURIComponent(id)}/container`,
         'PUT',
         {
           token,
-          body: folder === undefined ? {} : { folder },
+          body: {
+            ...(folder !== undefined && { folder }),
+            ...(agentFolder !== undefined && { agentFolder }),
+          },
           timeoutMs: 16 * 60_000,
           signal,
         },
       );
       return runContainersOf(answer.body);
+    },
+    /**
+     * The container of the run's folder steps, alone: its agent's volume and the git proxy's
+     * password. The server names the agent, by the run.
+     */
+    async startFolder(id: string, signal?: AbortSignal): Promise<RunServer> {
+      const answer = await call(
+        `${serverUrl}/api/runs/${encodeURIComponent(id)}/folder-step`,
+        'PUT',
+        { token, body: {}, timeoutMs: 5 * 60_000, signal },
+      );
+      const at = (answer.body as { sandbox?: RunServer } | undefined)?.sandbox;
+      if (!at || typeof at.host !== 'string' || typeof at.port !== 'number' || !at.key) {
+        throw new Error('The server named no container for the folder');
+      }
+      return { host: at.host, port: at.port, key: at.key };
+    },
+    async endFolder(id: string) {
+      await call(`${serverUrl}/api/runs/${encodeURIComponent(id)}/folder-step`, 'DELETE', {
+        token,
+      });
     },
     /** Deletes the run's container, with whatever still runs in it. */
     async endContainer(id: string) {

@@ -91,6 +91,8 @@ export async function startFakeServer(
      * the launcher's would in its own container.
      */
     placeHome?: string;
+    /** A server seat's server, which takes a server run's reports by the seat's token alone. */
+    serverSeat?: boolean;
   } = {},
 ): Promise<FakeServer> {
   const listening = new Map<string, { close: () => void }[]>();
@@ -195,11 +197,12 @@ export async function startFakeServer(
     }
 
     const route = /^\/api\/runs\/([^/]+)\/(events|heartbeat|finish)$/.exec(url.pathname);
-    // A place reports its runs by its seat's token; anything else by the run's.
+    // A place and a server seat report their runs by the seat's token; a computer by the run's.
+    const bySeat = options.placeHome || options.serverSeat;
     const run =
-      options.placeHome && bearer(request) === server.seatToken
+      bearer(request) === server.seatToken
         ? server.runs.get(route?.[1] ?? '')
-        : options.placeHome
+        : bySeat
           ? undefined
           : byToken.get(bearer(request) ?? '');
     if (request.method !== 'POST' || route === null)

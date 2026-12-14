@@ -172,6 +172,9 @@ const Env = z.object({
   // What each person's place on Docker may hold on disk, in GB: past it the place sleeps until
   // its person empties an agent's folders. A cluster's claims have their own size.
   AGENTOME_PLACE_DISK_GB: Limit(20),
+  // What each agent's own volume may hold, in GB: past it, its repositories the run does
+  // not use go first, oldest first. Docker only; the launcher, the seat and its guard read it.
+  AGENTOME_AGENT_DISK_GB: Limit(20),
   // How many places the server may have: anyone who can sign in can make one.
   AGENTOME_PLACES_MAX: Limit(50),
   // The registries a project's services may come from, comma-separated (docker.io, ghcr.io…):
@@ -263,6 +266,7 @@ const LauncherEnv = Env.pick({
   AGENTOME_PLACE_IMAGE: true,
   AGENTOME_PLACE_RUNTIME: true,
   AGENTOME_PLACE_DOCKER_RUNTIME: true,
+  AGENTOME_AGENT_DISK_GB: true,
   AGENTOME_BUILD_VERSION: true,
 });
 
@@ -279,8 +283,10 @@ export function loadLauncherConfig(env: Record<string, string | undefined>) {
   // is derived from it here. Otherwise the places' key alone, which the app writes at its start.
   const runtime = values.AGENTOME_PLACE_RUNTIME;
   const dockerRuntime = values.AGENTOME_PLACE_DOCKER_RUNTIME;
+  const agentDiskGb = values.AGENTOME_AGENT_DISK_GB;
   if (values.AGENTOME_SECRET_KEY !== undefined) {
-    return { placesKey: placesKey(values.AGENTOME_SECRET_KEY), image, runtime, dockerRuntime };
+    const key = placesKey(values.AGENTOME_SECRET_KEY);
+    return { placesKey: key, image, runtime, dockerRuntime, agentDiskGb };
   }
   const keyFile = values.AGENTOME_PLACES_KEY_FILE ?? placesKeyFile(dataDir);
   if (!existsSync(keyFile)) {
@@ -291,6 +297,7 @@ export function loadLauncherConfig(env: Record<string, string | undefined>) {
     image,
     runtime,
     dockerRuntime,
+    agentDiskGb,
   };
 }
 

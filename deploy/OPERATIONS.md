@@ -803,6 +803,13 @@ with `:port` when not 443, such as the company's GitLab, Jira and package mirror
 name (`postgres`), a whole top-level domain (`*.com`), `localhost`, loopback and link-local
 addresses are refused. Node's own `fetch` uses the proxy too (`NODE_USE_ENV_PROXY=1` in a place).
 
+A project's **Network mode** adds to its hosts: **Closed** (the default) nothing; **Development**
+PyPI, npm, GitHub, GitHub Container Registry and Docker Hub; **Open** any host on any port, over
+HTTPS or plain HTTP (the proxy's TLS check stays, so no ssh or `git://`). Both
+reach public addresses only: a host inside the company network still needs its exact name in the
+list. An admin changes it in the browser (`networkMode` on the same `PATCH`); running runs get it
+within the proxy's 15 seconds.
+
 What the proxy cannot stop: a run that reaches a vendor's API with a key of its own can upload
 what it read there, since the proxy does not decrypt TLS. An agent's tool policies (ask before
 what writes outside) and the vendors' own organisation controls are what limit it.
@@ -897,7 +904,7 @@ a project's services, from its devcontainer, are the way to its databases there.
 ## Agents on the server
 
 Most people's agents run on their own computers under their subscription. An agent set to work on
-the server (Engine & model → Where it works) runs on the server seat instead, on a model
+the server (Model → Runs on → API key or LiteLLM) runs on the server seat instead, on a model
 connection from Admin → Models. The connection's key never leaves the server: the seat calls the
 model through the server's relay at `/model`, with the run's own token, and the server puts the key
 on each call and passes it on. The token stops working when the run ends. When the agent names
@@ -917,8 +924,8 @@ count, not by what its seat reports. Keep the provider's spending limit on the k
    docker compose --profile server-seat up -d
    ```
 
-3. Set an agent to the server, with the connection and a model from it: a Claude model for
-   Claude Code, another for Codex.
+3. Set an agent to the server, with the connection and a model from it: any model of a gateway,
+   for Claude Code or Codex; on Anthropic's or OpenAI's own API, its own models for its engine.
 
 Codex on a computer: install it (`npm install -g @openai/codex`, 0.163.0 or later) and sign in
 with `codex login`, under the person's ChatGPT subscription; the worker finds `codex` on its
@@ -943,18 +950,73 @@ that reaches it there too (`networks:`). Without either the seat does not start 
 so.
 
 The seat takes one run and exits, and compose starts it again clean: its file system is
-read-only but for its connection and npm's cache (`agentome-seat`), and the run and Claude Code,
-which live in memory. Every start checks the cache against the image's checksums, so a run
-cannot leave a changed CLI for the next one. It has no Linux capabilities and cannot gain any, and
-at most 8 GB of memory (its in-memory folders count), 1024 processes and 2 CPUs. It is on
-a network of its own with no way out: it reaches the app, and through the egress proxy only what
-the run's token opens there (Agentome, whose model relay holds the key; the hosts an admin
-allows on the run's project), not the database and not the rest of the internet. The proxy logs
-each host it refused in Admin → Logs. Its agents have no
-shell unless an admin allowed one: with a shell an agent could read the seat's own token and the
-run's, which reach the model and the agent's tools until the run ends, never the connection's key. In production, run the seat on a machine of its own, pointed at your
-Agentome's address instead of `http://app:3000`. For more seats at once, start more:
+read-only but for its volume (`agentome-seat`): its connection, npm's cache, Claude Code and the
+run's folders. Every start checks Claude Code against the image's checksums, so a run cannot
+leave a changed CLI for the next one. It has no Linux capabilities and cannot gain any, and at
+most 8 GB of memory, 1024 processes and 2 CPUs. It is on a network of its own with no way out: it
+reaches the app, and through the egress proxy only what the run's token opens there (Agentome,
+whose model relay holds the key; the hosts an admin allows on the run's project), not the
+database and not the rest of the internet. The proxy logs each host it refused in Admin → Logs.
+
+### The seat's runs in containers of their own
+
+The seat's connection holds a token that takes the server agents of everyone, so no agent runs
+beside it. Each run's CLI and the agent's commands run in two containers of the run's own, as in a
+person's place: the CLI's container, and a sandbox where every command the agent runs goes (its
+`bash` and `git` pass them there). The seat makes them through its own docker guard, the
+`seat-guard` service, the only one with Docker's socket in the `server-seat` profile. The guard
+lets the seat make, start, read and delete these two containers and nothing else: of the seat's
+image, as the node user, read-only, without capabilities, with 8 GB, 1024 processes and 2 CPUs at
+most, on the seat's network and asking no DNS, and mounting only the run's own folders and the CLI
+(read-only) of the seat's volume, never the volume whole, where the connection is. The CLI's
+container holds the run's token, which the model relay and the agent's tools take until the run
+ends, and never the connection's key or the seat's token. The seat reports the run by its own
+token, so the agent cannot write the run's transcript or end it. When the seat starts its next run,
+the guard deletes what the last one left.
+
+The containers run under gVisor, as places do, where Docker has it: install it on the seat's host
+(see Places on the server, gVisor), as `runsc` or any name Docker runs runsc with. Where Docker has
+no gVisor they run under `runc`: still apart from the seat and its token, but on the host's
+kernel, so an agent's command that breaks out of its container reaches the host. Each such run
+says so in its transcript (`weaker_isolation`), and the guard logs it. `AGENTOME_SEAT_RUNTIME` in
+`.env` names the runtime instead: gVisor's under that name, which must then be there or the seat's
+runs fail and say why, or `runc`.
+
+An agent's shell on the server seat is an admin's to allow (Engine & model). Without the guard
+(`AGENTOME_SEAT_GUARD` unset, as in a `compose.local.yaml` written for an older release) an agent with a
+shell does not run on the seat: its run fails with `sandbox_unavailable`, and an agent without one
+runs beside the seat as before. Its file tools are kept out of the seat's connection by the CLI's
+own rules.
+
+In production, run the seat on a machine of its own, pointed at your Agentome's address instead of
+`http://app:3000`, with its guard beside it on that machine: the guard finds the seat's image,
+volume and network by its own compose project. Each run takes up to 8 GB in each of its two
+containers besides the seat's own, so give the machine room for three times the seat's memory per
+seat. For more seats at once, start more:
 `docker compose --profile server-seat up -d --scale seat=3`, each connected with a code.
+
+### Each agent's own volume
+
+On Docker, an agent keeps its working folders (its clone of each repository, with what git
+ignores) in a volume of its own, `agentome-agent-<agent id>` in a person's place and
+`agentome-seat-agent-<agent id>` on the server seat. The volume holds those folders and
+nothing else: no token, no sign-in, no key. Each run mounts only its repository's folder of it, in
+its two containers, which are deleted at the run's end, as before. Readying the folder before the run and reading its commits after it happen in
+a short container of their own with the volume and the git proxy's password, so nothing the agent
+started outlives its run.
+
+- An agent given to someone else keeps its files, what git ignores included (such as `.env`
+  files); a copy of an agent starts with an empty volume.
+- **Start fresh** on an agent's folders deletes its volume; the next run makes it anew.
+- `AGENTOME_AGENT_DISK_GB` (default 20) bounds a volume: repositories the run does not use go,
+  oldest first, until it fits. Agents' folders no longer count against `AGENTOME_PLACE_DISK_GB`.
+- One run of an agent at a time: a second waits for the first, on any seat or place.
+- A volume lives on the Docker host that made it. A seat on a machine of its own keeps its agents'
+  volumes there.
+- `docker volume ls -f label=ai.agentome.agent` lists them; `docker system df -v` shows their
+  size.
+
+On Kubernetes, the folders stay on the place's volume, as before.
 
 ## MCP servers that sign in with OAuth
 
@@ -1163,7 +1225,7 @@ volume, then the server starts again:
 ```sh
 kubectl -n agentome scale deploy/agentome --replicas=0
 kubectl -n agentome run agentome-restore --rm -i --restart=Never \
-  --image=docker.io/agentome/agentome:0.4.9 --override-type=strategic --overrides='
+  --image=docker.io/agentome/agentome:0.5.0 --override-type=strategic --overrides='
 {"spec": {"securityContext": {"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000,
     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
   "containers": [{"name": "agentome-restore", "envFrom": [{"secretRef": {"name": "agentome"}}],

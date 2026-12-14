@@ -1,42 +1,44 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { api, asApiError } from '../api';
+import { type Key, t } from '../i18n';
 import { Button } from '../ui/button';
 import { Field, FormError, PasswordInput } from '../ui/field';
 import { Input } from '../ui/input';
 import { AuthPage, looksLikeEmail, useFocusFirstError } from './auth-page';
 
 // better-auth's messages are terse; these say what to do next.
-const signInErrors: Record<string, string> = {
-  invalid_email_or_password: 'The email or password is wrong. Check both, then try again.',
-  rate_limited: 'Too many attempts. Wait 10 seconds, then try again.',
+const signInErrors: Record<string, Key> = {
+  invalid_email_or_password: 'auth.error.wrongPassword',
+  rate_limited: 'auth.error.rateLimited',
 };
 
 // The second step's: a wrong code, a sign-in that waited too long, too many wrong codes.
-const codeErrors: Record<string, string> = {
-  invalid_code: 'That code is wrong or has expired. Enter the one your app shows now.',
-  invalid_backup_code: 'That backup code is wrong or was used already.',
-  rate_limited: 'Too many attempts. Wait 10 seconds, then try again.',
-  account_temporarily_locked: 'Too many wrong codes. Wait 15 minutes, then sign in again.',
+const codeErrors: Record<string, Key> = {
+  invalid_code: 'auth.error.code',
+  invalid_backup_code: 'auth.error.backupCode',
+  rate_limited: 'auth.error.rateLimited',
+  account_temporarily_locked: 'auth.error.locked',
 };
 // After these the sign-in itself is over, and the password comes first again.
-const signInAgain: Record<string, string> = {
-  invalid_two_factor_cookie: 'This sign-in waited too long. Sign in again.',
-  too_many_attempts_request_new_code: 'Too many wrong codes for this sign-in. Sign in again.',
+const signInAgain: Record<string, Key> = {
+  invalid_two_factor_cookie: 'auth.error.waitedTooLong',
+  too_many_attempts_request_new_code: 'auth.error.tooManyCodes',
 };
 
 // What Keycloak's sign-in comes back with, in ?error=.
-const keycloakErrors: Record<string, string> = {
-  account_disabled: 'This account is disabled. Ask an admin to enable it.',
-  access_denied: 'Keycloak did not let you in. Ask your Keycloak admin for access.',
-  not_in_group:
-    'Your Keycloak account is in no group that may use Agentome. Ask your Keycloak admin for access.',
-  account_not_linked:
-    'An account with your email exists, but its address was never confirmed. Sign in with your password, or ask an admin.',
+const keycloakErrors: Record<string, Key> = {
+  account_disabled: 'auth.keycloak.disabled',
+  access_denied: 'auth.keycloak.denied',
+  not_in_group: 'auth.keycloak.noGroup',
+  account_not_linked: 'auth.keycloak.notLinked',
 };
-const keycloakError = (code: string) =>
-  keycloakErrors[code.toLowerCase()] ??
-  `Signing in with Keycloak didn't work (${code}). Try again, or sign in with your password.`;
+const keycloakError = (code: string) => {
+  const known = keycloakErrors[code.toLowerCase()];
+  return known ? t(known) : t('auth.keycloak.failed', { code });
+};
+
+const translated = (key: Key | undefined) => (key ? t(key) : undefined);
 
 // Only a path on this site: an address from the query string must not send anyone away.
 const safeNext = (next: string | null) =>
@@ -94,8 +96,8 @@ export function LoginPage() {
     const email = String(form.get('email')).trim();
     const password = String(form.get('password'));
     const invalid = {
-      email: looksLikeEmail(email) ? undefined : 'Enter an email address like ann@example.com.',
-      password: password ? undefined : 'Enter your password.',
+      email: looksLikeEmail(email) ? undefined : t('auth.field.emailInvalid'),
+      password: password ? undefined : t('auth.field.passwordMissing'),
     };
     setErrors(invalid);
     setFormError(undefined);
@@ -114,7 +116,7 @@ export function LoginPage() {
     } catch (caught) {
       const error = asApiError(caught);
       if (error.code === 'setup_required') return navigate('/setup', { replace: true });
-      setFormError(signInErrors[error.code] ?? error.message);
+      setFormError(translated(signInErrors[error.code]) ?? error.message);
       setPending(false);
     }
   }
@@ -122,7 +124,9 @@ export function LoginPage() {
   async function submitCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get('code')).trim();
-    if (!code) return setCodeError(backup ? 'Enter a backup code.' : 'Enter the code.');
+    if (!code) {
+      return setCodeError(t(backup ? 'auth.code.missingBackup' : 'auth.code.missing'));
+    }
     setPending(true);
     setCodeError(undefined);
     try {
@@ -133,12 +137,12 @@ export function LoginPage() {
       navigate(safeNext(params.get('next')), { replace: true });
     } catch (caught) {
       const error = asApiError(caught);
-      const over = signInAgain[error.code];
+      const over = translated(signInAgain[error.code]);
       if (over) {
         setChallenge(false);
         setFormError(over);
       } else {
-        setCodeError(codeErrors[error.code] ?? error.message);
+        setCodeError(translated(codeErrors[error.code]) ?? error.message);
       }
       setPending(false);
     }
@@ -147,15 +151,11 @@ export function LoginPage() {
   if (challenge) {
     return (
       <AuthPage
-        title="Enter your code"
-        description={
-          backup
-            ? 'Enter one of the backup codes you saved. Each works once.'
-            : 'Open your authenticator app and enter the code it shows for Agentome.'
-        }
+        title={t('auth.code.title')}
+        description={t(backup ? 'auth.code.backupHint' : 'auth.code.appHint')}
       >
         <form noValidate onSubmit={submitCode} className="grid gap-4">
-          <Field label={backup ? 'Backup code' : 'Code'} error={codeError}>
+          <Field label={t(backup ? 'auth.code.backupLabel' : 'auth.code.label')} error={codeError}>
             {(control) => (
               <Input
                 {...control}
@@ -168,7 +168,7 @@ export function LoginPage() {
             )}
           </Field>
           <Button type="submit" variant="primary" disabled={pending} className="mt-2 w-full">
-            {pending ? 'Checking…' : 'Sign in'}
+            {t(pending ? 'auth.checking' : 'auth.signIn')}
           </Button>
         </form>
         <div className="mt-6 flex flex-wrap justify-between gap-2">
@@ -179,10 +179,10 @@ export function LoginPage() {
               setCodeError(undefined);
             }}
           >
-            {backup ? 'Use the app instead' : 'Use a backup code'}
+            {t(backup ? 'auth.code.useApp' : 'auth.code.useBackup')}
           </Button>
           <Button variant="quiet" onClick={() => setChallenge(false)}>
-            Back
+            {t('auth.back')}
           </Button>
         </div>
       </AuthPage>
@@ -190,7 +190,7 @@ export function LoginPage() {
   }
 
   return (
-    <AuthPage title="Sign in to Agentome">
+    <AuthPage title={t('auth.signIn.title')}>
       {keycloak && (
         <>
           <Button
@@ -199,19 +199,18 @@ export function LoginPage() {
             disabled={pending}
             onClick={() => void withKeycloak()}
           >
-            Sign in with Keycloak
+            {t('auth.signIn.keycloak')}
           </Button>
           {password && (
             <p className="my-5 flex items-center gap-3 text-small text-ink-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
-              or with a password
+              {t('auth.signIn.orPassword')}
             </p>
           )}
         </>
       )}
       {!password && !keycloak && (
         <p role="status" className="text-ink-2">
-          This Agentome signs people in through Keycloak only, and its license does not cover
-          Keycloak now. Whoever runs it can turn password sign-in back on.
+          {t('auth.signIn.keycloakOnly')}
         </p>
       )}
       {!password && formError && (
@@ -222,36 +221,30 @@ export function LoginPage() {
       {/* Back from the page that set a new password, which signed the person out everywhere. */}
       {params.get('reset') === 'done' && (
         <p role="status" className="mb-5 text-ink-2">
-          Your password is changed. Sign in with the new one.
+          {t('auth.signIn.passwordChanged')}
         </p>
       )}
       {password && (
         <form ref={formRef} noValidate onSubmit={submit} className="grid gap-4">
-          <Field label="Email" error={errors.email}>
+          <Field label={t('auth.field.email')} error={errors.email}>
             {(control) => <Input {...control} name="email" type="email" autoComplete="email" />}
           </Field>
-          <Field label="Password" error={errors.password}>
+          <Field label={t('auth.field.password')} error={errors.password}>
             {(control) => (
               <PasswordInput {...control} name="password" autoComplete="current-password" />
             )}
           </Field>
           {formError && <FormError>{formError}</FormError>}
           <Button type="submit" variant="primary" disabled={pending} className="mt-2 w-full">
-            {pending ? 'Signing in…' : 'Sign in'}
+            {t(pending ? 'auth.signingIn' : 'auth.signIn')}
           </Button>
         </form>
       )}
       <p className="mt-6 text-ink-2">
-        {keycloak
-          ? 'No account yet? Sign in with Keycloak: it makes one if you have access.'
-          : 'No account yet? Ask an admin for an invitation.'}
+        {t(keycloak ? 'auth.signIn.noAccountKeycloak' : 'auth.signIn.noAccount')}
       </p>
       {/* No mail leaves the server, so the way back is a link from the person who runs it. */}
-      {password && (
-        <p className="mt-2 text-ink-3">
-          Forgot your password? Whoever runs your Agentome can give you a link for a new one.
-        </p>
-      )}
+      {password && <p className="mt-2 text-ink-3">{t('auth.signIn.forgot')}</p>}
     </AuthPage>
   );
 }

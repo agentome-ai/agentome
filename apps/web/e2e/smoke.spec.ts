@@ -15,10 +15,17 @@ test.beforeEach(({ page }) => mockApi(page));
 
 const pages = [
   '/',
+  '/teams',
+  '/teams?agent=a2',
+  '/teams?agent=a1&task=k1',
+  '/teams/chart',
+  '/dashboard',
   '/approvals',
   '/agents',
   '/agents/a1',
   '/tasks',
+  '/tasks?group=agent',
+  '/tasks?task=k1',
   '/tasks/k1',
   '/admin/people',
   '/admin/computers',
@@ -144,13 +151,92 @@ test('a report the transcript does not end with wraps, and its code scrolls in t
 
 test('⌘K opens the palette from the keyboard and goes to a page', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Teams' })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
   await expect(page.getByRole('dialog', { name: 'Go to a page' })).toBeVisible();
   await page.keyboard.type('appro');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/approvals$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Approvals' })).toBeVisible();
+});
+
+test('⌘K finds a task by its title and opens it beside the list', async ({ page }) => {
+  await page.goto('/tasks');
+  // The shortcut is the app's once it has loaded, as in the test above.
+  await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByRole('dialog', { name: 'Go to a page' });
+  await expect(palette).toBeVisible();
+  await page.keyboard.type('readme');
+  await palette.getByRole('option', { name: /Add a README to the test repository/ }).click();
+  await expect(page).toHaveURL(/\/tasks\?task=k1$/);
+  await expect(
+    page
+      .getByRole('complementary', { name: 'Task' })
+      .getByRole('heading', { level: 2, name: 'Add a README to the test repository' }),
+  ).toBeVisible();
+});
+
+test('team chat: a conversation with the lead and its agents, @, and Enter sends', async ({
+  page,
+}) => {
+  let sent: unknown;
+  await page.route('**/api/teams/t1/chat', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    sent = route.request().postDataJSON();
+    const { body, to } = sent as { body: string; to?: string };
+    return route.fulfill({
+      status: 201,
+      json: {
+        message: {
+          id: 'm-chat9',
+          kind: 'chat',
+          author: { kind: 'person', id: 'u1', name: 'Ann Admin' },
+          to: to ? { id: to, name: 'Checkout QA' } : null,
+          body,
+          createdAt: new Date().toISOString(),
+          task: null,
+          delivery: 'waiting',
+        },
+      },
+    });
+  });
+  await page.goto('/chat/t1');
+  await expect(page.getByRole('heading', { level: 1, name: 'Refunds delivery' })).toBeVisible();
+  const log = page.getByRole('log', { name: 'Messages in Refunds delivery' });
+  // Who wrote, to whom, and the task it is about; who is typing now.
+  await expect(log).toContainText('Should the eighth failure stop retrying');
+  await expect(log.getByRole('link', { name: 'Task: Refund webhooks retry' })).toBeVisible();
+  await expect(page.getByText('Payments backend is typing…')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: /Refund/ })).toHaveCount(0);
+  const field = page.getByRole('textbox', { name: 'Message Refunds delivery' });
+  // @ opens the team's agents; Enter picks one.
+  await field.fill('');
+  await field.pressSequentially('@che');
+  const list = page.getByRole('listbox', { name: 'Agents of the team' });
+  await expect(list.getByRole('option')).toHaveCount(1);
+  await field.press('Enter');
+  await expect(page.getByRole('button', { name: 'Remove Checkout QA' })).toBeVisible();
+  await field.pressSequentially('add a test for the log, please.');
+  await field.press('Enter');
+  await expect
+    .poll(() => sent)
+    .toEqual({ body: '@Checkout QA add a test for the log, please.', to: 'a2' });
+  await expect(field).toHaveValue('');
+});
+
+test('Tasks: grouped by where they stand, searched and filtered from the address', async ({
+  page,
+}) => {
+  await page.goto('/tasks');
+  await expect(page.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
+  const search = page.getByRole('searchbox', { name: 'Search tasks' });
+  await search.fill('checkout');
+  await expect(page).toHaveURL(/q=checkout/);
+  await expect(page.getByRole('link', { name: 'Fix the flaky checkout total test' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Document the payouts API' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page.getByRole('link', { name: 'Document the payouts API' })).toBeVisible();
 });
 
 test('approvals: the queue in words, Approve, then nothing waiting', async ({ page }) => {
@@ -168,7 +254,8 @@ test('approvals: the queue in words, Approve, then nothing waiting', async ({ pa
   });
   await page.goto('/approvals');
   const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
-  await expect(sidebar.getByRole('link', { name: /Approvals/ })).toContainText('3');
+  // What waits on the person is counted on Approvals.
+  await expect(sidebar.getByRole('link', { name: /^Approvals/ })).toContainText('3');
   // An inbox: the requests on the left, the one picked on the right.
   const queue = page.getByRole('list', { name: 'Waiting for you' });
   const first = queue.getByRole('listitem').filter({
@@ -201,7 +288,7 @@ test('approvals: the queue in words, Approve, then nothing waiting', async ({ pa
   await expect(request.getByRole('button', { name: 'More ways to approve' })).toHaveCount(0);
   await request.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Nothing is waiting for you' })).toBeVisible();
-  await expect(sidebar.getByRole('link', { name: /Approvals/ })).not.toContainText(/\d/);
+  await expect(sidebar.getByRole('link', { name: /^Approvals/ })).not.toContainText(/\d/);
   expect(decided).toEqual(['approve tc1', 'deny tc2', 'approve tc3']);
 });
 
@@ -248,3 +335,40 @@ for (const path of ['/teams/t1', '/projects/p1', '/tasks/k1', '/agents/a1']) {
     expect(overflow).toBe(0);
   });
 }
+
+test("an agent's working folders in its owner's place are on its page, not in Admin", async ({
+  page,
+}) => {
+  const place = {
+    available: true,
+    computers: true,
+    awayAllowed: true,
+    place: {
+      seatId: 's-place',
+      state: 'awake',
+      signedOut: [],
+      lastSeenAt: null,
+      worksWhileAway: false,
+      agents: [{ id: 'a1', name: 'Backend developer' }],
+      disk: null,
+    },
+  };
+  const fresh: string[] = [];
+  await mockApi(page, { ...api, 'GET /api/me/place': place });
+  await page.route('**/api/me/place/folders/*', (route) => {
+    fresh.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
+    return route.fulfill({ json: place });
+  });
+  await page.goto('/agents/a1');
+  await page.getByRole('button', { name: 'Start fresh' }).click();
+  const dialog = page.getByRole('dialog', { name: /folders fresh\?$/ });
+  await dialog.getByRole('button', { name: 'Start fresh' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'clones the repository again' }),
+  ).toBeVisible();
+  expect(fresh).toEqual(['DELETE /api/me/place/folders/a1']);
+
+  await page.goto('/admin/computers');
+  await expect(page.getByRole('heading', { name: 'Your place on the server' })).toBeVisible();
+  await expect(page.getByText('Working folders')).toHaveCount(0);
+});

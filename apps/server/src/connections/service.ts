@@ -5,12 +5,14 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   or,
   projectAgents,
   projectConnections,
   projects,
   sql,
+  tasks,
 } from '@agentome/db';
 import { CodeHostKind, type ConnectionKind } from '@agentome/shared';
 import { z } from 'zod';
@@ -18,6 +20,7 @@ import { CodeHostError, codeHostFor } from '../code-host/index.js';
 import { projectIntake } from '../tasks/service.js';
 import { AppError, postgresCode } from '../errors.js';
 import { probeJira, projectFilter } from '../jira/client.js';
+import { forgetSignIns, jiraConnectionOf, signInOf } from '../jira/oauth.js';
 import { decryptSecret, encryptSecret, newWebhookSecret } from './crypto.js';
 
 // A project's connections to its code hosts: what the gateway, the git proxy and the
@@ -75,6 +78,10 @@ export const ConnectionConfig = z.discriminatedUnion('kind', [
     inReview: Status,
     done: Status,
     timeZone: z.string().max(100).optional(),
+    // A personal access token, or each agent owner's OAuth 2.0 sign-in through an incoming
+    // application link whose client id this is; its secret is then the token.
+    auth: z.enum(['token', 'oauth']).default('token'),
+    clientId: z.string().trim().min(1).max(200).optional(),
   }),
 ]);
 export type ConnectionConfig = z.infer<typeof ConnectionConfig>;
@@ -119,7 +126,10 @@ function storedConfig(config: ConnectionConfig): Record<string, string> {
 /** The shape the API answers with: everything but the secrets. */
 type Named = { id: string; name: string };
 
-export function toConnection(row: Row, project: Named, agent: Named | null) {
+/** Who signs in to Jira for an OAuth connection, and whether they have; null for a token. */
+type SignIn = { user: Named; signedIn: boolean } | null;
+
+export function toConnection(row: Row, project: Named, agent: Named | null, signIn: SignIn = null) {
   return {
     id: row.id,
     project,
@@ -135,6 +145,7 @@ export function toConnection(row: Row, project: Named, agent: Named | null) {
     // Jira's poll: when the last good one started, and why the last one failed.
     syncedAt: row.config.syncedAt ?? null,
     syncError: row.config.syncError ?? null,
+    signIn,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -152,16 +163,18 @@ const withProject = (db: Db) =>
     .innerJoin(projects, eq(projects.id, projectConnections.projectId))
     .leftJoin(agents, eq(agents.id, projectConnections.agentId));
 
-const viewOf = (found: Awaited<ReturnType<ReturnType<typeof withProject>['execute']>>[number]) =>
-  toConnection(
-    found.row,
-    found.project,
-    found.agentId && found.agentName ? { id: found.agentId, name: found.agentName } : null,
-  );
+async function viewOf(
+  db: Db,
+  found: Awaited<ReturnType<ReturnType<typeof withProject>['execute']>>[number],
+) {
+  const agent =
+    found.agentId && found.agentName ? { id: found.agentId, name: found.agentName } : null;
+  return toConnection(found.row, found.project, agent, await signInOf(db, found.row));
+}
 
 export async function listConnections(db: Db): Promise<ConnectionView[]> {
   const rows = await withProject(db).orderBy(desc(projectConnections.createdAt));
-  return rows.map(viewOf);
+  return Promise.all(rows.map((found) => viewOf(db, found)));
 }
 
 async function rowFor(db: Db, id: string) {
@@ -171,7 +184,7 @@ async function rowFor(db: Db, id: string) {
 }
 
 export async function connectionView(db: Db, id: string): Promise<ConnectionView> {
-  return viewOf(await rowFor(db, id));
+  return viewOf(db, await rowFor(db, id));
 }
 
 /**
@@ -210,12 +223,24 @@ function taken(error: unknown): never {
   throw error;
 }
 
+/** An OAuth connection names its link's client: the token is that client's secret. */
+function assertClient(config: ConnectionConfig) {
+  if (config.kind === 'jira' && config.auth === 'oauth' && !config.clientId) {
+    throw new AppError('validation_failed', "Enter the client ID of Jira's application link");
+  }
+}
+
+/** What the sign-ins of a Jira connection were made for: its address and its link's client. */
+const signInPlace = (config: Record<string, string>) =>
+  [config.baseUrl, config.auth ?? 'token', config.clientId ?? ''].join(' ');
+
 export async function createConnection(
   db: Db,
   key: Buffer,
   userId: string,
   input: { projectId: string; agentId?: string; config: ConnectionConfig; token: string },
 ): Promise<ConnectionView> {
+  assertClient(input.config);
   const place = placeOf(input.config);
   // Without an agent, a Jira connection's issues go to the project's team.
   if (
@@ -265,6 +290,7 @@ export async function updateConnection(
     if (changes.config.kind !== current.row.kind) {
       throw new AppError('bad_request', 'A connection keeps its kind; create another instead');
     }
+    assertClient(changes.config);
     const { host, namespace } = placeOf(changes.config);
     const config = storedConfig(changes.config);
     // The stored token goes only to the host it was entered for: a new address takes it anew.
@@ -276,12 +302,28 @@ export async function updateConnection(
         'Enter the token again for the new address: a saved token goes only where it was entered for',
       );
     }
+    // A token is no client secret, nor the other way round, and a secret is its link's alone.
+    const switched =
+      (config.auth ?? 'token') !== (current.row.config.auth ?? 'token') ||
+      (config.clientId ?? '') !== (current.row.config.clientId ?? '');
+    if (switched && changes.token === undefined) {
+      throw new AppError(
+        'validation_failed',
+        config.auth === 'oauth'
+          ? 'Enter the client secret of the application link'
+          : 'Enter a personal access token',
+      );
+    }
     Object.assign(set, { config, host, namespace });
   }
   if (changes.token !== undefined) {
     set.tokenCiphertext = encryptSecret(key, changes.token);
-    set.accountLogin = null;
-    set.lastTestedAt = null;
+    // A new client secret leaves the sign-ins, and the account they are, as they were.
+    const secret = current.row.config.auth === 'oauth' && !changes.config;
+    if (!secret) {
+      set.accountLogin = null;
+      set.lastTestedAt = null;
+    }
   }
   if (Object.keys(set).length > 0) {
     try {
@@ -289,6 +331,30 @@ export async function updateConnection(
     } catch (error) {
       taken(error);
     }
+  }
+  if (set.config && signInPlace(set.config) !== signInPlace(current.row.config)) {
+    await forgetSignIns(db, id);
+  }
+  // What Jira refused under the old status names says nothing of the new ones: the next step
+  // tries them, and a task shows a failure again only if they fail too.
+  const moves = (config: Record<string, string>) =>
+    [config.inProgress, config.inReview, config.done].join('\n');
+  if (
+    current.row.kind === 'jira' &&
+    current.row.agentId &&
+    set.config &&
+    moves(set.config) !== moves(current.row.config)
+  ) {
+    await db
+      .update(tasks)
+      .set({ externalError: null })
+      .where(
+        and(
+          eq(tasks.agentId, current.row.agentId),
+          eq(tasks.source, 'jira'),
+          isNotNull(tasks.externalError),
+        ),
+      );
   }
   return connectionView(db, id);
 }
@@ -310,15 +376,17 @@ export async function testConnection(
 ): Promise<{ login: string; testedAt: string }> {
   const { row } = await rowFor(db, id);
   const config = configOf(row);
-  const token = decryptSecret(key, row.tokenCiphertext);
-  const probe: Promise<{ login: string; timeZone?: string }> =
+  const probe = async (): Promise<{ login: string; timeZone?: string }> =>
     config.kind === 'jira'
       ? probeJira(
-          { baseUrl: config.baseUrl, token, request: { fetchImpl } },
+          // With OAuth, the sign-in of the person the connection acts as.
+          await jiraConnectionOf(db, key, row, config, fetchImpl),
           projectFilter(config.projectKey, config.jql),
         )
-      : codeHostFor(codeHostConfig(row), token, { fetchImpl }).probe();
-  const { login, timeZone } = await probe.catch((error: unknown) => {
+      : codeHostFor(codeHostConfig(row), decryptSecret(key, row.tokenCiphertext), {
+          fetchImpl,
+        }).probe();
+  const { login, timeZone } = await probe().catch((error: unknown) => {
     throw asApiError(error);
   });
   const testedAt = new Date();

@@ -108,12 +108,29 @@ describe('Admin, Computers', () => {
     const rows = await screen.findAllByRole('row');
     const text = rows.map((row) => row.textContent);
     expect(text[1]).toBe('maria-mbp, Person’s computerOnlineJust nowRunning Backend developer');
-    expect(text[2]).toBe('build-box, API serverOffline3 h ago');
-    expect(text[3]).toContain('old-laptop, API serverRevoked');
+    expect(text[2]).toBe('build-box, Server seatOffline3 h ago');
+    expect(text[3]).toContain('old-laptop, Server seatRevoked');
     // A revoked seat keeps one action: to be removed from the list.
     expect(
       within(rows[3] as HTMLElement).getByRole('button', { name: 'Actions for old-laptop' }),
     ).toBeTruthy();
+  });
+
+  it('tells an admin there is no server seat yet, what it is and how to connect it', async () => {
+    serve([busy], INSTALLER, { role: 'admin' });
+    const user = renderSeats();
+    const note = await screen.findByRole('region', { name: /Server seat/ });
+    expect(note.textContent).toContain('Not connected');
+    expect(note.textContent).toContain('docker compose --profile server-seat up -d');
+    await user.click(within(note).getByRole('button', { name: 'Connect the server seat' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('says nothing of the server seat once one is connected, nor to a member', async () => {
+    serve([busy, idle], INSTALLER, { role: 'admin' });
+    renderSeats();
+    await screen.findAllByRole('row');
+    expect(screen.queryByRole('region', { name: /Server seat/ })).toBeNull();
   });
 
   it('starts empty with the one action that matters', async () => {
@@ -223,7 +240,7 @@ describe('Admin, Computers', () => {
     expect(text[2]).toBe(
       'lee-mbp, Person’s computerOnlineJust nowClaude Code and Codex are not signed in',
     );
-    expect(text[3]).toBe('build-box, API serverOffline3 h ago');
+    expect(text[3]).toBe('build-box, Server seatOffline3 h ago');
     // The New task dialog names the person's computer with the same line.
     expect(sidebarSeat([{ ...out, signedOut: ['claude-code'] }])?.activity).toBe(
       'Claude Code is not signed in',

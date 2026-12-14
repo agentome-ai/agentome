@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, request, type Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 
+import { AGENT_FOLDER, AGENT_VOLUME_LABEL, AGENT_VOLUME_NAME, agentMount } from '@agentome/shared';
+import { isDeepStrictEqual } from 'node:util';
+
 // The only process with Docker's socket on a host with places (review N7). The place launcher
 // talks to Docker through this instead, and this passes only the calls a launcher makes, with
 // the bodies a launcher sends: containers, networks and volumes of places and runs by their
@@ -37,8 +40,8 @@ type HostConfig = Record<string, unknown>;
  * field's name in any case (`privileged`), so a check by name alone would let another case through.
  * A body with any other field is refused, and what goes to Docker is the guard's own writing of it.
  */
-type Shape = 'string' | 'number' | 'boolean' | readonly [Shape] | { map: Shape } | Fields;
-interface Fields {
+export type Shape = 'string' | 'number' | 'boolean' | readonly [Shape] | { map: Shape } | Fields;
+export interface Fields {
   readonly [field: string]: Shape;
 }
 const strings = ['string'] as const;
@@ -50,7 +53,7 @@ const MOUNT: Fields = {
   ReadOnly: 'boolean',
   VolumeOptions: { Subpath: 'string' },
 };
-const CONTAINER: Fields = {
+export const CONTAINER: Fields = {
   Image: 'string',
   Cmd: strings,
   Entrypoint: strings,
@@ -157,6 +160,27 @@ const empty = (value: unknown) =>
   (typeof value === 'object' && Object.keys(value as object).length === 0) ||
   value === '';
 
+type MountBody = {
+  Type?: string;
+  Source?: string;
+  Target?: string;
+  ReadOnly?: boolean;
+  VolumeOptions?: unknown;
+};
+
+/** Whether a volume a launcher makes is one: a place's by its name, or an agent's by its label. */
+export function volumeAllowed(body: Body): Verdict {
+  const name = String(body?.Name ?? '');
+  if (OURS.test(name)) return OK;
+  const agent = AGENT_VOLUME_NAME.exec(name);
+  if (!agent) return no(`a volume named ${name}`);
+  const given = (body?.Labels ?? {}) as Record<string, string>;
+  const keys = Object.keys(given);
+  return keys.length === 1 && given[AGENT_VOLUME_LABEL] === agent[1]
+    ? OK
+    : no(`the volume ${name} without its agent's label alone`);
+}
+
 /** Whether a container a launcher creates is one: its body checked field by field. */
 export function containerAllowed(name: string, body: Body, settings: GuardSettings): Verdict {
   if (!OURS.test(name)) return no(`a container named ${name}`);
@@ -192,11 +216,27 @@ export function containerAllowed(name: string, body: Body, settings: GuardSettin
   if (typeof network !== 'string' || !OURS.test(network)) {
     return no(`a container on the network ${String(network)}`);
   }
-  const mounts = (host.Mounts ?? []) as { Type?: string; Source?: string }[];
+  const mounts = (host.Mounts ?? []) as MountBody[];
   for (const mount of mounts) {
-    if (mount.Type !== 'volume' || !OURS.test(mount.Source ?? '')) {
+    if (mount.Type !== 'volume') {
       return no(`a container that mounts ${String(mount.Type)} ${String(mount.Source)}`);
     }
+    if (OURS.test(mount.Source ?? '')) continue;
+    // A place's agent's own volume: whole at /agent, or one repository's folder at its
+    // path there, as agentMount writes them, and in no other shape.
+    if (AGENT_VOLUME_NAME.test(mount.Source ?? '')) {
+      const folder = (mount.VolumeOptions as { Subpath?: string } | undefined)?.Subpath;
+      const shaped =
+        folder === undefined
+          ? agentMount(String(mount.Source))
+          : AGENT_FOLDER.test(folder) && agentMount(String(mount.Source), folder);
+      const given = { ReadOnly: false, ...mount };
+      if (!shaped || !isDeepStrictEqual(given, shaped)) {
+        return no(`a container that mounts ${String(mount.Source)} at ${String(mount.Target)}`);
+      }
+      continue;
+    }
+    return no(`a container that mounts ${String(mount.Type)} ${String(mount.Source)}`);
   }
   const runtime = host.Runtime;
   // Docker's default is the host's kernel: only where the installation chose it by name.
@@ -303,12 +343,16 @@ export function callAllowed(
     return no(`${method} ${route}`);
   }
   if (method === 'POST' && route === '/volumes/create') {
-    const name = String(body?.Name ?? '');
-    return OURS.test(name) ? OK : no(`a volume named ${name}`);
+    if (query !== '') return no('a volume with options');
+    return volumeAllowed(body);
   }
   const volume = /^\/volumes\/([^/?]+)$/.exec(route);
-  if (volume && method === 'DELETE') {
-    return OURS.test(volume[1] ?? '') ? OK : no(`the volume ${volume[1] ?? ''}`);
+  if (volume && (method === 'DELETE' || method === 'GET')) {
+    const name = volume[1] ?? '';
+    // A place's volumes go by their names; an agent's are looked for and deleted, by theirs.
+    if (method === 'DELETE' && OURS.test(name)) return OK;
+    if (AGENT_VOLUME_NAME.test(name) && query === '') return OK;
+    return no(`the volume ${name}`);
   }
   return no(`${method} ${route}`);
 }
@@ -337,6 +381,12 @@ export function cutInfo(body: unknown): unknown {
   };
 }
 
+/** An agent's inspected volume: its name and labels, not where it is on the host. */
+export function cutVolume(body: unknown): unknown {
+  const found = body as { Name?: string; Labels?: unknown } | undefined;
+  return { Name: found?.Name, Labels: found?.Labels ?? {} };
+}
+
 /** An inspected container not ours: its name, id and labels, not its environment or mounts. */
 export function cutInspect(name: string, body: unknown): unknown {
   if (OURS.test(name)) return body;
@@ -344,10 +394,10 @@ export function cutInspect(name: string, body: unknown): unknown {
   return { Id: found?.Id, Name: found?.Name, Config: { Labels: found?.Config?.Labels ?? {} } };
 }
 
-const strip = (url: string) => url.replace(/^\/v\d+\.\d+(?=\/)/, '');
+export const strip = (url: string) => url.replace(/^\/v\d+\.\d+(?=\/)/, '');
 
 /** Reads a request's JSON body, at most a megabyte. */
-function readBody(incoming: IncomingMessage): Promise<Buffer> {
+export function readBody(incoming: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -366,7 +416,7 @@ function readBody(incoming: IncomingMessage): Promise<Buffer> {
 }
 
 /** Asks Docker on its socket, for the guard's own checks. */
-function ask(socketPath: string, path: string): Promise<unknown> {
+export function ask(socketPath: string, path: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const call = request({ socketPath, method: 'GET', path: `/v1.45${path}` }, (answer) => {
       const chunks: Buffer[] = [];
@@ -454,7 +504,8 @@ export function dockerGuard(
           const inspected = /^\/containers\/([^/?]+)\/json$/.exec(path.split('?')[0] ?? '');
           const exec = method === 'POST' && /^\/containers\/[^/]+\/exec$/.test(path);
           const info = method === 'GET' && path.split('?')[0] === '/info';
-          if (!inspected && !exec && !info) {
+          const volume = method === 'GET' && /^\/volumes\/[^/?]+$/.test(path.split('?')[0] ?? '');
+          if (!inspected && !exec && !info && !volume) {
             outgoing.writeHead(answer.statusCode ?? 502, answer.headers);
             answer.pipe(outgoing);
             return;
@@ -477,7 +528,9 @@ export function dockerGuard(
                 ? cutInspect(decodeURIComponent(inspected[1] ?? ''), said)
                 : info
                   ? cutInfo(said)
-                  : said;
+                  : volume && said !== undefined
+                    ? cutVolume(said)
+                    : said;
             send(answer.statusCode ?? 502, out === undefined ? '' : JSON.stringify(out));
           });
         },

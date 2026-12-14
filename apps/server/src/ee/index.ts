@@ -2,7 +2,7 @@
 // Copyright 2026 Vasilii Matveev. Agentome Enterprise, under src/ee/LICENSE, not Apache 2.0.
 
 import type { Edition } from '../license/edition.js';
-import { notifyBudget, requireBudget } from './budgets.js';
+import { notifyBudget, requireAgentBudget, requireBudget } from './budgets.js';
 import { readLicense } from './license/key.js';
 import { qualityRoutes } from './quality/routes.js';
 
@@ -14,6 +14,7 @@ export const edition: Edition = {
   name: 'enterprise',
   readLicense,
   requireBudget,
+  requireAgentBudget,
   notifyBudget,
   routes: qualityRoutes,
 };

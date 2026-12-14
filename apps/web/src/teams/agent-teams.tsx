@@ -8,7 +8,7 @@ import { NewTeamDialog } from './teams-page';
 import { Tint } from '../ui/tint';
 
 /**
- * The agent editor's Team section: the team the agent leads and the ones it is in, each
+ * The agent editor's Teams section: the team the agent leads and the ones it is in, each
  * a link to the team's page, where members are added. One that leads none can start one.
  */
 export function AgentTeams(props: { agentId: string; agentName: string; owned: boolean }) {

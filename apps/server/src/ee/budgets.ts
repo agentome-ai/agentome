@@ -17,6 +17,7 @@ import {
 import { grantInForce } from '../agents/grants.js';
 import { agentMonth, monthStart, projectSpend, type Reader } from '../budgets/service.js';
 import { AppError } from '../errors.js';
+import type { BudgetedAgent } from '../license/edition.js';
 
 // Monthly budgets held: an agent's and a project's limit for a calendar month, against what
 // their runs cost (budgets/service.ts counts it). At 80% the agent's owners hear of it; at the
@@ -37,13 +38,7 @@ export async function requireBudget(db: Reader, taskId: string): Promise<void> {
     .innerJoin(agents, eq(agents.id, tasks.agentId))
     .where(eq(tasks.id, taskId));
   if (!row) return;
-  const month = await agentMonth(db, row.agent);
-  if (month.reached && !month.resumed && month.limit !== null) {
-    throw new AppError(
-      'budget_reached',
-      `${row.agent.name} spent ${dollars(month.spent)} of its ${dollars(month.limit)} this month. Its owner can let it go on for the month, or raise its limit.`,
-    );
-  }
+  await requireAgentBudget(db, row.agent);
   if (!row.projectId) return;
   const [project] = await db
     .select({ name: projects.name, limit: projects.usdPerMonth })
@@ -55,6 +50,17 @@ export async function requireBudget(db: Reader, taskId: string): Promise<void> {
     throw new AppError(
       'budget_reached',
       `The project ${project.name} spent ${dollars(spent)} of its ${dollars(Number(project.limit))} this month. Raise its limit to run more of its tasks.`,
+    );
+  }
+}
+
+/** Refuses a new run of an agent whose month is spent: a task's, or one of its team chat's. */
+export async function requireAgentBudget(db: Reader, agent: BudgetedAgent): Promise<void> {
+  const month = await agentMonth(db, agent);
+  if (month.reached && !month.resumed && month.limit !== null) {
+    throw new AppError(
+      'budget_reached',
+      `${agent.name} spent ${dollars(month.spent)} of its ${dollars(month.limit)} this month. Its owner can let it go on for the month, or raise its limit.`,
     );
   }
 }

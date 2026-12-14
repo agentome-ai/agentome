@@ -21,6 +21,7 @@ import { agentsUnder } from '../agents/team.js';
 import { projectSpend } from '../budgets/service.js';
 import { projectConnectionFor } from '../connections/service.js';
 import { AppError, postgresCode } from '../errors.js';
+import type { NetworkMode } from '../places/egress.js';
 
 // Projects: what an agent works on, and through which connections. Any
 // signed-in person reads them (the agent editor assigns one) and makes them; a project is its
@@ -170,6 +171,9 @@ export async function projectView(db: Db, id: string) {
         .innerJoin(agents, eq(agents.id, teams.leadAgentId))
         .where(eq(teams.id, found.row.teamId))
     : [];
+  // The team's branch, its lead and everyone under it: who of the agents works the project as
+  // its team. An agent assigned by hand, or left over from a team it had before, is not in it.
+  const branch = team ? new Set([team.leadId, ...(await agentsUnder(db, [team.leadId]))]) : null;
   return {
     ...summary({
       ...found.row,
@@ -201,8 +205,9 @@ export async function projectView(db: Db, id: string) {
     goals: found.row.goals,
     repositories: found.row.repositories,
     allowedHosts: found.row.allowedHosts,
+    networkMode: found.row.networkMode,
     environment: environmentView(found.row),
-    agents: members,
+    agents: members.map((member) => ({ ...member, inTeam: branch?.has(member.id) ?? false })),
     connections,
     week: weekOf(found.week),
   };
@@ -230,6 +235,7 @@ export async function updateProject(
     goals?: string;
     repositories?: string[];
     allowedHosts?: string[];
+    networkMode?: NetworkMode;
     teamId?: string | null;
     intake?: 'manual' | 'auto';
     usdPerMonth?: number | null;

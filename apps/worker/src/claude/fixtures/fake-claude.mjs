@@ -10,6 +10,7 @@
 //
 //   CLAUDE_FAKE_VERSION          output of `--version` (default "2.1.90 (Claude Code)")
 //   CLAUDE_FAKE_LOGGED_OUT       a file: while it exists, `auth status` says signed out
+//   CLAUDE_FAKE_PLAN             the `subscriptionType` `auth status` names (default max)
 //   CLAUDE_FAKE_FIXTURE          jsonl replayed to stdout
 //   CLAUDE_FAKE_RESUME_FIXTURE   jsonl replayed instead when `--resume` was passed
 //   CLAUDE_FAKE_RESUME_UNKNOWN   refuse `--resume` the way the CLI refuses a session it lacks
@@ -44,7 +45,12 @@ async function main() {
   // As Claude Code 2.1.280 answers it: JSON either way, and exit 1 when signed out.
   if (args[0] === 'auth' && args[1] === 'status') {
     const out = env.CLAUDE_FAKE_LOGGED_OUT !== undefined && existsSync(env.CLAUDE_FAKE_LOGGED_OUT);
-    process.stdout.write(`{\n  "loggedIn": ${!out},\n  "authMethod": "claude.ai"\n}\n`);
+    const plan = JSON.stringify(env.CLAUDE_FAKE_PLAN ?? 'max');
+    process.stdout.write(
+      out
+        ? `{\n  "loggedIn": false,\n  "authMethod": "none"\n}\n`
+        : `{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "subscriptionType": ${plan}\n}\n`,
+    );
     return out ? 1 : 0;
   }
 

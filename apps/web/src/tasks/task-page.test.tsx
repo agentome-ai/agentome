@@ -328,10 +328,13 @@ describe('a task', () => {
       [`GET ${url}`]: commented,
       [`POST ${url}/comments`]: answer(201, { id: 'c2', run: { id: 'r3', status: 'queued' } }),
     });
-    const feed = within(await screen.findByRole('region', { name: 'Activity' }));
-    expect(await feed.findByText('refund')).toBeTruthy();
+    // The run's report is the task's result, at the top: the thread says so rather than repeat it.
+    const result = within(await screen.findByRole('region', { name: 'Result' }));
+    expect(await result.findByText('refund')).toBeTruthy();
+    const feed = within(screen.getByRole('region', { name: 'Activity' }));
+    expect(feed.queryByText('refund')).toBeNull();
     const items = feed.getAllByRole('listitem').map((item) => item.textContent ?? '');
-    expect(items.findIndex((text) => text.includes('Built the'))).toBeLessThan(
+    expect(items.findIndex((text) => text.includes('result at the top'))).toBeLessThan(
       items.findIndex((text) => text.includes('The padding is off')),
     );
     const form = within(screen.getByRole('form', { name: 'Comment' }));

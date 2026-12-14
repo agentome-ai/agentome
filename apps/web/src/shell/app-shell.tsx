@@ -1,12 +1,14 @@
 import { ChevronDown, ChevronLeft, ChevronRight, CircleUserRound, Search } from 'lucide-react';
 import * as React from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { type Key, t } from '../i18n';
 import { useTheme, type Theme } from '../theme';
+import { BetaBadge } from '../ui/beta-badge';
 import { cn } from '../ui/cn';
-import * as C from '../ui/command';
 import * as M from '../ui/dropdown-menu';
 import { statusLabel, StatusMarker, type RunStatus } from '../ui/status';
 import { Logo } from '../ui/logo';
+import { Tint } from '../ui/tint';
 import { Tooltip } from '../ui/tooltip';
 import type { MoreContext } from './more-page';
 import { PullToRefresh } from './pull-to-refresh';
@@ -20,6 +22,7 @@ import {
   tabPaths,
 } from './sections';
 import { TabIcon } from './tab-icons';
+import { CommandPalette } from './command-palette';
 import { LicenseBanner } from './license-banner';
 import { reportPresence } from './presence';
 
@@ -29,6 +32,8 @@ export type ShellData = {
   tasksInWork: number;
   /** `to`: what a click opens, the agent's work; its settings when there is none. */
   agents: { id: string; name: string; status?: RunStatus; to?: string }[];
+  /** The teams whose chat is on, listed while Team chat is open; unknown elsewhere. */
+  chats?: { id: string; name: string }[];
   /** `admin`: the license banner sends an admin to Admin → License, anyone else to an admin. */
   user: { name: string; email?: string; admin?: boolean } | null;
 };
@@ -109,10 +114,10 @@ export function AppShell({
           href="#main"
           className="sr-only z-50 rounded-md bg-ink px-3 py-1.5 text-ink-inverse focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
         >
-          Skip to content
+          {t('shell.skipToContent')}
         </a>
         <aside
-          aria-label="Sidebar"
+          aria-label={t('shell.sidebar')}
           className={cn(
             'sticky top-0 flex h-dvh shrink-0 flex-col overflow-x-hidden overflow-y-auto border-r border-line bg-paper pt-3 pb-2.5 transition-[width] duration-180 ease-out max-md:hidden',
             rail ? 'w-14 px-2' : 'w-58 px-3 max-2xl:w-55 3xl:w-62',
@@ -131,10 +136,14 @@ export function AppShell({
             where the rail is forced. */}
         {!narrow && (
           <div className="sticky top-0 z-10 h-dvh w-0 shrink-0">
-            <Tooltip label={<Hint keys="[">{rail ? 'Expand sidebar' : 'Collapse sidebar'}</Hint>}>
+            <Tooltip
+              label={
+                <Hint keys="[">{t(rail ? 'shell.expandSidebar' : 'shell.collapseSidebar')}</Hint>
+              }
+            >
               <button
                 type="button"
-                aria-label={`${rail ? 'Expand' : 'Collapse'} sidebar`}
+                aria-label={t(rail ? 'shell.expandSidebar' : 'shell.collapseSidebar')}
                 onClick={() => setCollapsed(!collapsed)}
                 className="absolute top-1/2 -left-2.5 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-md border border-line bg-raised text-ink-3 hover:border-line-strong hover:text-ink"
               >
@@ -178,7 +187,7 @@ function TabBar({ waiting }: { waiting: number }) {
   );
   return (
     <nav
-      aria-label="Tabs"
+      aria-label={t('shell.tabs')}
       className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-line bg-paper/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
     >
       {mainSections
@@ -190,13 +199,17 @@ function TabBar({ waiting }: { waiting: number }) {
               key={section.path}
               to={section.path}
               end={section.path === '/'}
-              aria-label={count > 0 ? `${section.label}, ${count} waiting` : undefined}
+              aria-label={
+                count > 0
+                  ? `${t(section.label)}, ${t('shell.count.waiting', { count })}`
+                  : undefined
+              }
               className={tabClass}
             >
               {({ isActive }) => (
                 <>
                   <TabIcon path={section.path} open={isActive} dot={count > 0} />
-                  {section.label}
+                  {t(section.label)}
                 </>
               )}
             </NavLink>
@@ -205,7 +218,7 @@ function TabBar({ waiting }: { waiting: number }) {
       {/* More is where every page off the tab bar is reached from, so it stays lit there. */}
       <Link to="/more" aria-current={onTab ? undefined : 'page'} className={tabClass}>
         <TabIcon path="/more" open={!onTab} />
-        More
+        {t('shell.more')}
       </Link>
     </nav>
   );
@@ -234,10 +247,10 @@ function Sidebar({
       >
         <Logo mark={rail} className={rail ? 'h-4' : 'h-5'} />
       </div>
-      <RailTip rail={rail} label={<Hint keys={paletteKey}>Search</Hint>}>
+      <RailTip rail={rail} label={<Hint keys={paletteKey}>{t('shell.search')}</Hint>}>
         <button
           type="button"
-          aria-label="Search"
+          aria-label={t('shell.search')}
           onClick={onSearch}
           className={cn(
             'mt-2 mb-3.5 flex h-8 w-full shrink-0 items-center gap-2 rounded-md border border-line-strong bg-raised text-ink-3 hover:text-ink-2',
@@ -245,7 +258,7 @@ function Sidebar({
           )}
         >
           <Search />
-          {!rail && 'Search'}
+          {!rail && t('shell.search')}
           {!rail && (
             <kbd className="ml-auto rounded-sm border border-line-strong px-1.5 text-[11px] leading-4 font-medium text-ink-2 max-md:hidden">
               {paletteKey}
@@ -253,25 +266,47 @@ function Sidebar({
           )}
         </button>
       </RailTip>
-      <nav aria-label="Main" className="w-full">
+      <nav aria-label={t('shell.mainNav')} className="w-full">
         <ul className="grid gap-px">
-          {mainSections.map((section) => (
-            <React.Fragment key={section.path}>
-              {section.group &&
-                (rail ? (
-                  <li aria-hidden="true" className="mx-2 my-2 border-t border-line" />
-                ) : (
-                  <li className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">
-                    {section.group}
-                  </li>
-                ))}
-              <NavItem section={section} rail={rail} count={countOf(section.path, data)} />
-            </React.Fragment>
-          ))}
+          {mainSections
+            .filter((section) => !section.offMenu)
+            .map((section) => (
+              <React.Fragment key={section.path}>
+                {section.group &&
+                  (rail ? (
+                    <li aria-hidden="true" className="mx-2 my-2 border-t border-line" />
+                  ) : (
+                    <li className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">
+                      {t(section.group)}
+                    </li>
+                  ))}
+                <NavItem section={section} rail={rail} count={countOf(section.path, data)} />
+              </React.Fragment>
+            ))}
         </ul>
+        {!rail && data.chats && data.chats.length > 0 && (
+          <>
+            <p className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">Team chats</p>
+            <ul className="grid gap-px">
+              {data.chats.map((team) => (
+                <li key={team.id}>
+                  <NavLink
+                    to={`/chat/${team.id}`}
+                    className="flex h-7.5 items-center gap-2.5 rounded-md px-2 text-ink-2 hover:bg-hover hover:text-ink aria-[current=page]:bg-selected aria-[current=page]:font-medium aria-[current=page]:text-ink max-md:h-10"
+                  >
+                    <Tint id={team.id} kind="team" className="mx-px" />
+                    <span className="truncate">{team.name}</span>
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {!rail && data.agents.length > 0 && (
           <>
-            <p className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">Your agents</p>
+            <p className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">
+              {t('shell.yourAgents')}
+            </p>
             <ul className="grid gap-px">
               {data.agents.slice(0, agentsShown).map((agent) => (
                 <li key={agent.id}>
@@ -285,7 +320,7 @@ function Sidebar({
                       <span className="w-4 shrink-0" />
                     )}
                     <span className="truncate">{agent.name}</span>
-                    {agent.status && <span className="sr-only">, {statusLabel[agent.status]}</span>}
+                    {agent.status && <span className="sr-only">, {statusLabel(agent.status)}</span>}
                   </NavLink>
                 </li>
               ))}
@@ -296,7 +331,7 @@ function Sidebar({
                     end
                     className="flex h-7.5 items-center rounded-md pl-8.5 text-ink-2 hover:bg-hover hover:text-ink max-md:h-10"
                   >
-                    All agents
+                    {t('shell.allAgents')}
                   </NavLink>
                 </li>
               )}
@@ -310,7 +345,7 @@ function Sidebar({
         ))}
       </ul>
       <UserMenu
-        name={data.user?.name ?? 'Account'}
+        name={data.user?.name ?? t('shell.account')}
         email={data.user?.email}
         rail={rail}
         onSignOut={onSignOut}
@@ -346,19 +381,25 @@ function RailTip({
  * grow; tasks in work wait on their agents, so theirs is quiet and has no dot in the rail.
  */
 function countOf(path: string, data: ShellData): Count | undefined {
-  if (path === '/approvals') return { value: data.approvalsWaiting, word: 'waiting', urgent: true };
-  if (path === '/tasks') return { value: data.tasksInWork, word: 'in work', urgent: false };
+  if (path === '/approvals') {
+    return { value: data.approvalsWaiting, word: 'shell.count.waitingWord', urgent: true };
+  }
+  if (path === '/tasks') {
+    return { value: data.tasksInWork, word: 'shell.count.inWorkWord', urgent: false };
+  }
   return undefined;
 }
 
-type Count = { value: number; word: string; urgent: boolean };
+type Count = { value: number; word: Key; urgent: boolean };
 
 function NavItem(props: { section: Section; rail: boolean; count?: Count }) {
   const { section, rail } = props;
   const count = props.count?.value ?? 0;
   const urgent = props.count?.urgent ?? false;
-  const word = props.count?.word ?? '';
-  const label = count > 0 ? `${section.label}, ${count} ${word}` : section.label;
+  const word = props.count ? t(props.count.word, { count }) : '';
+  // The rail's name says what the sidebar shows beside it (WCAG 2.5.3): Team chat Beta.
+  const name = section.beta ? `${t(section.label)} Beta` : t(section.label);
+  const label = count > 0 ? `${name}, ${count} ${word}` : name;
   // A count that grew since the last render nudges once; one that fell or stayed is still.
   const seen = React.useRef(count);
   const grew = count > seen.current;
@@ -367,7 +408,19 @@ function NavItem(props: { section: Section; rail: boolean; count?: Count }) {
   }, [count]);
   return (
     <li>
-      <RailTip rail={rail} label={label}>
+      <RailTip
+        rail={rail}
+        label={
+          section.beta ? (
+            <span className="inline-flex items-center gap-1.5">
+              {t(section.label)} <BetaBadge />
+              {count > 0 && `, ${count} ${word}`}
+            </span>
+          ) : (
+            label
+          )
+        }
+      >
         <NavLink
           to={section.path}
           end={section.path === '/'}
@@ -378,7 +431,13 @@ function NavItem(props: { section: Section; rail: boolean; count?: Count }) {
           )}
         >
           <section.icon aria-hidden="true" className="shrink-0" />
-          {!rail && section.label}
+          {!rail && t(section.label)}
+          {!rail && section.beta && (
+            <>
+              {/* A space, so the link's name reads "Team chat Beta" as it shows. */}{' '}
+              <BetaBadge className="-ml-1" />
+            </>
+          )}
           {/* In the rail the count has no room; the waiting colour stays, as a dot. */}
           {rail && urgent && count > 0 && (
             <span
@@ -447,78 +506,46 @@ function UserMenu({
           {!rail && <ChevronDown className="ml-auto shrink-0 text-ink-3" />}
         </M.DropdownMenuTrigger>
         <M.DropdownMenuContent side="top" align="start" className="w-52">
-          <M.DropdownMenuLabel>Theme</M.DropdownMenuLabel>
+          <M.DropdownMenuLabel>{t('shell.theme')}</M.DropdownMenuLabel>
           <M.DropdownMenuRadioGroup
             value={theme}
             onValueChange={(value) => setTheme(value as Theme)}
           >
-            <M.DropdownMenuRadioItem value="light">Light</M.DropdownMenuRadioItem>
-            <M.DropdownMenuRadioItem value="dark">Dark</M.DropdownMenuRadioItem>
-            <M.DropdownMenuRadioItem value="system">System</M.DropdownMenuRadioItem>
+            <M.DropdownMenuRadioItem value="light">
+              {t('shell.theme.light')}
+            </M.DropdownMenuRadioItem>
+            <M.DropdownMenuRadioItem value="dark">{t('shell.theme.dark')}</M.DropdownMenuRadioItem>
+            <M.DropdownMenuRadioItem value="system">
+              {t('shell.theme.system')}
+            </M.DropdownMenuRadioItem>
           </M.DropdownMenuRadioGroup>
           <M.DropdownMenuSeparator />
           {email && onAccountSaved && (
             <M.DropdownMenuItem onSelect={() => navigate('/settings/account')}>
-              Account
+              {t('shell.account')}
             </M.DropdownMenuItem>
           )}
           <M.DropdownMenuItem onSelect={() => navigate('/settings/notifications')}>
-            Notifications
+            {t('shell.notifications')}
           </M.DropdownMenuItem>
           <M.DropdownMenuItem onSelect={() => navigate('/settings/api-tokens')}>
-            API tokens
+            {t('shell.apiTokens')}
+          </M.DropdownMenuItem>
+          <M.DropdownMenuItem onSelect={() => navigate('/settings/jira')}>
+            {t('shell.jiraAccounts')}
           </M.DropdownMenuItem>
           {/* Everyone's: a member connects their computer here, with no Admin to go through. */}
           <M.DropdownMenuItem onSelect={() => navigate(computersPath)}>
-            Computers
+            {t('shell.computers')}
           </M.DropdownMenuItem>
           {onSignOut && (
             <>
               <M.DropdownMenuSeparator />
-              <M.DropdownMenuItem onSelect={onSignOut}>Sign out</M.DropdownMenuItem>
+              <M.DropdownMenuItem onSelect={onSignOut}>{t('shell.signOut')}</M.DropdownMenuItem>
             </>
           )}
         </M.DropdownMenuContent>
       </M.DropdownMenu>
     </>
-  );
-}
-
-function CommandPalette({
-  open,
-  onOpenChange,
-  admin,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  admin: boolean;
-}) {
-  const navigate = useNavigate();
-  return (
-    <C.CommandDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Go to a page"
-      description="Type a page name, then press Enter to open it."
-    >
-      <C.CommandInput placeholder="Search or jump to…" />
-      <C.CommandList>
-        <C.CommandEmpty>No matching pages.</C.CommandEmpty>
-        <C.CommandGroup heading="Go to">
-          {[...mainSections, ...sectionsFor(footerSections, admin)].map((section) => (
-            <C.CommandItem
-              key={section.path}
-              onSelect={() => {
-                navigate(section.path);
-                onOpenChange(false);
-              }}
-            >
-              <section.icon />
-              {section.label}
-            </C.CommandItem>
-          ))}
-        </C.CommandGroup>
-      </C.CommandList>
-    </C.CommandDialog>
   );
 }

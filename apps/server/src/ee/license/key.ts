@@ -14,6 +14,15 @@ import { PREFIX } from './sign.js';
 /** The owner's public key; the private half never leaves the owner's machine. */
 // A public key, so the release's secret scan is told to pass it.
 const OWNER_KEY = 'MCowBQYDK2VwAyEAO77iJmyvCRlUWW7VjFDt+LAQeNEdUvScVt5k0YUh6rs='; // gitleaks:allow
+/**
+ * The public half of the pair agentome.ai signs trial keys with. Its private half is a secret of
+ * the site's Worker, so it signs nothing but a trial: one installation, at most TRIAL_DAYS.
+ */
+const TRIAL_KEY = 'MCowBQYDK2VwAyEAV93DCHKGzeHXmV8IShWhpElcy4/GJiz72tQHQDzyqWg='; // gitleaks:allow
+
+const DAY_MS = 86_400_000;
+/** The longest a trial key may run, from its issue: 30 days and a day of clocks apart. */
+const TRIAL_DAYS = 31;
 
 const Payload = z.object({
   id: z.string().min(1),
@@ -23,19 +32,23 @@ const Payload = z.object({
   agents: z.number().int().positive().nullable(),
   // The installation the key is for; a key without one works anywhere.
   installation: z.string().min(1).optional(),
+  trial: z.boolean().optional(),
 });
 
 export const publicKeyOf = (base64Der: string) =>
   createPublicKey({ key: Buffer.from(base64Der, 'base64'), format: 'der', type: 'spki' });
 
 let ownerKey = publicKeyOf(OWNER_KEY);
+let trialKey = publicKeyOf(TRIAL_KEY);
 
 /**
- * The key licenses are checked against. Tests sign with a pair of their own and pass it here;
- * never the environment, which would be a way around the license for anyone.
+ * The keys licenses are checked against: the owner's, and the one trial keys are. Tests sign
+ * with pairs of their own and pass them here; never the environment, which would be a way around
+ * the license for anyone.
  */
-export function useLicenseKey(key: KeyObject): void {
+export function useLicenseKey(key: KeyObject, trial?: KeyObject): void {
   ownerKey = key;
+  if (trial) trialKey = trial;
   forgetLicense();
 }
 
@@ -48,19 +61,22 @@ export function readLicense(key: string): LicenseTerms {
     throw invalid('This is not an Agentome license key. Paste the whole key you were given.');
   }
   // A signature of the wrong length throws rather than failing: both are a key that is not ours.
-  const signed = (() => {
+  const signedBy = (key: KeyObject) => {
     try {
       return verify(
         null,
         Buffer.from(`${PREFIX}.${body}`),
-        ownerKey,
+        key,
         Buffer.from(signature, 'base64url'),
       );
     } catch {
       return false;
     }
-  })();
-  if (!signed) throw invalid('This license key was not issued for Agentome, or it was changed.');
+  };
+  const byOwner = signedBy(ownerKey);
+  if (!byOwner && !signedBy(trialKey)) {
+    throw invalid('This license key was not issued for Agentome, or it was changed.');
+  }
   let json: unknown;
   try {
     json = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
@@ -70,6 +86,14 @@ export function readLicense(key: string): LicenseTerms {
   const parsed = Payload.safeParse(json);
   if (!parsed.success)
     throw invalid('This license key is damaged. Paste the whole key you were given.');
+  // The trial pair lives on a server, not with the owner: what it signs is held to a trial.
+  if (!byOwner) {
+    const { trial, installation, issuedAt, expiresAt } = parsed.data;
+    const days = (Date.parse(expiresAt) - Date.parse(issuedAt)) / DAY_MS;
+    if (!trial || !installation || !(days <= TRIAL_DAYS)) {
+      throw invalid('This license key was not issued for Agentome, or it was changed.');
+    }
+  }
   return parsed.data;
 }
 

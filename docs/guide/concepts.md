@@ -21,8 +21,8 @@ An AI agent with a role, instructions, skills, tools, memory, limits and an owne
 Agentome server.
 
 You create an agent from a role template or from a blank one in **Agents**, and shape it in its
-editor: **Identity**, **Instructions**, **Skills**, **Team**, **Tools & policies**, **Memory**,
-**Schedules**, **Access**, **Budget**, **Engine & model** and **Quality**. The engine is the CLI
+editor: **Identity**, **Instructions**, **Skills**, **Teams**, **Tools & policies**, **Memory**,
+**Schedules**, **Access**, **Budget**, **Model** and **Quality**. The engine is the CLI
 that does the work, Claude Code or Codex. An agent belongs to the platform, not to a machine: the
 same agent can run on different computers, and when its owner changes, it keeps its memory and
 history. An agent you no longer need can be archived and brought back later. Free allows up to five

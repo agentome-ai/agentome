@@ -2,6 +2,7 @@ import { Ellipsis, KeyRound, Link2, Plus, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { type ApiError, api, asApiError, fieldErrors, formatDate } from '../api';
 import { ApiErrorState, useMe } from '../session';
+import { type Key, t } from '../i18n';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
@@ -12,6 +13,7 @@ import { FormError } from '../ui/field';
 import { Select, SelectChip, SelectContent, SelectItem } from '../ui/select';
 import { Table, TableCell, TableHead, TableRow } from '../ui/table';
 import { leadTile } from '../ui/tint';
+import { byVendor } from './model-vendors';
 
 // Admin → Models: where agents that work on the server take their models from —
 // Anthropic or OpenAI by an API key, or a gateway such as LiteLLM or OpenRouter — as in Open WebUI. The key is
@@ -24,48 +26,52 @@ type ModelConnection = {
   name: string;
   kind: Kind;
   baseUrl: string;
-  models: { id: string; engine: Engine }[];
+  /** `engines` is absent from an older server: a gateway's models then run on either engine. */
+  models: { id: string; engine: Engine; engines?: Engine[] }[];
   checkedAt: string | null;
   createdAt: string;
 };
 
-const KINDS: Record<Kind, { label: string; letters: string; url?: string; note: string }> = {
+const KINDS: Record<Kind, { label: string; letters: string; url?: string; note: Key }> = {
   anthropic: {
     label: 'Anthropic',
     letters: 'AN',
     url: 'https://api.anthropic.com',
-    note: 'Claude models, for Claude Code',
+    note: 'admin.models.anthropic',
   },
   openai: {
     label: 'OpenAI',
     letters: 'OA',
     url: 'https://api.openai.com',
-    note: 'GPT models, for Codex',
+    note: 'admin.models.openai',
   },
   gateway: {
     label: 'Gateway',
     letters: 'GW',
-    note: 'LiteLLM, OpenRouter or another: Claude for Claude Code, the rest for Codex',
+    note: 'admin.models.gatewayNote',
   },
 };
+// Anthropic and OpenAI are names; a gateway is a word.
+const kindLabel = (kind: Kind) =>
+  kind === 'gateway' ? t('admin.models.gateway') : KINDS[kind].label;
 /** OpenRouter's address in front of /v1: Claude Code and Codex both reach it there. */
 const OPENROUTER = 'https://openrouter.ai/api';
 const ENGINES: Record<Engine, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 const host = (url: string) => new URL(url).host;
-const counted = (n: number) => `${n} model${n === 1 ? '' : 's'}`;
+const counted = (n: number) => t('admin.models.count', { count: n });
 
 function KindMark({ kind, className }: { kind: Kind; className?: string }) {
   return (
     <span
-      title={KINDS[kind].label}
+      title={kindLabel(kind)}
       className={cn(
         'inline-grid h-4 min-w-5 shrink-0 place-items-center rounded-[3px] bg-desk px-[3px] text-[9.5px] leading-none font-semibold text-ink-2',
         className,
       )}
     >
       <span aria-hidden="true">{KINDS[kind].letters}</span>
-      <span className="sr-only">{KINDS[kind].label}</span>
+      <span className="sr-only">{kindLabel(kind)}</span>
     </span>
   );
 }
@@ -111,19 +117,21 @@ export function ModelsPage() {
   const add = (
     <Button variant="primary" onClick={() => setEditing('new')}>
       <Plus aria-hidden="true" className="size-3.5" />
-      New connection
+      {t('admin.models.new')}
     </Button>
   );
   const header = (actions?: ReactNode) => (
-    <PageHeader title="Models" crumbs={[{ label: 'Admin', to: '/admin' }]} actions={actions} />
+    <PageHeader
+      title={t('admin.models')}
+      crumbs={[{ label: t('section.admin'), to: '/admin' }]}
+      actions={actions}
+    />
   );
   if (me.role !== 'admin') {
     return (
       <>
         {header()}
-        <EmptyState title="Only admins manage model connections">
-          Ask an admin to connect Anthropic, OpenAI or a gateway such as LiteLLM.
-        </EmptyState>
+        <EmptyState title={t('admin.models.onlyAdmins')}>{t('admin.models.askAdmin')}</EmptyState>
       </>
     );
   }
@@ -132,18 +140,14 @@ export function ModelsPage() {
     <>
       {header(connections?.length ? add : undefined)}
       <div className={cn('pt-4 pb-24', frame.wide)}>
-        <p className="mb-4 max-w-[72ch] text-read text-ink-2">
-          The models agents use when they work on the server, paid by the connection’s API key. On a
-          person’s computer, agents keep their owner’s subscription.
-        </p>
+        <p className="mb-4 max-w-[72ch] text-read text-ink-2">{t('admin.models.intro')}</p>
         {error ? (
-          <ApiErrorState title="Couldn't load the model connections" error={error} onRetry={load} />
+          <ApiErrorState title={t('admin.models.loadFailed')} error={error} onRetry={load} />
         ) : !connections ? (
-          <LoadingState label="Loading the model connections" />
+          <LoadingState label={t('admin.models.loading')} />
         ) : connections.length === 0 ? (
-          <EmptyState title="No model connections yet" action={add}>
-            Connect Anthropic or OpenAI with an API key, or a gateway such as LiteLLM or OpenRouter,
-            and agents can work on the server with its models.
+          <EmptyState title={t('admin.models.empty')} action={add}>
+            {t('admin.models.emptyText')}
           </EmptyState>
         ) : (
           <>
@@ -158,12 +162,12 @@ export function ModelsPage() {
               </colgroup>
               <thead>
                 <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead className="max-lg:hidden">Address</TableHead>
-                  <TableHead>Models</TableHead>
-                  <TableHead className="max-xl:hidden">Checked</TableHead>
+                  <TableHead>{t('settings.name')}</TableHead>
+                  <TableHead className="max-lg:hidden">{t('admin.address')}</TableHead>
+                  <TableHead>{t('admin.models')}</TableHead>
+                  <TableHead className="max-xl:hidden">{t('admin.models.checked')}</TableHead>
                   <TableHead>
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">{t('common.actions')}</span>
                   </TableHead>
                 </TableRow>
               </thead>
@@ -180,7 +184,7 @@ export function ModelsPage() {
                       <button
                         type="button"
                         onClick={() => setShowing(connection)}
-                        aria-label={`${connection.name}, ${KINDS[connection.kind].label}`}
+                        aria-label={`${connection.name}, ${kindLabel(connection.kind)}`}
                         className="flex w-full min-w-0 items-center gap-2 text-left after:absolute after:inset-0"
                       >
                         <KindMark kind={connection.kind} className="max-md:hidden" />
@@ -192,7 +196,7 @@ export function ModelsPage() {
                     </TableCell>
                     <TableCell className="text-ink-2">
                       {checking === connection.id ? (
-                        'Checking…'
+                        t('auth.checking')
                       ) : (
                         <ModelCount connection={connection} />
                       )}
@@ -206,27 +210,27 @@ export function ModelsPage() {
                           <Button
                             variant="quiet"
                             size="icon-sm"
-                            aria-label={`Actions for ${connection.name}`}
+                            aria-label={t('common.actionsFor', { what: connection.name })}
                           >
                             <Ellipsis />
                           </Button>
                         </M.DropdownMenuTrigger>
                         <M.DropdownMenuContent align="end">
                           <M.DropdownMenuItem onSelect={() => setShowing(connection)}>
-                            Models
+                            {t('admin.models')}
                           </M.DropdownMenuItem>
                           <M.DropdownMenuItem onSelect={() => void check(connection)}>
-                            Check now
+                            {t('admin.checkNow')}
                           </M.DropdownMenuItem>
                           <M.DropdownMenuItem onSelect={() => setEditing(connection)}>
-                            Edit
+                            {t('common.edit')}
                           </M.DropdownMenuItem>
                           <M.DropdownMenuSeparator />
                           <M.DropdownMenuItem
                             variant="danger"
                             onSelect={() => setDeleting(connection)}
                           >
-                            Delete
+                            {t('common.delete')}
                           </M.DropdownMenuItem>
                         </M.DropdownMenuContent>
                       </M.DropdownMenu>
@@ -259,21 +263,46 @@ export function ModelsPage() {
   );
 }
 
-/** "12 models", and on a wide screen how many each engine runs. */
+/** Claude and GPT are names; the rest is a word in the person's language. */
+const vendorName = (vendor: string) =>
+  vendor === 'Other' ? t('admin.models.otherVendor') : vendor;
+
+/** The engines that run a connection's model: either engine runs any model of a gateway. */
+function enginesOf(connection: ModelConnection, model: ModelConnection['models'][number]) {
+  if (model.engines) return model.engines;
+  return connection.kind === 'gateway' ? (['claude-code', 'codex'] as Engine[]) : [model.engine];
+}
+
+/** Which engines run a connection's models, in words: "Claude Code and Codex", "Codex". */
+function enginesLabel(connection: ModelConnection) {
+  const engines = (['claude-code', 'codex'] as const).filter((engine) =>
+    connection.models.some((model) => enginesOf(connection, model).includes(engine)),
+  );
+  return engines.map((engine) => ENGINES[engine]).join(t('admin.models.and'));
+}
+
+/** "12 models", and on a wide screen whose they are: "2 Claude, 3 GPT, 7 other". */
 function ModelCount({ connection }: { connection: ModelConnection }) {
-  const claude = connection.models.filter((model) => model.engine === 'claude-code').length;
-  const codex = connection.models.length - claude;
   return (
     <span className="flex min-w-0 items-baseline gap-2">
       <span>{counted(connection.models.length)}</span>
       <span className="truncate text-ink-3 max-md:hidden">
-        {[claude && `${claude} Claude Code`, codex && `${codex} Codex`].filter(Boolean).join(', ')}
+        {byVendor(connection.models)
+          .map(({ vendor, models }) =>
+            vendor === 'Other'
+              ? t('admin.models.other', { count: models.length })
+              : `${models.length} ${vendor}`,
+          )
+          .join(', ')}
       </span>
     </span>
   );
 }
 
-/** A connection's models under the engine that runs each, as its last check read them. */
+/**
+ * A connection's models by vendor, as its last check read them. Whose a model is says nothing
+ * of the engine: the line above the lists says which engines run them.
+ */
 function ModelsDialog(props: { connection?: ModelConnection; onClose: () => void }) {
   const connection = props.connection;
   return (
@@ -282,28 +311,36 @@ function ModelsDialog(props: { connection?: ModelConnection; onClose: () => void
         <D.DialogTitle>{connection?.name}</D.DialogTitle>
         <D.DialogDescription>
           {connection &&
-            `${counted(connection.models.length)} at ${host(connection.baseUrl)}${connection.checkedAt ? `, checked ${formatDate(connection.checkedAt)}` : ''}.`}
+            (connection.checkedAt
+              ? t('admin.models.atChecked', {
+                  models: counted(connection.models.length),
+                  host: host(connection.baseUrl),
+                  date: formatDate(connection.checkedAt),
+                })
+              : t('admin.models.at', {
+                  models: counted(connection.models.length),
+                  host: host(connection.baseUrl),
+                })) +
+              (connection.models.length > 0
+                ? ` ${t(connection.kind === 'gateway' ? 'admin.models.runAny' : 'admin.models.runs', { engines: enginesLabel(connection) })}`
+                : '')}
         </D.DialogDescription>
         {connection &&
-          (['claude-code', 'codex'] as const).map((engine) => {
-            const models = connection.models.filter((model) => model.engine === engine);
-            if (models.length === 0) return null;
-            return (
-              <section key={engine} aria-label={ENGINES[engine]}>
-                <h3 className="mb-1.5 text-small text-ink-3">{ENGINES[engine]}</h3>
-                <ul className="max-h-60 divide-y divide-line overflow-y-auto rounded-lg border border-line">
-                  {models.map((model) => (
-                    <li key={model.id} className="truncate px-3 py-1.5 font-mono text-small">
-                      {model.id}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
+          byVendor(connection.models).map(({ vendor, models }) => (
+            <section key={vendor} aria-label={vendorName(vendor)}>
+              <h3 className="mb-1.5 text-small text-ink-3">{vendorName(vendor)}</h3>
+              <ul className="max-h-60 divide-y divide-line overflow-y-auto rounded-lg border border-line">
+                {models.map((model) => (
+                  <li key={model.id} className="truncate px-3 py-1.5 font-mono text-small">
+                    {model.id}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
         <D.DialogFooter>
           <D.DialogClose asChild>
-            <Button>Close</Button>
+            <Button>{t('common.close')}</Button>
           </D.DialogClose>
         </D.DialogFooter>
       </D.DialogContent>
@@ -357,15 +394,29 @@ function ConnectionForm(props: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError>();
   const form = useRef<HTMLFormElement>(null);
-  const fields = error ? fieldErrors(error) : {};
-  const ready =
-    name.trim() !== '' &&
-    (was ? true : key.trim() !== '') &&
-    (kind !== 'gateway' || baseUrl.trim() !== '');
+  // What Connect found missing: said under the form and marked on its fields, until filled.
+  const [missing, setMissing] = useState<Partial<Record<'name' | 'baseUrl' | 'key', string>>>({});
+  const absent = {
+    ...(name.trim() === '' && { name: t('admin.models.missingName') }),
+    ...(kind === 'gateway' &&
+      baseUrl.trim() === '' && { baseUrl: t('admin.models.missingAddress') }),
+    ...(!was && key.trim() === '' && { key: t('admin.models.missingKey') }),
+  };
+  const fields: Record<string, string> = {
+    ...Object.fromEntries(Object.entries(missing).filter(([field]) => field in absent)),
+    ...(error ? fieldErrors(error) : {}),
+  };
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (pending || !ready) return;
+    if (pending) return;
+    // Connect stays pressable: an empty field is marked and said, the first one focused.
+    const first = Object.keys(absent)[0];
+    if (first) {
+      setMissing(absent);
+      form.current?.querySelector<HTMLInputElement>(`[data-field="${first}"]`)?.focus();
+      return;
+    }
     setPending(true);
     setError(undefined);
     try {
@@ -395,7 +446,7 @@ function ConnectionForm(props: {
     }
   }
 
-  const title = was ? 'Edit model connection' : 'New model connection';
+  const title = t(was ? 'admin.models.editTitle' : 'admin.models.newTitle');
   return (
     <form
       ref={form}
@@ -411,21 +462,21 @@ function ConnectionForm(props: {
       <div className="flex items-center gap-2 pt-3 pr-3 pl-5 max-md:grid max-md:grid-cols-[1fr_auto_1fr] max-md:border-b max-md:border-line max-md:px-2 max-md:py-2">
         <D.DialogClose asChild>
           <Button variant="quiet" type="button" className="justify-self-start md:hidden">
-            Cancel
+            {t('common.cancel')}
           </Button>
         </D.DialogClose>
         <D.DialogTitle className="text-ui text-ink-2 max-md:text-section max-md:text-ink">
           {title}
         </D.DialogTitle>
         <D.DialogDescription className="sr-only">
-          Where agents that work on the server take their models from.
+          {t('admin.models.description')}
         </D.DialogDescription>
         <D.DialogClose asChild>
           <Button
             variant="quiet"
             size="icon-sm"
             type="button"
-            aria-label="Close"
+            aria-label={t('common.close')}
             className="ml-auto max-md:hidden"
           >
             <X aria-hidden="true" className="size-4" />
@@ -435,27 +486,27 @@ function ConnectionForm(props: {
       <div className="grid gap-1.5 px-5 pt-3 max-md:px-4 max-md:pt-4">
         <input
           data-field="name"
-          aria-label="Name"
+          aria-label={t('settings.name')}
           aria-invalid={fields.name ? true : undefined}
-          placeholder="Connection name"
+          placeholder={t('admin.models.name')}
           maxLength={100}
           value={name}
-          className="bg-transparent text-title text-ink outline-none placeholder:text-ink-3"
+          className="bg-transparent text-title text-ink outline-none placeholder:text-ink-3 aria-invalid:placeholder:text-failed"
           onChange={(event) => setName(event.target.value)}
         />
-        <p className="text-read text-ink-3">{KINDS[kind].note}.</p>
+        <p className="text-read text-ink-3">{t(KINDS[kind].note)}.</p>
       </div>
       <div className="grid gap-3 px-5 pt-4 pb-4 max-md:px-4">
-        <div role="group" aria-label="About this connection" className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label={t('admin.models.about')} className="flex flex-wrap gap-1.5">
           <Select value={kind} onValueChange={(value) => setKind(value as Kind)} disabled={!!was}>
-            <SelectChip aria-label={`Kind: ${KINDS[kind].label}`}>
+            <SelectChip aria-label={`${t('admin.models.kind')}: ${kindLabel(kind)}`}>
               <KindMark kind={kind} />
-              <span className="truncate">{KINDS[kind].label}</span>
+              <span className="truncate">{kindLabel(kind)}</span>
             </SelectChip>
             <SelectContent>
               {(Object.keys(KINDS) as Kind[]).map((value) => (
-                <SelectItem key={value} value={value} description={KINDS[value].note}>
-                  {KINDS[value].label}
+                <SelectItem key={value} value={value} description={t(KINDS[value].note)}>
+                  {kindLabel(value)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -465,12 +516,11 @@ function ConnectionForm(props: {
         <label className="flex items-center gap-2 rounded-md border border-line-control bg-raised px-2.5 has-aria-invalid:border-failed has-focus-visible:border-ink has-focus-visible:outline-1 has-focus-visible:outline-offset-0">
           <Link2 aria-hidden="true" className="size-3.5 shrink-0 text-ink-3" />
           <input
-            aria-label="Address"
+            aria-label={t('admin.address')}
+            data-field="baseUrl"
             aria-invalid={fields.baseUrl ? true : undefined}
             inputMode="url"
-            placeholder={
-              KINDS[kind].url ?? 'The gateway’s address, such as https://litellm.acme.com'
-            }
+            placeholder={KINDS[kind].url ?? t('admin.models.gatewayAddress')}
             value={baseUrl}
             onChange={(event) => setBaseUrl(event.target.value)}
             className="h-9 min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-3"
@@ -479,11 +529,12 @@ function ConnectionForm(props: {
         <label className="flex items-center gap-2 rounded-md border border-line-control bg-raised px-2.5 has-aria-invalid:border-failed has-focus-visible:border-ink has-focus-visible:outline-1 has-focus-visible:outline-offset-0">
           <KeyRound aria-hidden="true" className="size-3.5 shrink-0 text-ink-3" />
           <input
-            aria-label="API key"
+            aria-label={t('admin.apiKey')}
+            data-field="key"
             aria-invalid={fields.key ? true : undefined}
             type="password"
             autoComplete="off"
-            placeholder={was ? 'Leave empty to keep the current key' : 'API key'}
+            placeholder={t(was ? 'admin.keepKey' : 'admin.apiKey')}
             value={key}
             onChange={(event) => setKey(event.target.value)}
             className="h-9 min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-3"
@@ -497,13 +548,12 @@ function ConnectionForm(props: {
                 className="font-medium text-ink-2 underline underline-offset-2 hover:text-ink"
                 onClick={() => setBaseUrl(OPENROUTER)}
               >
-                Use OpenRouter
+                {t('admin.models.useOpenRouter')}
               </button>{' '}
-              or the address of the company’s LiteLLM.{' '}
+              {t('admin.models.orLiteLLM')}{' '}
             </>
           )}
-          Give a key made for agents, with a spending limit at the provider: it is what a leak could
-          cost.
+          {t('admin.models.keyAdvice')}
         </p>
         {Object.entries(fields).map(([field, message]) => (
           <p key={field} className="text-small text-failed">
@@ -513,17 +563,9 @@ function ConnectionForm(props: {
         {error && Object.keys(fields).length === 0 && <FormError>{error.message}</FormError>}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line py-3 pr-4 pl-5 max-md:px-4">
-        <p className="min-w-0 text-small text-ink-3">
-          Agentome lists its models to check the key, and keeps the key encrypted.
-        </p>
-        <Button
-          variant="primary"
-          type="submit"
-          disabled={pending || !ready}
-          title="⌘↵"
-          className="ml-auto"
-        >
-          {pending ? 'Checking…' : was ? 'Save' : 'Connect'}
+        <p className="min-w-0 text-small text-ink-3">{t('admin.models.checkKey')}</p>
+        <Button variant="primary" type="submit" disabled={pending} title="⌘↵" className="ml-auto">
+          {t(pending ? 'auth.checking' : was ? 'common.save' : 'admin.connect')}
         </Button>
       </div>
     </form>
@@ -563,18 +605,15 @@ function DeleteDialog(props: {
       }}
     >
       <D.DialogContent>
-        <D.DialogTitle>Delete {connection?.name}?</D.DialogTitle>
-        <D.DialogDescription>
-          Its key is erased, and agents on its models can’t work on the server until they get
-          another connection. Add it again with the key to undo this.
-        </D.DialogDescription>
+        <D.DialogTitle>{t('admin.deleteQ', { name: connection?.name ?? '' })}</D.DialogTitle>
+        <D.DialogDescription>{t('admin.models.deleteText')}</D.DialogDescription>
         {error && <FormError>{error}</FormError>}
         <D.DialogFooter>
           <D.DialogClose asChild>
-            <Button variant="quiet">Cancel</Button>
+            <Button variant="quiet">{t('common.cancel')}</Button>
           </D.DialogClose>
           <Button variant="danger" disabled={pending} onClick={() => void remove()}>
-            Delete connection
+            {t('admin.deleteConnection')}
           </Button>
         </D.DialogFooter>
       </D.DialogContent>

@@ -49,6 +49,8 @@ export type ToolCallDecision = {
 export type RunDetail = RunSummary & {
   limits: { maxMinutes: number; maxTurns: number; maxTokens: number } | null;
   cancelRequestedAt: string | null;
+  /** Why a queued run is not picked up, when the server can tell; absent from an older one. */
+  waitsFor?: 'server-seat' | null;
   artifacts: Artifact[];
   /** Absent from a server before the transcript showed approvals. */
   toolCalls?: ToolCallDecision[];

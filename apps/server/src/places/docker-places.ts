@@ -1,6 +1,8 @@
+import { AGENT_VOLUME_LABEL, agentMount, agentVolumeName } from '@agentome/shared';
 import { type Docker, type DockerAttach, dockerError } from './docker.js';
 import type { ServiceSpec } from '../projects/devcontainer.js';
 import {
+  type AgentFolder,
   CLI_MARK,
   codexCliFolders,
   NO_RUNTIME,
@@ -45,6 +47,8 @@ export interface DockerPlaceSettings extends PlaceNetwork {
    * network; unset, runs have none.
    */
   dockerRuntime?: string;
+  /** What each agent's own volume may hold, in GB (AGENTOME_AGENT_DISK_GB): its runs keep to it. */
+  agentDiskGb?: number;
 }
 
 /** Docker's own image, for a run's Docker: the engine, run as root inside gVisor's kernel. */
@@ -64,6 +68,7 @@ export function dockerContainer(
   runId: string,
   folder: string | undefined,
   hosts: string[],
+  agent?: AgentFolder,
 ) {
   const token = settings.egress.dockerTokenOf?.(runId) ?? '';
   const proxy = `http://docker-${runId}:${encodeURIComponent(token)}@${settings.egress.proxy}`;
@@ -97,6 +102,7 @@ export function dockerContainer(
               },
             ]
           : []),
+        ...(agent ? [agentMount(agentVolumeName(agent.id), agent.folder)] : []),
       ],
       Memory: 8 * 1024 ** 3,
       PidsLimit: 2048,
@@ -140,7 +146,18 @@ const projectNames = (id: string, project: string) => {
 };
 
 const filters = (labels: string[]) => encodeURIComponent(JSON.stringify({ label: labels }));
-const runName = (runId: string, role: 'cli' | 'sandbox' | 'docker' = 'cli') =>
+/**
+ * Copies an agent's folder from the place's volume into its own, once: a volume not marked done is
+ * emptied and copied anew, so a copy cut short is never taken for the agent's folders.
+ */
+const COPY_IN = [
+  'set -e',
+  '[ -e /agent/.agentome-copied ] && exit 0',
+  'find /agent -mindepth 1 -maxdepth 1 -exec rm -rf {} +',
+  'if [ -d "/seat/folders/$1" ]; then cp -a "/seat/folders/$1/." /agent/; fi',
+  'touch /agent/.agentome-copied',
+].join('\n');
+const runName = (runId: string, role: 'cli' | 'sandbox' | 'docker' | 'folder' = 'cli') =>
   role === 'cli' ? `agentome-run-${runId}` : `agentome-run-${runId}-${role}`;
 const names = (id: string) => ({
   container: `${NAME}${id}`,
@@ -169,7 +186,12 @@ export function placeContainer(
   return {
     Image: settings.image,
     Cmd: cmd,
-    Env: placeEnv(settings, id).map(([name, value]) => `${name}=${value}`),
+    Env: [
+      ...placeEnv(settings, id),
+      // Each agent's folders in a volume of its own, readied in the run's containers.
+      ['AGENTOME_AGENT_VOLUMES', '1'],
+      ['AGENTOME_AGENT_DISK_GB', String(settings.agentDiskGb ?? 20)],
+    ].map(([name, value]) => `${name}=${value}`),
     User: '1000:1000',
     Labels: { [LABEL]: id },
     HostConfig: {
@@ -220,9 +242,93 @@ export function runContainers(
   runId: string,
   folder: string | undefined,
   given: RunContainers,
+  agent?: AgentFolder,
 ) {
   const { home, seat } = names(id);
-  const container = (role: 'cli' | 'sandbox', mounts: object[]) => ({
+  const container = runContainer(settings, id, runId, given);
+  const onSeat = seatMount(seat);
+  const all = runMounts(runId, folder);
+  // Of the agent's own volume, the run's repository's folder alone: both containers work there,
+  // and neither sees another repository the agent cloned.
+  const own = agent ? [agentMount(agentVolumeName(agent.id), agent.folder)] : [];
+  // A Codex run's CLI container: the CLI and the sign-in, and its working folders empty.
+  const cliMounts = given.codex ? all.filter((mount) => mount.subPath === 'cli') : all;
+  const cli = container('cli', [
+    ...cliMounts.map(onSeat),
+    ...(given.codex ? [] : own),
+    ...Object.values(SIGN_IN).map((path) => ({
+      Type: 'volume',
+      Source: home,
+      Target: path,
+      VolumeOptions: { Subpath: path.slice('/home/node/'.length) },
+    })),
+  ]);
+  // The CLI container's mark, read-only: its bash and git pass every command to the sandbox
+  // (deploy/sandbox-shim.sh), and nothing in it can take the mark away.
+  cli.HostConfig.Tmpfs = {
+    ...cli.HostConfig.Tmpfs,
+    [CLI_MARK]: 'ro,size=4k,mode=0555',
+    ...(given.codex &&
+      Object.fromEntries(
+        codexCliFolders(runId, folder, agent).map((path) => [
+          path,
+          'mode=0755,uid=1000,gid=1000,size=1m',
+        ]),
+      )),
+  };
+  return {
+    cli,
+    // No CLI and no sign-in; of the run's folder, what a command works in and reads.
+    sandbox: container('sandbox', [
+      ...all
+        .filter((mount) => mount.subPath !== 'cli')
+        .flatMap((mount) =>
+          (mount.subPath === `runs/${runId}` ? sandboxMounts(runId) : [mount]).map(onSeat),
+        ),
+      ...own,
+    ]),
+  };
+}
+
+/**
+ * The container of a run's folder steps: a sandbox alone, before the run's own and after
+ * them, with the agent's volume and the git proxy's password, read-only; no service, no sign-in,
+ * not the run's profile or its gateway's config.
+ */
+export function folderContainer(
+  settings: DockerPlaceSettings,
+  id: string,
+  runId: string,
+  agentId: string,
+  key: string,
+  hosts: string[],
+) {
+  const { seat } = names(id);
+  const git = sandboxMounts(runId).filter((mount) => mount.subPath === `runs/${runId}/git`);
+  const body = runContainer(settings, id, runId, {
+    keys: { cli: key, sandbox: key },
+    hosts: { cli: hosts, sandbox: hosts },
+  })('sandbox', [...git.map(seatMount(seat)), agentMount(agentVolumeName(agentId))]);
+  return { ...body, Labels: { ...body.Labels, [ROLE]: 'folder' } };
+}
+
+const seatMount =
+  (seat: string) => (mount: { subPath: string; path: string; readOnly: boolean }) => ({
+    Type: 'volume',
+    Source: seat,
+    Target: mount.path,
+    ReadOnly: mount.readOnly,
+    VolumeOptions: { Subpath: mount.subPath },
+  });
+
+/** A run's container, the place's image and user, locked down as the place is. */
+function runContainer(
+  settings: DockerPlaceSettings,
+  id: string,
+  runId: string,
+  given: RunContainers,
+) {
+  return (role: 'cli' | 'sandbox', mounts: object[]) => ({
     Image: settings.image,
     Cmd: ['run-server', runId],
     Env: [
@@ -254,47 +360,6 @@ export function runContainers(
       ...(placeRuntime(settings.runtime) && { Runtime: placeRuntime(settings.runtime) }),
     },
   });
-  const onSeat = (mount: { subPath: string; path: string; readOnly: boolean }) => ({
-    Type: 'volume',
-    Source: seat,
-    Target: mount.path,
-    ReadOnly: mount.readOnly,
-    VolumeOptions: { Subpath: mount.subPath },
-  });
-  const all = runMounts(runId, folder);
-  // A Codex run's CLI container: the CLI and the sign-in, and its working folders empty.
-  const cliMounts = given.codex ? all.filter((mount) => mount.subPath === 'cli') : all;
-  const cli = container('cli', [
-    ...cliMounts.map(onSeat),
-    ...Object.values(SIGN_IN).map((path) => ({
-      Type: 'volume',
-      Source: home,
-      Target: path,
-      VolumeOptions: { Subpath: path.slice('/home/node/'.length) },
-    })),
-  ]);
-  // The CLI container's mark, read-only: its bash and git pass every command to the sandbox
-  // (deploy/sandbox-shim.sh), and nothing in it can take the mark away.
-  cli.HostConfig.Tmpfs = {
-    ...cli.HostConfig.Tmpfs,
-    [CLI_MARK]: 'ro,size=4k,mode=0555',
-    ...(given.codex &&
-      Object.fromEntries(
-        codexCliFolders(runId, folder).map((path) => [path, 'mode=0755,uid=1000,gid=1000,size=1m']),
-      )),
-  };
-  return {
-    cli,
-    // No CLI and no sign-in; of the run's folder, what a command works in and reads.
-    sandbox: container(
-      'sandbox',
-      all
-        .filter((mount) => mount.subPath !== 'cli')
-        .flatMap((mount) =>
-          (mount.subPath === `runs/${runId}` ? sandboxMounts(runId) : [mount]).map(onSeat),
-        ),
-    ),
-  };
 }
 
 /**
@@ -436,6 +501,76 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
     }
   }
 
+  /** Agents' volumes this launcher saw marked as copied: each is checked once per start. */
+  const copied = new Set<string>();
+
+  /**
+   * An agent's own volume, made at its first run. The image's /agent gives it the node
+   * user the first time it is mounted. An older release kept the agent's folders in the place's
+   * volume: a throw-away container copies them in once and marks the volume, so a copy cut short
+   * (a launcher stopped, a disk full) is begun again from empty, not taken for done. The old
+   * folders stay where they were.
+   */
+  async function agentVolume(id: string, agentId: string): Promise<void> {
+    const name = agentVolumeName(agentId);
+    if (copied.has(name)) return;
+    // Docker answers 201 for a volume there already.
+    const made = await docker('POST', '/volumes/create', {
+      Name: name,
+      Labels: { [AGENT_VOLUME_LABEL]: agentId },
+    });
+    if (made.status !== 201) throw dockerError(made, 'make the agent’s volume');
+    const base = placeContainer(settings, id, []);
+    const exit = await runOnce(
+      // The place's own name, as the Docker guard knows its containers; one for each agent.
+      `${names(id).container}-copy-${agentId}`,
+      {
+        ...base,
+        Entrypoint: ['sh', '-c', COPY_IN, 'sh', agentId],
+        HostConfig: {
+          ...base.HostConfig,
+          RestartPolicy: { Name: 'no' },
+          Mounts: [
+            { Type: 'volume', Source: names(id).seat, Target: '/seat', ReadOnly: true },
+            agentMount(name),
+          ],
+        },
+      },
+      'copy the agent’s folders into its volume',
+    );
+    if (exit !== 0) {
+      throw new Error(`The agent's folders could not be copied into its volume (${String(exit)})`);
+    }
+    copied.add(name);
+  }
+
+  /**
+   * Deletes what still mounts an agent's volume but the run's own: a run that ended badly, or a
+   * copy cut short. One run of an agent at a time is the server's rule by its runs' states; this
+   * makes it so for their containers too, before another mounts the volume.
+   */
+  async function sweepAgent(agentId: string, runId: string) {
+    const volume = agentVolumeName(agentId);
+    const found = await docker(
+      'GET',
+      `/containers/json?all=true&filters=${encodeURIComponent(
+        JSON.stringify({ label: [LABEL], volume: [volume] }),
+      )}`,
+    );
+    if (found.status !== 200) throw dockerError(found, 'find what has the agent’s volume');
+    const listed = (found.body ?? []) as { Names?: string[]; Mounts?: { Name?: string }[] }[];
+    for (const container of listed) {
+      const name = (container.Names?.[0] ?? '').replace(/^\//, '');
+      if (!container.Mounts?.some((mount) => mount.Name === volume)) continue;
+      if (name.startsWith(runName(runId))) continue;
+      if (!/^agentome-(run|place)-/.test(name)) continue;
+      const gone = await docker('DELETE', `/containers/${name}?force=true`);
+      if (gone.status !== 204 && gone.status !== 404) {
+        throw dockerError(gone, 'end what had the agent’s volume');
+      }
+    }
+  }
+
   /** The service containers of a place, of every project. */
   async function servicesOf(id: string) {
     const found = await docker(
@@ -532,7 +667,12 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
    * Starts a run's own Docker and answers `docker:<address>` for its sandbox's /etc/hosts, once
    * dockerd answers there.
    */
-  async function startDocker(id: string, runId: string, folder: string | undefined) {
+  async function startDocker(
+    id: string,
+    runId: string,
+    folder: string | undefined,
+    agent?: AgentFolder,
+  ) {
     await dockerRuntimeChecked();
     const name = runName(runId, 'docker');
     await docker('DELETE', `/containers/${name}?force=true`);
@@ -568,7 +708,7 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
     const made = await docker(
       'POST',
       `/containers/create?name=${name}`,
-      dockerContainer(settings, id, runId, folder, hosts),
+      dockerContainer(settings, id, runId, folder, hosts, agent),
     );
     if (made.status !== 201) throw dockerError(made, 'make the run’s Docker');
     const started = await docker('POST', `/containers/${name}/start`);
@@ -881,19 +1021,33 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
             )
           : [];
       // The run's own Docker first: the sandbox finds it by name.
-      const ownDocker = settings.dockerRuntime ? await startDocker(id, runId, run.folder) : [];
+      // The agent's own volume, made at its first run here, before anything mounts it.
+      if (run.agent) {
+        await agentVolume(id, run.agent.id);
+        await sweepAgent(run.agent.id, runId);
+      }
+      const ownDocker = settings.dockerRuntime
+        ? await startDocker(id, runId, run.folder, run.agent)
+        : [];
       // The place too, by its address: the run's containers knock on it as they start.
       const self = await hostsOn(placeNetwork(id), [
         { match: names(id).container, alias: 'place' },
       ]);
-      const bodies = runContainers(settings, id, runId, run.folder, {
-        codex: run.engine === 'codex',
-        keys,
-        hosts: {
-          cli: [...place, ...self],
-          sandbox: [...place, ...self, ...services, ...ownDocker],
+      const bodies = runContainers(
+        settings,
+        id,
+        runId,
+        run.folder,
+        {
+          codex: run.engine === 'codex',
+          keys,
+          hosts: {
+            cli: [...place, ...self],
+            sandbox: [...place, ...self, ...services, ...ownDocker],
+          },
         },
-      });
+        run.agent,
+      );
       const at: Partial<Record<'cli' | 'sandbox', string>> = {};
       for (const role of ['sandbox', 'cli'] as const) {
         const name = runName(runId, role);
@@ -925,8 +1079,34 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
       };
     },
 
+    async startFolder(id, runId, agentId) {
+      await runtimeChecked();
+      await agentVolume(id, agentId);
+      await sweepAgent(agentId, runId);
+      const key = newRunKey();
+      const place = await ensureNetwork(id);
+      const self = await hostsOn(placeNetwork(id), [
+        { match: names(id).container, alias: 'place' },
+      ]);
+      const name = runName(runId, 'folder');
+      await docker('DELETE', `/containers/${name}?force=true`);
+      const body = folderContainer(settings, id, runId, agentId, key, [...place, ...self]);
+      const made = await docker('POST', `/containers/create?name=${name}`, body);
+      if (made.status !== 201) throw dockerError(made, 'make the run’s folder container');
+      const started = await docker('POST', `/containers/${name}/start`);
+      if (started.status !== 204) throw dockerError(started, 'start the run’s folder container');
+      const [address] = await hostsOn(placeNetwork(id), [{ match: name, alias: 'folder' }]);
+      if (!address) throw new Error('The run’s folder container has no address on the network');
+      return { host: address.slice('folder'.length + 1), port: RUN_PORTS.sandbox, key };
+    },
+
+    async endFolder(_id, runId) {
+      const gone = await docker('DELETE', `/containers/${runName(runId, 'folder')}?force=true`);
+      if (gone.status !== 204 && gone.status !== 404) throw dockerError(gone, 'end the folder');
+    },
+
     async endRun(_id, runId) {
-      for (const role of ['cli', 'sandbox', 'docker'] as const) {
+      for (const role of ['cli', 'sandbox', 'docker', 'folder'] as const) {
         const gone = await docker('DELETE', `/containers/${runName(runId, role)}?force=true`);
         if (gone.status !== 204 && gone.status !== 404) throw dockerError(gone, 'end the run');
       }
@@ -937,7 +1117,8 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
       }
     },
 
-    // In a throw-away container of the place's own kind: nothing else of the place is touched.
+    // In a throw-away container of the place's own kind: nothing else of the place is touched. The
+    // agent's own volume goes whole; the next run makes it anew, empty.
     async removeFolders(id, agent) {
       await runOnce(
         names(id).fresh,
@@ -947,6 +1128,11 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
         },
         'empty the folders',
       );
+      copied.delete(agentVolumeName(agent));
+      const gone = await docker('DELETE', `/volumes/${agentVolumeName(agent)}`);
+      if (gone.status !== 204 && gone.status !== 404) {
+        throw dockerError(gone, 'delete the agent’s volume');
+      }
     },
 
     async shell(id) {

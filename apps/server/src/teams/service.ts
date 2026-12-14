@@ -32,6 +32,8 @@ export const TeamSummary = z.object({
   lead: AgentRef,
   members: z.array(AgentRef),
   steps: TeamBody.shape.steps,
+  /** Team chat (beta): people write to the team, and its lead reads every message. */
+  chatEnabled: z.boolean(),
 });
 export type TeamSummary = z.infer<typeof TeamSummary>;
 
@@ -70,6 +72,7 @@ export async function listTeams(db: Db, userId: string, id?: string): Promise<Te
     lead: ref(lead),
     members: members.filter((row) => row.teamId === team.id).map((row) => ref(row.agent)),
     steps: Steps.catch([]).parse(team.steps),
+    chatEnabled: team.chatEnabled,
   }));
 }
 
@@ -129,6 +132,7 @@ export const TeamChanges = z.object({
   mode: z.enum(['auto', 'manual']).optional(),
   members: TeamBody.shape.members.optional(),
   steps: TeamBody.shape.steps.optional(),
+  chatEnabled: z.boolean().optional(),
 });
 
 /** Renames, gives another lead, mode or steps, or sets the members in their order. */
@@ -156,7 +160,13 @@ export async function updateTeam(
   await db.transaction(async (tx) => {
     await tx
       .update(teams)
-      .set({ name: changes.name ?? team.name, leadAgentId: lead.id, mode: next.mode, steps })
+      .set({
+        name: changes.name ?? team.name,
+        leadAgentId: lead.id,
+        mode: next.mode,
+        steps,
+        chatEnabled: changes.chatEnabled ?? team.chatEnabled,
+      })
       .where(eq(teams.id, id));
     await writeMembers(tx, id, members);
   });

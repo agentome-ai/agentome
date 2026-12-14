@@ -8,23 +8,41 @@ start the server seat.
 
 ## Three places to run
 
-Each agent has a setting that says how it works: open the agent, go to the **Engine & model**
-section and look at **Where it works**.
+Each agent has a setting that says how it works: open the agent, go to the **Model** section and
+look at **Runs on**.
 
-- **With its owner.** The agent runs under its owner's own Claude subscription (Claude Code) or
+- **Claude subscription** or **ChatGPT subscription**: with its owner. The agent runs under its owner's own Claude subscription (Claude Code) or
   ChatGPT sign-in (Codex), while the owner is at work, or in their place while they are away too if
   they choose. No API key is needed. It runs in the
   owner's **place on the server**, a container the platform makes for them, or on a **computer** the
   owner connected. For a company, the place is the usual way: nothing is installed on anyone's
   computer, and the agent works in a closed container. A computer suits a small team without a
   server, and work that needs the person's own machine.
-- **By itself.** The agent runs on the server seat, on a model connection from
+- **API key or LiteLLM**: by itself. The agent runs on the server seat, on a model connection from
   **Admin → Models**. The connection's key stays on the Agentome server: the seat reaches the model
   through the server with the run's own token. Nobody needs to be at work, and tool calls that your
   policies mark **Ask** still wait for a person. Needs a license key.
 
 Either way, the agent's instructions, memory, history and settings stay on the Agentome server; the
 place or the machine only borrows them for one run.
+
+### A place or the server seat
+
+Both are containers on the company's server, and **Admin → Computers** lists both with a server
+icon and says which one each is. They are not interchangeable:
+
+|               | **Place on the server**                              | **Server seat**                                         |
+| ------------- | ---------------------------------------------------- | ------------------------------------------------------- |
+| Whose         | One person's, made from **Your place on the server** | The company's: one for the installation, or a few       |
+| Runs          | Its owner's agents on a subscription                 | Every agent on an API key or LiteLLM                    |
+| Model         | The owner's Claude or ChatGPT subscription           | A model connection's key from **Admin → Models**        |
+| When          | While its owner is at work, or away if they allow it | Any time, with nobody at work                           |
+| Who starts it | The platform, when the person makes their place      | An admin, once: see [The server seat](#the-server-seat) |
+
+A place never takes a run of an agent that works by itself: its volume holds its owner's sign-in,
+which such an agent's commands could reach. Until a server seat is connected, **Admin →
+Computers** says so to admins, an agent on **API key or LiteLLM** says its runs will wait, and a
+queued run says it is waiting for the server seat.
 
 A program called the worker does the running. In a place and on the server seat it runs in a
 container; on a computer it runs as a background service of your login session. In the API all of
@@ -41,7 +59,8 @@ nothing installed on your computer. It wakes when one of your agents has work an
 and sleeps when nothing has run for a while; your sign-in and your agents' working folders stay
 while it sleeps. In your place each agent keeps a working folder per repository between runs, so
 its dependencies and builds stay; whatever a run left uncommitted is saved to a branch
-`agent/leftover-…` before the next one starts. **Working folders → Start fresh** empties an agent's.
+`agent/leftover-…` before the next one starts. **Start fresh** under **Working folders**, on the
+agent's page in **Model**, empties an agent's.
 
 **Work while I'm away** lets your place take your agents' runs when you are not in Agentome: at
 night, in a meeting, on a day off. It is off until you turn it on, and Agentome asks first:
@@ -49,6 +68,36 @@ Anthropic's and OpenAI's terms for personal plans may not allow use with nobody 
 or a block would fall on your account. An admin can turn it off for everyone with **Let people's
 places work while they are away**; your place then waits for you again. For agents that should work
 by themselves, an API key on the server seat is the way that needs nobody's subscription.
+
+#### Coding plans of other vendors
+
+Claude Code in your place also runs on a coding plan of your own from another vendor: GLM (Z.ai),
+Kimi (Moonshot), MiniMax or Qwen (Alibaba Cloud). Sign in once in the terminal of your place with
+the plan's key, from the vendor's console:
+
+```sh
+agentome-seat sign-in glm      # or kimi, minimax, qwen; add --china for an account made in China
+agentome-seat sign-out glm
+```
+
+The key is not shown as you paste it, and it stays on your place's volume as your Claude sign-in
+does: Agentome never sees it, your runs call the vendor directly, and a run's sandbox cannot read
+it. **Subscriptions** under your place lists the plans signed in. Then open an agent on Claude
+Code, keep **With its owner**, and pick the plan's model under **Model**, such as
+`glm-5.4 · GLM Coding Plan`: its runs in your place go to that plan. A run of such a model in a
+place without the plan fails at once and says which command signs in.
+
+| Plan                | Address                                                                                      | Models                                |
+| ------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------- |
+| GLM Coding Plan     | `api.z.ai/api/anthropic`; China `open.bigmodel.cn/api/anthropic`                             | `glm-5.4`, `glm-5.3`, `glm-5.3-flash` |
+| Kimi Code           | `api.kimi.ai/coding`                                                                         | `k3.1-pro`                            |
+| MiniMax Coding Plan | `api.minimax.io/anthropic`; China `api.minimax.cn/anthropic`                                 | `MiniMax-M4`                          |
+| Qwen Coding Plan    | `coding-intl.dashscope.aliyuncs.com/apps/anthropic`; China `coding.dashscope.aliyuncs.com/…` | `qwen3.7-plus`                        |
+
+These plans are personal, as Claude's is, and some vendors limit them to coding tools used by
+their subscriber: Alibaba's Qwen Coding Plan forbids sharing its key and using it in automated
+scripts. Keep such a plan for agents that work while you do, and use the server seat with an API
+key for agents that work by themselves.
 
 Your place keeps only your sign-in in `~/.claude` and `~/.codex`. Before and after each run of
 your agents everything else there goes: settings, MCP servers, hooks and history you set up for
@@ -332,7 +381,7 @@ finishes a run in progress; to disconnect the computer, also revoke it in **Comp
 
 Needs a license key.
 
-An agent set to **By itself** under **Where it works** runs on the server seat: a container next to the
+An agent on **API key or LiteLLM** under **Runs on** runs on the server seat: a container next to the
 Agentome server that runs Claude Code or Codex with a model connection's API key. It needs no person
 at a keyboard. The seat is off until an admin starts it.
 
@@ -348,13 +397,14 @@ at a keyboard. The seat is off until an admin starts it.
    docker compose --profile server-seat up -d
    ```
 
-4. Open an agent, go to **Engine & model**, choose **By itself** under **Where it works**, and pick a
-   **Model connection** and a **Model**: a Claude model for Claude Code, another model for Codex.
+4. Open an agent, go to **Model**, choose **API key or LiteLLM** under **Runs on**, and pick a
+   **Model connection** and a **Model**: any model of a gateway such as LiteLLM, for either engine;
+   on Anthropic's or OpenAI's own API, a Claude model for Claude Code, a GPT model for Codex.
    Click **Save changes**.
 
 ![Admin, Models: a model connection with its address, its models and when it was checked](img/models.jpg)
 
-Only an admin's code connects a server seat. The **By itself** choice is greyed out until a model
+Only an admin's code connects a server seat. The **API key or LiteLLM** choice is greyed out until a model
 connection exists and a license key is in.
 
 How the seat behaves:
@@ -367,7 +417,7 @@ How the seat behaves:
   `NPM_CONFIG_REGISTRY`.
 - It reaches the server and the internet, not the database.
 - Its agents have no shell unless an admin turns on **Allow a shell on the server** for that agent,
-  in **Engine & model**. With a shell the agent's commands could use the run's token, which
+  in **Model**. With a shell the agent's commands could use the run's token, which
   reaches the model and the agent's tools until the run ends, so allow it only to an agent that has
   to run commands, such as tests. The connection's key is never on the seat.
 - For more seats at once, start more: `docker compose --profile server-seat up -d --scale seat=3`.

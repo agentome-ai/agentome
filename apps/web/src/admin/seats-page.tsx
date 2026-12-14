@@ -1,6 +1,7 @@
 import { Cpu, Ellipsis, Laptop, type LucideIcon, Server } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { timeAgo } from '../api';
+import { type Key, locale, t, tn } from '../i18n';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, ErrorState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
@@ -35,29 +36,29 @@ type Pairing = {
   checkout: boolean;
 };
 
-const kinds: Record<Seat['kind'], [string, LucideIcon]> = {
-  'subscription-laptop': ['Person’s computer', Laptop],
-  'api-server': ['API server', Server],
-  'local-model': ['Local model', Cpu],
-  'subscription-server': ['Person’s place on the server', Server],
+const kinds: Record<Seat['kind'], [Key, LucideIcon]> = {
+  'subscription-laptop': ['admin.seats.kind.laptop', Laptop],
+  'api-server': ['admin.seats.kind.api', Server],
+  'local-model': ['admin.seats.kind.local', Cpu],
+  'subscription-server': ['admin.seats.kind.place', Server],
 };
 
 // [label, <col> width, cell classes]. The kind is the name's icon. On narrow screens Last seen
 // gives way; the <col> and its cells hide together, so the cells after keep their columns. A
 // phone reads the table as a list: status and activity under the name, or when it was last seen.
-const columns: [string, string, string][] = [
-  ['Name', '', 'font-medium'],
-  ['Status', 'w-28', ''],
-  ['Last seen', 'w-32 max-lg:hidden', 'text-ink-2 max-lg:hidden'],
-  ['Activity', 'w-60 2xl:w-76', ''],
+const columns: [Key | '', string, string][] = [
+  ['settings.name', '', 'font-medium'],
+  ['admin.seats.status', 'w-28', ''],
+  ['admin.seats.lastSeen', 'w-32 max-lg:hidden', 'text-ink-2 max-lg:hidden'],
+  ['admin.seats.activity', 'w-60 2xl:w-76', ''],
   ['', 'w-14', ''],
 ];
 
 const time = (iso: string) =>
-  new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hour12: false });
 
 function lastSeen(seat: Seat): string {
-  if (!seat.lastSeenAt) return 'Never';
+  if (!seat.lastSeenAt) return t('admin.seats.never');
   const ago = timeAgo(seat.lastSeenAt);
   return ago.charAt(0).toUpperCase() + ago.slice(1);
 }
@@ -95,7 +96,7 @@ export function SeatsPage() {
         setConnecting(true);
       }}
     >
-      {computers ? 'Connect a computer' : 'Connect the server seat'}
+      {t(computers ? 'admin.seats.connect' : 'admin.seats.connectServer')}
     </Button>
   );
   const canConnect = computers || admin;
@@ -103,30 +104,26 @@ export function SeatsPage() {
   return (
     <>
       <PageHeader
-        title="Computers"
+        title={t('shell.computers')}
         // A member reaches the page from their menu: Admin is not theirs to go back to.
-        crumbs={admin ? [{ label: 'Admin', to: '/admin' }] : undefined}
-        phoneBack={admin ? undefined : { label: 'More', to: '/more' }}
+        crumbs={admin ? [{ label: t('section.admin'), to: '/admin' }] : undefined}
+        phoneBack={admin ? undefined : { label: t('shell.more'), to: '/more' }}
         actions={seats?.length && canConnect ? connect : undefined}
       />
       <div className={cn('pt-4 pb-24', frame.wide)}>
         <PlaceSection onComputers={setComputers} admin={admin} />
         <p className="mb-4 max-w-[72ch] text-read text-ink-2">
-          {computers
-            ? 'The computers that run your agents. A computer takes runs only while you are signed in to it and using it.'
-            : 'This server runs agents only on the server. A computer connected earlier takes no runs: disconnect it here.'}
+          {t(computers ? 'admin.seats.intro' : 'admin.seats.introServer')}
         </p>
         {seats === null && error ? (
-          <ErrorState title="Couldn't load the computers" onRetry={() => void reload()}>
+          <ErrorState title={t('admin.seats.loadFailed')} onRetry={() => void reload()}>
             {error.message}
           </ErrorState>
         ) : seats === null ? (
-          <LoadingState label="Loading the computers" />
+          <LoadingState label={t('admin.seats.loading')} />
         ) : seats.length === 0 ? (
-          <EmptyState title="No computers connected" action={canConnect ? connect : undefined}>
-            {computers
-              ? 'Connect the computer you work on, and your agents run there with your Claude subscription.'
-              : 'Your agents run in your place on the server.'}
+          <EmptyState title={t('admin.seats.empty')} action={canConnect ? connect : undefined}>
+            {t(computers ? 'admin.seats.emptyText' : 'admin.seats.emptyServer')}
           </EmptyState>
         ) : (
           <SeatsTable
@@ -141,6 +138,14 @@ export function SeatsPage() {
                 sandbox: setSandboxing,
               };
               open[action](seat);
+            }}
+          />
+        )}
+        {admin && seats !== null && !seats.some(isServerSeat) && (
+          <ServerSeatNote
+            onConnect={() => {
+              row.current = '';
+              setConnecting(true);
             }}
           />
         )}
@@ -190,6 +195,42 @@ export function SeatsPage() {
   );
 }
 
+const isServerSeat = (seat: Seat) => seat.kind === 'api-server' && seat.status === 'active';
+
+/**
+ * What an admin sees while no server seat is connected: what it is, that agents set to work by
+ * themselves wait for it, and how to start it. A place looks like one, and is not.
+ */
+function ServerSeatNote(props: { onConnect: () => void }) {
+  return (
+    <section aria-labelledby="server-seat-heading" className="mt-8">
+      <div className="max-w-[72ch] border-t border-line pt-4">
+        <h2 id="server-seat-heading" className="flex items-center gap-2 text-section text-ink">
+          <Server aria-hidden="true" className="size-4 text-ink-3" />
+          {t('admin.seats.serverSeat')}
+          <span className="font-normal text-ink-3">· {t('admin.seats.notConnected')}</span>
+        </h2>
+        <p className="mt-2 text-read text-ink-2">
+          {tn('admin.seats.serverSeatText', {
+            mode: (
+              <strong className="font-medium text-ink">{t('admin.seats.serverSeatMode')}</strong>
+            ),
+          })}
+        </p>
+        <p className="mt-2 text-read text-ink-2">
+          {tn('admin.seats.serverSeatHow', {
+            compose: <code>compose.yaml</code>,
+            command: <code>docker compose --profile server-seat up -d</code>,
+          })}
+        </p>
+        <div className="mt-3">
+          <Button onClick={props.onConnect}>{t('admin.seats.connectServerSeat')}</Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function SeatsTable(props: {
   seats: Seat[];
   onAction: (seat: Seat, action: 'settings' | 'revoke' | 'remove' | 'update' | 'sandbox') => void;
@@ -206,7 +247,7 @@ function SeatsTable(props: {
         <TableRow>
           {columns.map(([label, , className]) => (
             <TableHead key={label || 'actions'} className={className}>
-              {label || <span className="sr-only">Actions</span>}
+              {label ? t(label) : <span className="sr-only">{t('common.actions')}</span>}
             </TableHead>
           ))}
         </TableRow>
@@ -236,15 +277,23 @@ function SeatsTable(props: {
                 <span className="flex min-w-0 items-center gap-2">
                   <Kind className="size-4 shrink-0 text-ink-3 max-md:hidden" />
                   <span className="truncate">{seat.name}</span>
-                  <span className="sr-only">, {kind}</span>
+                  {/* A place and the server seat look alike: the kind is said for both. */}
+                  {seat.kind === 'api-server' || seat.kind === 'subscription-server' ? (
+                    <span className="shrink-0 font-normal text-ink-3">
+                      <span className="sr-only">, </span>
+                      {t(kind)}
+                    </span>
+                  ) : (
+                    <span className="sr-only">, {t(kind)}</span>
+                  )}
                 </span>
               </TableCell>
               <TableCell>
                 {revoked ? (
-                  <span className="text-ink-3">Revoked</span>
+                  <span className="text-ink-3">{t('admin.seats.revoked')}</span>
                 ) : (
                   <Presence online={online} className={cn(!online && 'text-ink-2')}>
-                    {online ? 'Online' : 'Offline'}
+                    {t(online ? 'admin.online' : 'admin.offline')}
                   </Presence>
                 )}
               </TableCell>
@@ -254,18 +303,20 @@ function SeatsTable(props: {
               </TableCell>
               <TableCell className={columns[3]?.[2]}>
                 {seat.activeRun ? (
-                  <Status status="running">Running {seat.activeRun.agentName}</Status>
+                  <Status status="running">
+                    {t('admin.runningAgent', { agent: seat.activeRun.agentName })}
+                  </Status>
                 ) : waitsForSandbox(seat) ? (
                   // Windows: its runs wait in the queue until an admin allows it (the row's menu).
-                  <span className="text-ink-2">Waiting for an admin</span>
+                  <span className="text-ink-2">{t('admin.seats.waitingAdmin')}</span>
                 ) : signedOut ? (
                   // Its runs wait in the queue until the person signs in on that computer.
                   <span className="text-ink-2">{signedOut}</span>
                 ) : seat.updateCommand ? (
                   // It still takes runs; the row's menu has the command that updates it.
-                  <span className="text-ink-2">Worker out of date</span>
+                  <span className="text-ink-2">{t('admin.seats.outdated')}</span>
                 ) : (
-                  online && <span className="text-ink-3">Ready for runs</span>
+                  online && <span className="text-ink-3">{t('admin.seats.ready')}</span>
                 )}
               </TableCell>
               <TableCell data-menu className="py-0 pr-2 text-right">
@@ -274,7 +325,7 @@ function SeatsTable(props: {
                     <Button
                       variant="quiet"
                       size="icon-sm"
-                      aria-label={`Actions for ${seat.name}`}
+                      aria-label={t('common.actionsFor', { what: seat.name })}
                       data-actions={seat.id}
                     >
                       <Ellipsis />
@@ -284,31 +335,33 @@ function SeatsTable(props: {
                     {revoked ? (
                       // A record once revoked: the one thing left to do with it is to let it go.
                       <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'remove')}>
-                        Remove from the list
+                        {t('admin.seats.removeFromList')}
                       </M.DropdownMenuItem>
                     ) : (
                       <>
                         {seat.updateCommand && (
                           <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'update')}>
-                            Update the worker
+                            {t('admin.seats.update')}
                           </M.DropdownMenuItem>
                         )}
                         {admin && seat.sandbox.none && (
                           <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'sandbox')}>
-                            {seat.sandbox.allowedAt
-                              ? 'Stop runs without a sandbox'
-                              : 'Allow runs without a sandbox'}
+                            {t(
+                              seat.sandbox.allowedAt
+                                ? 'admin.seats.stopNoSandbox'
+                                : 'admin.seats.allowNoSandbox',
+                            )}
                           </M.DropdownMenuItem>
                         )}
                         <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'settings')}>
-                          Settings
+                          {t('shell.settings')}
                         </M.DropdownMenuItem>
                         <M.DropdownMenuSeparator />
                         <M.DropdownMenuItem
                           variant="danger"
                           onSelect={() => props.onAction(seat, 'revoke')}
                         >
-                          Revoke seat
+                          {t('admin.seats.revoke')}
                         </M.DropdownMenuItem>
                       </>
                     )}
@@ -351,19 +404,17 @@ function ConnectDialog(props: {
     <D.Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <D.DialogContent size="wide" onCloseAutoFocus={props.onCloseAutoFocus}>
         <D.DialogTitle>
-          {props.computers ? 'Connect a computer' : 'Connect the server seat'}
+          {t(props.computers ? 'admin.seats.connect' : 'admin.seats.connectServer')}
         </D.DialogTitle>
         <D.DialogDescription>
-          {props.computers
-            ? 'Run this command in a terminal on the computer you want to connect. It needs Node.js 20 or later and Claude Code or Codex, signed in with your own subscription.'
-            : 'Run this command on the machine that runs Agentome. The server seat runs agents set to the server, on a model connection.'}
+          {t(props.computers ? 'admin.seats.connectText' : 'admin.seats.connectServerText')}
         </D.DialogDescription>
         {pairing === null ? (
           <p role="status" className="py-6 text-ink-2">
-            Creating a code…
+            {t('admin.seats.creatingCode')}
           </p>
         ) : pairing instanceof ApiError ? (
-          <ErrorState title="Couldn't create a code" onRetry={() => setAttempt((n) => n + 1)}>
+          <ErrorState title={t('admin.seats.codeFailed')} onRetry={() => setAttempt((n) => n + 1)}>
             {pairing.message}
           </ErrorState>
         ) : (
@@ -373,33 +424,31 @@ function ConnectDialog(props: {
                 {pairing.code}
               </p>
               <p className="mt-1 text-small text-ink-3">
-                Works once, until {time(pairing.expiresAt)}.
+                {t('admin.seats.worksOnce', { time: time(pairing.expiresAt) })}
               </p>
             </div>
             {!props.computers ? null : !pairing.windowsCommand ? (
               <div>
-                <Copyable label="Copy command" value={pairing.command} />
+                <Copyable label={t('settings.tokens.copyCommand')} value={pairing.command} />
                 {pairing.checkout && (
-                  <p className="mt-2 text-small text-ink-3">
-                    Run it in a checkout of the repository.
-                  </p>
+                  <p className="mt-2 text-small text-ink-3">{t('admin.seats.checkout')}</p>
                 )}
               </div>
             ) : (
               <Tabs defaultValue={windowsBrowser() ? 'windows' : 'unix'} className="grid gap-3">
-                <TabsList aria-label="The computer's system">
-                  <TabsTrigger value="unix">macOS or Linux</TabsTrigger>
+                <TabsList aria-label={t('admin.seats.system')}>
+                  <TabsTrigger value="unix">{t('admin.seats.unix')}</TabsTrigger>
                   <TabsTrigger value="windows">Windows</TabsTrigger>
                 </TabsList>
                 <TabsContent value="unix">
-                  <Copyable label="Copy command" value={pairing.command} />
+                  <Copyable label={t('settings.tokens.copyCommand')} value={pairing.command} />
                 </TabsContent>
                 <TabsContent value="windows" className="grid gap-2">
-                  <Copyable label="Copy command" value={pairing.windowsCommand} />
-                  <p className="text-small text-ink-3">
-                    Run it in PowerShell. Windows has no sandbox for the agent’s commands: the
-                    computer takes runs once an admin allows it to run them without one.
-                  </p>
+                  <Copyable
+                    label={t('settings.tokens.copyCommand')}
+                    value={pairing.windowsCommand}
+                  />
+                  <p className="text-small text-ink-3">{t('admin.seats.windows')}</p>
                 </TabsContent>
               </Tabs>
             )}
@@ -407,12 +456,10 @@ function ConnectDialog(props: {
             {admin && (
               <div className={cn('grid gap-2', props.computers && 'border-t border-line pt-4')}>
                 {props.computers && (
-                  <p className="text-small text-ink-2">
-                    Or connect the server seat with it, on the machine that runs Agentome:
-                  </p>
+                  <p className="text-small text-ink-2">{t('admin.seats.orServer')}</p>
                 )}
                 <Copyable
-                  label="Copy command"
+                  label={t('settings.tokens.copyCommand')}
                   value={`docker compose run --rm seat connect ${pairing.code} --server http://app:3000`}
                 />
               </div>
@@ -421,7 +468,7 @@ function ConnectDialog(props: {
         )}
         <D.DialogFooter>
           <D.DialogClose asChild>
-            <Button>Done</Button>
+            <Button>{t('common.done')}</Button>
           </D.DialogClose>
         </D.DialogFooter>
       </D.DialogContent>
@@ -471,10 +518,10 @@ function SettingsDialog(props: RowDialogProps) {
 
   function save(event: FormEvent) {
     event.preventDefault();
-    if (!name.trim()) return action.setError('Enter a name for this computer.');
+    if (!name.trim()) return action.setError(t('admin.seats.nameMissing'));
     const idleMinutes = Number(idle);
     if (!Number.isInteger(idleMinutes) || idleMinutes < 5 || idleMinutes > 120) {
-      return action.setError('Idle time is a whole number of minutes from 5 to 120.');
+      return action.setError(t('admin.seats.idleRange'));
     }
     const body = JSON.stringify({ name, idleMinutes });
     void action.run(() => api(`/api/seats/${props.seat?.id}`, { method: 'PATCH', body }));
@@ -484,15 +531,13 @@ function SettingsDialog(props: RowDialogProps) {
     <D.Dialog open={props.seat !== null} onOpenChange={(open) => !open && props.onClose()}>
       <D.DialogContent onCloseAutoFocus={props.onCloseAutoFocus}>
         <form onSubmit={save} className="grid gap-4">
-          <D.DialogTitle>Settings of {props.seat?.name}</D.DialogTitle>
-          <D.DialogDescription>
-            The name shows in the sidebar and next to its runs. The idle time is how long the
-            computer may stand without anyone at the keyboard before it takes no runs; the worker
-            picks a change up within a minute.
-          </D.DialogDescription>
+          <D.DialogTitle>
+            {t('admin.seats.settingsOf', { name: props.seat?.name ?? '' })}
+          </D.DialogTitle>
+          <D.DialogDescription>{t('admin.seats.settingsText')}</D.DialogDescription>
           <div className="grid gap-1.5">
             <label htmlFor="seat-name" className="font-medium">
-              Name
+              {t('settings.name')}
             </label>
             <Input
               id="seat-name"
@@ -505,7 +550,7 @@ function SettingsDialog(props: RowDialogProps) {
           </div>
           <div className="grid gap-1.5">
             <label htmlFor="seat-idle" className="font-medium">
-              Idle time, minutes
+              {t('admin.seats.idle')}
             </label>
             <Input
               id="seat-idle"
@@ -516,7 +561,7 @@ function SettingsDialog(props: RowDialogProps) {
               aria-describedby={action.error ? 'seat-error' : 'seat-idle-hint'}
             />
             <p id="seat-idle-hint" className="text-small text-ink-3">
-              From 5 to 120. Runs happen only while somebody is at the computer.
+              {t('admin.seats.idleHint')}
             </p>
           </div>
           {action.error && (
@@ -527,11 +572,11 @@ function SettingsDialog(props: RowDialogProps) {
           <D.DialogFooter>
             <D.DialogClose asChild>
               <Button variant="quiet" type="button">
-                Cancel
+                {t('common.cancel')}
               </Button>
             </D.DialogClose>
             <Button variant="primary" type="submit" disabled={action.busy}>
-              Save
+              {t('common.save')}
             </Button>
           </D.DialogFooter>
         </form>
@@ -550,16 +595,14 @@ function UpdateDialog(props: Omit<RowDialogProps, 'onDone'>) {
   return (
     <D.Dialog open={seat !== null} onOpenChange={(open) => !open && props.onClose()}>
       <D.DialogContent size="wide" onCloseAutoFocus={props.onCloseAutoFocus}>
-        <D.DialogTitle>Update the worker on {seat?.name}</D.DialogTitle>
+        <D.DialogTitle>{t('admin.seats.updateOn', { name: seat?.name ?? '' })}</D.DialogTitle>
         <D.DialogDescription>
-          {laptop
-            ? 'This computer runs an older worker than this server hands out. Run this command in a terminal on it, when it has no run in progress. It stays connected, with its name and settings.'
-            : 'The seat runs an older image than the server. Start it again from the server’s version, on the machine that runs it. It stays connected.'}
+          {t(laptop ? 'admin.seats.updateLaptop' : 'admin.seats.updateServer')}
         </D.DialogDescription>
-        <Copyable label="Copy command" value={seat?.updateCommand ?? ''} />
+        <Copyable label={t('settings.tokens.copyCommand')} value={seat?.updateCommand ?? ''} />
         <D.DialogFooter>
           <D.DialogClose asChild>
-            <Button>Done</Button>
+            <Button>{t('common.done')}</Button>
           </D.DialogClose>
         </D.DialogFooter>
       </D.DialogContent>
@@ -586,14 +629,14 @@ function SandboxDialog(props: RowDialogProps) {
     <D.Dialog open={seat !== null} onOpenChange={(open) => !open && props.onClose()}>
       <D.DialogContent onCloseAutoFocus={props.onCloseAutoFocus}>
         <D.DialogTitle>
-          {allowed
-            ? `Stop runs without a sandbox on ${seat?.name}?`
-            : `Allow runs without a sandbox on ${seat?.name}?`}
+          {t(allowed ? 'admin.seats.stopQ' : 'admin.seats.allowQ', { name: seat?.name ?? '' })}
         </D.DialogTitle>
         <D.DialogDescription>
           {allowed
-            ? `The computer stops taking runs${seat?.activeRun ? `, and its run of ${seat.activeRun.agentName} is cancelled` : ''}. It stays connected, and you can allow it again.`
-            : `${seat?.owner.name}’s computer runs Windows, which has no sandbox for the agent’s commands. They will read what ${seat?.owner.name} can read on it, including files outside the project, and reach any address it reaches. Allow it on a computer kept for work, such as a company virtual machine.`}
+            ? `${seat?.activeRun ? t('admin.seats.stopsCancelled', { agent: seat.activeRun.agentName }) : t('admin.seats.stops')} ${t('admin.seats.stopsStays')}`
+            : t('admin.seats.allowText', {
+                owner: seat?.owner.name ?? '',
+              })}
         </D.DialogDescription>
         {action.error && (
           <p role="alert" className="text-failed">
@@ -602,14 +645,14 @@ function SandboxDialog(props: RowDialogProps) {
         )}
         <D.DialogFooter>
           <D.DialogClose asChild>
-            <Button variant="quiet">Cancel</Button>
+            <Button variant="quiet">{t('common.cancel')}</Button>
           </D.DialogClose>
           <Button
             variant={allowed ? 'danger' : 'primary'}
             disabled={action.busy}
             onClick={() => void decide()}
           >
-            {allowed ? 'Stop runs' : 'Allow runs'}
+            {t(allowed ? 'admin.seats.stopRuns' : 'admin.seats.allowRuns')}
           </Button>
         </D.DialogFooter>
       </D.DialogContent>
@@ -624,10 +667,8 @@ function RemoveDialog(props: RowDialogProps) {
   return (
     <D.Dialog open={seat !== null} onOpenChange={(open) => !open && props.onClose()}>
       <D.DialogContent onCloseAutoFocus={props.onCloseAutoFocus}>
-        <D.DialogTitle>Remove {seat?.name} from the list?</D.DialogTitle>
-        <D.DialogDescription>
-          It was revoked already and cannot come back. Its past runs keep its name.
-        </D.DialogDescription>
+        <D.DialogTitle>{t('admin.seats.removeQ', { name: seat?.name ?? '' })}</D.DialogTitle>
+        <D.DialogDescription>{t('admin.seats.removeText')}</D.DialogDescription>
         {action.error && (
           <p role="alert" className="text-failed">
             {action.error}
@@ -635,7 +676,7 @@ function RemoveDialog(props: RowDialogProps) {
         )}
         <D.DialogFooter>
           <D.DialogClose asChild>
-            <Button variant="quiet">Cancel</Button>
+            <Button variant="quiet">{t('common.cancel')}</Button>
           </D.DialogClose>
           <Button
             variant="primary"
@@ -644,7 +685,7 @@ function RemoveDialog(props: RowDialogProps) {
               void action.run(() => api(`/api/seats/${seat?.id}/remove`, { method: 'POST' }))
             }
           >
-            Remove
+            {t('admin.seats.remove')}
           </Button>
         </D.DialogFooter>
       </D.DialogContent>
@@ -658,11 +699,11 @@ function RevokeDialog(props: RowDialogProps) {
   return (
     <D.Dialog open={seat !== null} onOpenChange={(open) => !open && props.onClose()}>
       <D.DialogContent onCloseAutoFocus={props.onCloseAutoFocus}>
-        <D.DialogTitle>Revoke {seat?.name}?</D.DialogTitle>
+        <D.DialogTitle>{t('admin.seats.revokeQ', { name: seat?.name ?? '' })}</D.DialogTitle>
         <D.DialogDescription>
-          The computer stops taking runs at once
-          {seat?.activeRun ? `, and its run of ${seat.activeRun.agentName} is cancelled` : ''}. To
-          use it again, connect it with a new code.
+          {seat?.activeRun
+            ? t('admin.seats.revokeRun', { agent: seat.activeRun.agentName })
+            : t('admin.seats.revokeText')}
         </D.DialogDescription>
         {action.error && (
           <p role="alert" className="text-failed">
@@ -671,7 +712,7 @@ function RevokeDialog(props: RowDialogProps) {
         )}
         <D.DialogFooter>
           <D.DialogClose asChild>
-            <Button variant="quiet">Cancel</Button>
+            <Button variant="quiet">{t('common.cancel')}</Button>
           </D.DialogClose>
           <Button
             variant="danger"
@@ -680,7 +721,7 @@ function RevokeDialog(props: RowDialogProps) {
               void action.run(() => api(`/api/seats/${seat?.id}`, { method: 'DELETE' }))
             }
           >
-            Revoke seat
+            {t('admin.seats.revoke')}
           </Button>
         </D.DialogFooter>
       </D.DialogContent>

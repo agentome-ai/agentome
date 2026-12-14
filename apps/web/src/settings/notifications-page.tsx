@@ -1,6 +1,7 @@
 import { BellRing } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { api, asApiError } from '../api';
+import { type Key, t } from '../i18n';
 import { pushState, turnOff, turnOn, type PushState } from '../shell/push';
 import { frame, PageHeader } from '../shell/page-header';
 import { Button } from '../ui/button';
@@ -13,14 +14,11 @@ import { Panel } from './panel';
 // device, and says plainly what stands in the way when it cannot be done here. A page of its
 // own: a switch for this device, a test once it is on.
 
-const BLOCKED: Partial<Record<PushState, string>> = {
-  insecure:
-    "This address isn't HTTPS, so the browser won't deliver notifications. An administrator can turn on HTTPS for Agentome.",
-  install:
-    'On iPhone and iPad, notifications go to the installed app. In Safari, tap Share, then Add to Home Screen, open Agentome from the Home Screen and turn them on there.',
-  unsupported: "This browser can't receive notifications.",
-  denied:
-    'Notifications are blocked for Agentome in this browser. Allow them in its site settings, then open this page again.',
+const BLOCKED: Partial<Record<PushState, Key>> = {
+  insecure: 'settings.push.insecure',
+  install: 'settings.push.install',
+  unsupported: 'settings.push.unsupported',
+  denied: 'settings.push.denied',
 };
 
 export function NotificationsPage() {
@@ -52,19 +50,26 @@ export function NotificationsPage() {
     const { sent } = await api<{ sent: number }>('/api/me/push/test', { body: {} });
     setNote(
       sent === 0
-        ? 'No device took it. Turn notifications off and on again here.'
-        : `Sent to ${sent === 1 ? 'this device' : `${sent} devices`}.`,
+        ? t('settings.push.noDevice')
+        : sent === 1
+          ? t('settings.push.sentHere')
+          : t('settings.push.sentMany', { count: sent }),
     );
   }
 
-  const blocked = state && BLOCKED[state];
+  const blockedKey = state && BLOCKED[state];
+  const blocked = blockedKey && t(blockedKey);
   const settable = state === 'on' || state === 'off';
   return (
     <>
-      <PageHeader title="Notifications" titleIn="bar" phoneBack={{ label: 'More', to: '/more' }} />
+      <PageHeader
+        title={t('shell.notifications')}
+        titleIn="bar"
+        phoneBack={{ label: t('shell.more'), to: '/more' }}
+      />
       <div className={cn('grid gap-8 pt-8 pb-24 max-md:gap-5.5 max-md:pt-3', frame.read)}>
         <Panel
-          title="This device"
+          title={t('settings.push.thisDevice')}
           footer={
             state === 'on' ? (
               <>
@@ -74,7 +79,7 @@ export function NotificationsPage() {
                   </p>
                 )}
                 <Button disabled={pending} onClick={() => void act(test)}>
-                  Send a test
+                  {t('settings.push.test')}
                 </Button>
               </>
             ) : undefined
@@ -84,10 +89,10 @@ export function NotificationsPage() {
             <BellRing aria-hidden="true" className="size-4.5 shrink-0 text-ink-2" />
             <div className="grid min-w-0 flex-1 gap-0.5">
               <label htmlFor={id} className="font-medium">
-                Push notifications
+                {t('settings.push.title')}
               </label>
               <p id={`${id}-note`} className="text-small text-ink-3">
-                When an approval waits on your agent, and when a run you started finishes or fails.
+                {t('settings.push.hint')}
               </p>
             </div>
             <Switch
@@ -100,7 +105,9 @@ export function NotificationsPage() {
           </div>
           {(state === undefined || blocked || error) && (
             <div className="px-4 py-3 max-md:px-3.5" aria-live="polite">
-              {state === undefined && !error && <p className="text-ink-2">Checking this device…</p>}
+              {state === undefined && !error && (
+                <p className="text-ink-2">{t('settings.push.checking')}</p>
+              )}
               {blocked && <p className="text-ink-2">{blocked}</p>}
               {error && <FormError>{error}</FormError>}
             </div>

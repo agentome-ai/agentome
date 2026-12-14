@@ -45,6 +45,17 @@ export interface Settings {
    * mounts. Only a place has it: the worker clears what a run left in it.
    */
   signInHome?: string;
+  /**
+   * `AGENTOME_SEAT_GUARD`: on a server seat, the socket of its docker guard (compose's
+   * `seat-guard`), through which each run's CLI and commands go into containers of their own.
+   */
+  seatGuard?: string;
+  /**
+   * `AGENTOME_AGENT_VOLUMES=1` in a place the launcher made with them, or a server seat with its
+   * guard: each agent keeps its folders in a volume of its own, of at most this many
+   * bytes (`AGENTOME_AGENT_DISK_GB`, 20 by default).
+   */
+  agentVolumes?: { diskBytes: number };
 }
 
 export function readSettings(env: NodeJS.ProcessEnv = process.env): Settings {
@@ -56,6 +67,14 @@ export function readSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     );
   }
   const home = env.AGENTOME_WORKER_HOME?.trim();
+  const disk = env.AGENTOME_AGENT_DISK_GB?.trim() || '20';
+  const diskGb = Number(disk);
+  if (!Number.isFinite(diskGb) || diskGb <= 0) {
+    throw new UserError(`AGENTOME_AGENT_DISK_GB must be a number of gigabytes, not "${disk}".`);
+  }
+  const place = env.AGENTOME_WORKER_PLACE?.trim() === '1';
+  const guarded = env.AGENTOME_WORKER_SERVER?.trim() === '1' && !!env.AGENTOME_SEAT_GUARD?.trim();
+  const volumes = (place && env.AGENTOME_AGENT_VOLUMES?.trim() === '1') || guarded;
   return {
     home: home ? resolve(home) : join(homedir(), '.agentome'),
     idleMinutes,
@@ -63,6 +82,9 @@ export function readSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     server: env.AGENTOME_WORKER_SERVER?.trim() === '1',
     place: env.AGENTOME_WORKER_PLACE?.trim() === '1',
     ...(env.AGENTOME_WORKER_PLACE?.trim() === '1' && { signInHome: homedir() }),
+    ...(env.AGENTOME_WORKER_SERVER?.trim() === '1' &&
+      env.AGENTOME_SEAT_GUARD?.trim() && { seatGuard: env.AGENTOME_SEAT_GUARD.trim() }),
+    ...(volumes && { agentVolumes: { diskBytes: Math.floor(diskGb * 1024 ** 3) } }),
   };
 }
 

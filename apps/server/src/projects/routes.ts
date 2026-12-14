@@ -3,6 +3,7 @@ import {
   type Db,
   logEntries,
   projectIntakeEnum,
+  projectNetworkModeEnum,
   runs,
   sql,
   tasks,
@@ -15,7 +16,7 @@ import { repositoryProblem } from '../routes/tasks.js';
 import { HostPattern, Name, Text } from '../routes/validators.js';
 import { browserOnly } from '../auth.js';
 import { AppError } from '../errors.js';
-import { hostAllowed } from '../places/egress.js';
+import { hostAllowed, projectHosts } from '../places/egress.js';
 import { agentFor } from '../agents/service.js';
 import {
   assignAgent,
@@ -96,6 +97,9 @@ const ProjectView = ProjectSummary.extend({
   repositories: z.array(z.string()),
   // What a run in a place on the server may reach past Agentome and the model vendors.
   allowedHosts: z.array(z.string()),
+  // What it reaches besides those hosts: nothing more, public registries and code hosts, or any
+  // public host.
+  networkMode: z.enum(projectNetworkModeEnum.enumValues),
   // What its main repository's devcontainer asks to run next to an agent in a place.
   environment: z
     .object({
@@ -115,6 +119,8 @@ const ProjectView = ProjectSummary.extend({
       name: z.string(),
       roleTitle: z.string(),
       status: z.enum(agentStatusEnum.enumValues),
+      // The project's team's lead or under it.
+      inTeam: z.boolean(),
     }),
   ),
   connections: z.array(
@@ -188,7 +194,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{
       onRequest: app.requireSession,
       schema: {
         summary:
-          "Changes a project. repositories replaces the list, main one first; each must fall under a code-host connection of the project. teamId names the team that takes the project's tasks (its agents join the project); intake auto has its lead take a new task at once; allowedHosts (an admin's) are what its runs in places on the server may reach",
+          "Changes a project. repositories replaces the list, main one first; each must fall under a code-host connection of the project. teamId names the team that takes the project's tasks (its agents join the project); intake auto has its lead take a new task at once; allowedHosts (an admin's) are what its runs in places on the server may reach; networkMode (an admin's) adds to them nothing (closed), public package registries and code hosts (development) or any public host (open)",
         params: IdParams,
         body: z.object({
           name: Name.optional(),
@@ -197,6 +203,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{
           repositories: Repositories.optional(),
           // The hosts a run in a place on the server may reach: names, *.suffix or IPv4. An admin's.
           allowedHosts: z.array(HostPattern).max(100).optional(),
+          networkMode: z.enum(projectNetworkModeEnum.enumValues).optional(),
           teamId: z.uuid().nullable().optional(),
           intake: z.enum(projectIntakeEnum.enumValues).optional(),
           // What the runs of its tasks may cost in a calendar month; null is no limit.
@@ -213,12 +220,14 @@ export const projectRoutes: FastifyPluginAsyncZod<{
     async (request) => {
       await requireProjectEditor(db, request.params.id, request.user);
       // The hosts open the company's network to the agents: an admin's call, like connections.
-      if (request.body.allowedHosts && request.user.role !== 'admin') {
-        throw new AppError('forbidden', 'Only an admin changes the hosts a project may reach');
+      const network =
+        request.body.allowedHosts !== undefined || request.body.networkMode !== undefined;
+      if (network && request.user.role !== 'admin') {
+        throw new AppError('forbidden', 'Only an admin changes what a project’s runs may reach');
       }
       // In the browser only: a token, an assistant's say, could be led by text a repository
       // wrote to open the company's network.
-      if (request.body.allowedHosts) browserOnly(request);
+      if (network) browserOnly(request);
       if (request.body.usdPerMonth != null) await requireEnterprise(db, 'budgets');
       if (request.body.teamId) await requireOwnTeam(db, request.body.teamId, request.user);
       // A person names only their own agent as the reviewer, as they put only their own on it.
@@ -262,10 +271,17 @@ export const projectRoutes: FastifyPluginAsyncZod<{
         throw new AppError('forbidden', 'Only an admin sees the hosts a project was refused');
       }
       const project = await projectView(db, request.params.id);
-      const found = await db.execute<{ host: string; port: number; count: number; last_at: string }>(
+      const found = await db.execute<{
+        host: string;
+        port: number;
+        count: number;
+        last_at: string;
+        listed: boolean;
+      }>(
         sql`select l.context->>'host' as host, coalesce((l.context->>'port')::int, 443) as port,
                    sum(coalesce((l.context->>'count')::int, 1))::int as count,
-                   max(l.at) as last_at
+                   max(l.at) as last_at,
+                   bool_and(coalesce(l.context->>'reason', 'not-listed') = 'not-listed') as listed
               from ${logEntries} l
               join ${runs} r on r.id = l.run_id
               join ${tasks} t on t.id = r.task_id
@@ -279,7 +295,17 @@ export const projectRoutes: FastifyPluginAsyncZod<{
       );
       return {
         hosts: found
-          .filter((row) => !hostAllowed(row.host, row.port, project.allowedHosts))
+          .filter(
+            (row) =>
+              // Refused for its address or its TLS, it stays: its name was let out, and only an
+              // exact host reaches the company's own addresses.
+              !row.listed ||
+              !hostAllowed(
+                row.host,
+                row.port,
+                projectHosts(project.networkMode, project.allowedHosts),
+              ),
+          )
           .map((row) => ({
             host: row.host,
             port: row.port,

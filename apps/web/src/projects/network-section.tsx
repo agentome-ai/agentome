@@ -8,8 +8,9 @@ import { DropdownMenuItem } from '../ui/dropdown-menu';
 import { Field, FormError } from '../ui/field';
 import { Input } from '../ui/input';
 import { Row } from '../ui/list-row';
+import { RadioGroup, RadioSegment } from '../ui/radio-group';
 import { Section } from '../ui/section';
-import type { ProjectView } from './projects-data';
+import type { NetworkMode, ProjectView } from './projects-data';
 
 // What the project's runs in people's places on the server may reach past Agentome and the
 // model's vendor: the company's GitLab, Jira, a package mirror. An admin's list, changed in the
@@ -34,6 +35,25 @@ export const PUBLIC_REGISTRIES = [
   'production.cloudflare.docker.com',
   // Docker Hub hands out an image's layers from either CDN.
   'production.cloudfront.docker.com',
+];
+
+/** The modes as the switch names them, and what each lets the project's runs reach. */
+const MODES: { value: NetworkMode; label: string; says: string }[] = [
+  {
+    value: 'closed',
+    label: 'Closed',
+    says: 'Runs reach Agentome, the model and the hosts listed here, nothing else.',
+  },
+  {
+    value: 'development',
+    label: 'Development',
+    says: 'Runs also reach PyPI, npm, GitHub, GitHub Container Registry and Docker Hub, at public addresses.',
+  },
+  {
+    value: 'open',
+    label: 'Open',
+    says: 'Runs reach any public host on any port, over HTTPS or plain HTTP. Company addresses still need a host listed here.',
+  },
 ];
 
 /**
@@ -73,6 +93,9 @@ export function NetworkSection(props: {
   const [busy, setBusy] = useState(false);
   // The refused host an admin is about to allow: asked first, its whole name shown.
   const [allowing, setAllowing] = useState<Refused>();
+  // Open lets a run send what it read anywhere: asked first.
+  const [opening, setOpening] = useState(false);
+  const mode = MODES.find((one) => one.value === project.networkMode) ?? MODES[0];
 
   const loadRefused = useCallback(async () => {
     if (!isAdmin) return;
@@ -86,14 +109,14 @@ export function NetworkSection(props: {
   }, [isAdmin, project.id]);
   useEffect(() => void loadRefused(), [loadRefused]);
 
-  async function save(next: string[], failed: string) {
+  async function save(
+    body: { allowedHosts: string[] } | { networkMode: NetworkMode },
+    failed: string,
+  ) {
     setBusy(true);
     try {
       props.onChanged(
-        await api<ProjectView>(`/api/projects/${project.id}`, {
-          method: 'PATCH',
-          body: { allowedHosts: next },
-        }),
+        await api<ProjectView>(`/api/projects/${project.id}`, { method: 'PATCH', body }),
       );
       await loadRefused();
       return true;
@@ -109,19 +132,47 @@ export function NetworkSection(props: {
     <Section
       title="Network"
       count={hosts.length}
-      note="What this project’s runs in places on the server may reach, besides Agentome and the model’s vendor."
+      note={mode?.says}
       action={
-        isAdmin && (
-          <AddHostDialog
-            hosts={hosts}
-            onAdd={(added) => save([...new Set([...hosts, ...added])], 'Couldn’t add the host')}
-          />
+        isAdmin ? (
+          <div className="flex items-center gap-2">
+            <RadioGroup
+              aria-label="Network mode"
+              value={project.networkMode}
+              disabled={busy}
+              onValueChange={(value) => {
+                if (value === 'open') setOpening(true);
+                else
+                  void save(
+                    { networkMode: value as NetworkMode },
+                    'Couldn’t change the network mode',
+                  );
+              }}
+              className="inline-flex rounded-md border border-line-strong p-0.5"
+            >
+              {MODES.map((one) => (
+                <RadioSegment key={one.value} value={one.value}>
+                  {one.label}
+                </RadioSegment>
+              ))}
+            </RadioGroup>
+            <AddHostDialog
+              hosts={hosts}
+              onAdd={(added) =>
+                save({ allowedHosts: [...new Set([...hosts, ...added])] }, 'Couldn’t add the host')
+              }
+            />
+          </div>
+        ) : (
+          <span className="text-small text-ink-2">{mode?.label}</span>
         )
       }
       empty={
-        isAdmin
-          ? 'No hosts. Runs reach Agentome and the model only: add the company’s GitLab, Jira or package mirror they need.'
-          : 'No hosts. Runs reach Agentome and the model only; an admin adds the hosts they need.'
+        project.networkMode !== 'closed'
+          ? `${mode?.says ?? ''} No hosts listed.`
+          : isAdmin
+            ? 'No hosts. Runs reach Agentome and the model only: add the company’s GitLab, Jira or package mirror they need, or switch to Development.'
+            : 'No hosts. Runs reach Agentome and the model only; an admin adds the hosts they need.'
       }
       isEmpty={hosts.length === 0 && refused.length === 0}
     >
@@ -144,7 +195,7 @@ export function NetworkSection(props: {
                     disabled={busy}
                     onSelect={() =>
                       void save(
-                        hosts.filter((other) => other !== host),
+                        { allowedHosts: hosts.filter((other) => other !== host) },
                         `Couldn’t remove ${host}`,
                       )
                     }
@@ -219,12 +270,40 @@ export function NetworkSection(props: {
                 const one = allowing;
                 if (!one) return;
                 void save(
-                  [...hosts, `${PUBLIC_ONLY}${patternOf(one)}`],
+                  { allowedHosts: [...hosts, `${PUBLIC_ONLY}${patternOf(one)}`] },
                   `Couldn’t allow ${patternOf(one)}`,
                 ).then(() => setAllowing(undefined));
               }}
             >
               Allow host
+            </Button>
+          </D.DialogFooter>
+        </D.DialogContent>
+      </D.Dialog>
+      <D.Dialog open={opening} onOpenChange={setOpening}>
+        <D.DialogContent>
+          <D.DialogTitle>Open the network to any host?</D.DialogTitle>
+          <D.DialogDescription>
+            Runs of this project will reach any public host on any port, over HTTPS or plain HTTP. A
+            command an agent runs could then send the code and data it read anywhere, and the egress
+            proxy would let it through. Development opens only package registries and code hosts.
+          </D.DialogDescription>
+          <D.DialogFooter>
+            <D.DialogClose asChild>
+              <Button type="button" variant="quiet">
+                Cancel
+              </Button>
+            </D.DialogClose>
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() =>
+                void save({ networkMode: 'open' }, 'Couldn’t open the network').then(
+                  (saved) => saved && setOpening(false),
+                )
+              }
+            >
+              Open network
             </Button>
           </D.DialogFooter>
         </D.DialogContent>

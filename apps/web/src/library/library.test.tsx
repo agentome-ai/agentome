@@ -499,6 +499,37 @@ describe('the MCP servers', () => {
     expect(shown.getByText('OAuth, as you')).toBeTruthy();
   });
 
+  it('says which agents use each skill, at any version, and filters by it', async () => {
+    const mine = skill('s1', 'payments-fixtures', admin.id, 'private');
+    const other = skill('s2', 'release-notes', admin.id, 'private');
+    const { user } = renderLibrary({
+      'GET /api/library/skills': { skills: [mine, other] },
+      'GET /api/library/skills/s1': { ...mine, content: '---\nname: payments-fixtures\n---\n' },
+      'GET /api/library/skills/s1/agents': { agents: [] },
+      'GET /api/library/skills/s2': { ...other, content: '---\nname: release-notes\n---\n' },
+      'GET /api/library/skills/s2/agents': { agents: [{ id: 'a1', name: 'Writer' }] },
+      'GET /api/library/usage': {
+        agents: [
+          {
+            id: 'a1',
+            name: 'Writer',
+            skills: [{ name: 'release-notes', ownerId: admin.id }],
+            servers: [],
+          },
+        ],
+      },
+    });
+    expect(await screen.findByText('Used by Writer')).toBeTruthy();
+    await user.click(screen.getByRole('combobox', { name: 'Used by' }));
+    await user.click(await screen.findByRole('option', { name: 'Used by Writer' }));
+    expect(listed('Yours: skills')).toEqual(['release-notesWrites release-notesUsed by Writer']);
+    await user.click(screen.getByRole('combobox', { name: 'Used by' }));
+    await user.click(await screen.findByRole('option', { name: 'Not used by any agent' }));
+    expect(listed('Yours: skills')).toEqual([
+      'payments-fixturesWrites payments-fixturesUsed by no agent',
+    ]);
+  });
+
   it('filters a long list of skills', async () => {
     const many = Array.from({ length: 9 }, (_, i) =>
       skill(`s${i}`, i === 4 ? 'release-notes' : `skill-${i}`, admin.id, 'private'),
@@ -508,7 +539,7 @@ describe('the MCP servers', () => {
       'GET /api/library/skills/s0': { ...many[0], content: '---\nname: skill-0\n---\n' },
       'GET /api/library/skills/s0/agents': { agents: [] },
     });
-    const filter = await screen.findByRole('searchbox', { name: 'Filter skills' });
+    const filter = await screen.findByRole('searchbox', { name: 'Search skills' });
     expect(screen.getByText('9 skills')).toBeTruthy();
     await user.type(filter, 'release');
     expect(listed('Yours: skills')).toEqual(['release-notesWrites release-notes']);
@@ -549,12 +580,52 @@ describe('the MCP servers', () => {
     expect(screen.getByRole('dialog', { name: 'Add an MCP server' })).toBeTruthy();
   });
 
-  it('has Skills and MCP servers in the sidebar, not the Library', async () => {
+  it('has Skills and Tools in the sidebar, not the Library', async () => {
     renderServers({ 'GET /api/library/mcp': { servers: [tracker] } });
-    const sidebar = await screen.findByRole('link', { name: 'MCP servers' });
+    const sidebar = await screen.findByRole('link', { name: 'Tools' });
     expect(sidebar.getAttribute('href')).toBe('/mcp-servers');
     expect(screen.getByRole('link', { name: 'Skills' }).getAttribute('href')).toBe('/skills');
     expect(screen.queryByRole('link', { name: 'Library' })).toBeNull();
+  });
+
+  it('says which agents use each server, and filters by it and by sign-in', async () => {
+    const jira = {
+      ...tracker,
+      id: 'm2',
+      name: 'jira',
+      description: 'Jira of the company',
+      auth: 'oauth',
+      signedIn: false,
+      tools: [],
+    };
+    const { user } = renderServers({
+      'GET /api/library/mcp': { servers: [tracker, jira] },
+      'GET /api/library/mcp/m1/agents': { agents: [{ id: 'a1', name: 'Triage' }] },
+      'GET /api/library/usage': {
+        agents: [
+          { id: 'a1', name: 'Triage', skills: [], servers: ['m1'] },
+          { id: 'a2', name: 'Reviewer', skills: [], servers: [] },
+        ],
+      },
+    });
+    expect(await screen.findByText('Used by Triage')).toBeTruthy();
+    expect(screen.getByText('Used by no agent')).toBeTruthy();
+
+    await user.click(screen.getByRole('combobox', { name: 'Used by' }));
+    await user.click(await screen.findByRole('option', { name: 'Not used by any agent' }));
+    expect(listed('MCP servers')).toEqual(['jiraNot signed inUsed by no agent']);
+
+    await user.click(screen.getByRole('combobox', { name: 'Used by' }));
+    await user.click(await screen.findByRole('option', { name: 'Any agent' }));
+    await user.click(screen.getByRole('combobox', { name: 'Sign-in' }));
+    await user.click(await screen.findByRole('option', { name: 'Ready to use' }));
+    expect(listed('MCP servers')).toEqual(['tracker1 toolUsed by Triage']);
+
+    // The search reads a server's tools too.
+    await user.click(screen.getByRole('combobox', { name: 'Sign-in' }));
+    await user.click(await screen.findByRole('option', { name: 'Any sign-in' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Search tools' }), 'create_issue');
+    expect(listed('MCP servers')).toEqual(['tracker1 toolUsed by Triage']);
   });
 
   it('names the field the server refuses, under that field', async () => {

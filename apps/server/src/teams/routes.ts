@@ -14,7 +14,38 @@ import {
   updateTeam,
 } from './service.js';
 import { requireRoomFor } from '../license/service.js';
+import { ChatPost, chatOf, postToChat } from '../tasks/chat.js';
 import { createTeamFromTemplate, FromTemplate, TeamTemplate, teamTemplates } from './templates.js';
+
+const AgentKey = z.object({ id: z.uuid(), key: z.string(), name: z.string() });
+
+/**
+ * A message of the team chat (beta): one written there, or a comment in the thread of a task it
+ * started. A person's message says whether the lead's run read it yet.
+ */
+const ChatMessage = z.object({
+  id: z.uuid(),
+  kind: z.enum(['chat', 'comment']),
+  author: z.object({ kind: z.enum(['person', 'agent']), id: z.uuid(), name: z.string() }),
+  to: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+  body: z.string(),
+  createdAt: z.iso.datetime(),
+  task: z.object({ id: z.uuid(), title: z.string(), status: z.string() }).nullable(),
+  delivery: z.enum(['waiting', 'delivered']).nullable(),
+});
+
+const ChatQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  /** `nextBefore` of the previous page: its oldest message's createdAt and id. */
+  before: z
+    .string()
+    .transform((value) => {
+      const [at, id] = value.split('_');
+      return { at, id };
+    })
+    .pipe(z.object({ at: z.iso.datetime({ offset: true }), id: z.uuid() }))
+    .optional(),
+});
 
 /** /api/teams: teams of agents, put together, changed and copied whole. */
 export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
@@ -106,6 +137,49 @@ export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db })
       await deleteTeam(db, request.params.id, request.user.id);
       return reply.code(204).send(null);
     },
+  );
+
+  app.get(
+    '/api/teams/:id/chat',
+    {
+      schema: {
+        summary:
+          "The team's chat (beta), newest page first and oldest first within it: its messages and the comments in the tasks it started, and who is writing now",
+        params: IdParams,
+        querystring: ChatQuery,
+        response: {
+          200: z.object({
+            team: z.object({
+              id: z.uuid(),
+              name: z.string(),
+              lead: AgentKey,
+              members: z.array(AgentKey),
+            }),
+            messages: z.array(ChatMessage),
+            nextBefore: z.string().nullable(),
+            typing: z.array(z.object({ agentId: z.uuid(), name: z.string() })),
+          }),
+        },
+      },
+    },
+    async (request) => chatOf(db, request.params.id, request.user.id, request.query),
+  );
+
+  app.post(
+    '/api/teams/:id/chat',
+    {
+      schema: {
+        summary:
+          "Writes to the team's chat (beta), to the team or with `to` to one of its agents: the lead reads it in a run, queued unless one is already going; refused while the chat is off",
+        params: IdParams,
+        body: ChatPost,
+        response: { 201: z.object({ message: ChatMessage }) },
+      },
+    },
+    async (request, reply) =>
+      reply.code(201).send({
+        message: await postToChat(db, request.params.id, request.user.id, request.body),
+      }),
   );
 
   app.post(

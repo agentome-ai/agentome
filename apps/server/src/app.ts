@@ -16,6 +16,7 @@ import { addSessionHooks, authRoutes, createAuth } from './auth.js';
 import type { Config } from './config.js';
 import { connectRoutes, loadWorkerBundle, WORKER_BUNDLE } from './connect.js';
 import { connectionRoutes } from './connections/routes.js';
+import { jiraSignInRoutes } from './jira/routes.js';
 import { gitRoutes } from './git/routes.js';
 import { apiTokenRoutes } from './api-tokens/routes.js';
 import { manageRoutes, routeCatalog } from './mcp/manage.js';
@@ -52,6 +53,7 @@ import { useSpanLogger } from './logs/span.js';
 import { createJobs, type Jobs } from './jobs.js';
 import { agentRoutes } from './routes/agents.js';
 import { mcpLibraryRoutes } from './library/mcp.js';
+import { libraryUsageRoutes } from './library/usage.js';
 import { skillRoutes } from './library/skills.js';
 import { memoryRoutes } from './memory/routes.js';
 import { healthRoutes } from './routes/health.js';
@@ -252,6 +254,7 @@ export async function buildApp(
   await app.register(memoryRoutes, { db });
   await app.register(skillRoutes, { db });
   await app.register(mcpLibraryRoutes, { db, config, fetchImpl: mcpFetch });
+  await app.register(libraryUsageRoutes, { db });
   await app.register(taskRoutes, { db, config });
   await app.register(teamRoutes, { db });
   await app.register(projectRoutes, {
@@ -261,6 +264,7 @@ export async function buildApp(
   });
   await app.register(knowledgeRoutes, { db, config });
   await app.register(connectionRoutes, { db, config });
+  await app.register(jiraSignInRoutes, { db, config });
   await app.register(modelConnectionRoutes, { db, config, fetchImpl: mcpFetch });
   await app.register(relayRoutes, { db, config, fetchImpl: mcpFetch });
   // WebSockets carry one thing: the terminal of a person's place. Its frames are keystrokes.

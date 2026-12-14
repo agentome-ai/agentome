@@ -7,6 +7,7 @@ import type { Config } from '../config.js';
 import { connectionsKey } from '../connections/crypto.js';
 import type { FetchLike } from '../mcp/remote.js';
 import { IdParams } from '../protocol.js';
+import { serverSeatUp } from '../runs/read.js';
 import {
   ApiKey,
   BaseUrl,
@@ -26,7 +27,15 @@ export const ModelConnection = z.object({
   name: z.string(),
   kind: ModelConnectionKind,
   baseUrl: z.string(),
-  models: z.array(z.object({ id: z.string(), engine: z.enum(['claude-code', 'codex']) })),
+  models: z.array(
+    z.object({
+      id: z.string(),
+      /** The engine of the model's own vendor: Claude Code for Claude's, Codex for the rest. */
+      engine: z.enum(['claude-code', 'codex']),
+      /** The engines that can run it here: both for every model of a gateway. */
+      engines: z.array(z.enum(['claude-code', 'codex'])),
+    }),
+  ),
   checkedAt: Iso.nullable(),
   createdAt: Iso,
 });
@@ -63,17 +72,23 @@ export const modelConnectionRoutes: FastifyPluginAsyncZod<{
         summary: 'The models agents may work with on the server, by connection',
         response: {
           200: z.object({
-            connections: z.array(ModelConnection.pick({ id: true, name: true, models: true })),
+            connections: z.array(
+              ModelConnection.pick({ id: true, name: true, kind: true, models: true }),
+            ),
+            /** Whether a server seat is up to take the runs of agents that work by themselves. */
+            serverSeat: z.boolean(),
           }),
         },
       },
     },
     async () => ({
-      connections: (await listModelConnections(db)).map(({ id, name, models }) => ({
+      connections: (await listModelConnections(db)).map(({ id, name, kind, models }) => ({
         id,
         name,
+        kind,
         models,
       })),
+      serverSeat: await serverSeatUp(db),
     }),
   );
 

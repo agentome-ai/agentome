@@ -1,3 +1,4 @@
+import { CODING_PLANS } from '@agentome/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { Button } from '../ui/button';
@@ -5,6 +6,7 @@ import * as D from '../ui/dialog';
 import { Presence } from '../ui/status';
 import { Switch } from '../ui/switch';
 import { PlaceTerminal } from './place-terminal';
+import { type Key, t, tn } from '../i18n';
 
 // A person's own place on the company's server: a container of theirs, made by the platform,
 // that runs their agents under their subscription while they work in Agentome. Nothing to
@@ -20,6 +22,8 @@ type PlaceView = {
     seatId: string | null;
     state: 'none' | 'asleep' | 'awake' | 'unknown';
     signedOut: string[];
+    /** The plan each signed-in CLI names there; absent from an older server. */
+    plans?: Record<string, string>;
     lastSeenAt: string | null;
     /** Whether the person lets it take runs while they are away. */
     worksWhileAway?: boolean;
@@ -29,13 +33,50 @@ type PlaceView = {
   };
 };
 
+/** The CLIs a place signs in to, and how their plans read. */
+const CLIS = [
+  { engine: 'claude-code', name: 'Claude Code' },
+  { engine: 'codex', name: 'Codex' },
+] as const;
+
+const PLANS: Record<string, string | Key> = {
+  key: 'admin.place.signedIn',
+  free: 'Claude Free',
+  pro: 'Claude Pro',
+  max: 'Claude Max',
+  team: 'Claude Team',
+  enterprise: 'Claude Enterprise',
+  token: 'admin.place.plan.token',
+  chatgpt: 'admin.place.plan.chatgpt',
+  'api-key': 'admin.place.plan.apiKey',
+};
+
+// Product names stay as they are; the rest are keys of the dictionary.
+const planText = (plan: string) => {
+  const known = PLANS[plan];
+  if (!known) return plan;
+  return known.startsWith('admin.') ? t(known as Key) : known;
+};
+
+/** What a place's CLI is signed in with, as its worker last said. */
+export function subscriptionOf(
+  place: Pick<NonNullable<PlaceView['place']>, 'signedOut' | 'plans'>,
+  engine: string,
+): { text: string; signedIn: boolean } {
+  if (place.signedOut.includes(engine))
+    return { text: t('admin.place.notSignedIn'), signedIn: false };
+  const plan = place.plans?.[engine];
+  // A plan the page does not know yet is shown as the CLI named it.
+  return { text: plan ? planText(plan) : t('admin.place.signedIn'), signedIn: true };
+}
+
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-const STATE: Record<NonNullable<PlaceView['place']>['state'], string> = {
-  awake: 'Awake',
-  asleep: 'Asleep: it wakes when one of your agents has work and you are here',
-  none: 'Being made',
-  unknown: 'Agentome cannot reach the place launcher right now',
+const STATE: Record<NonNullable<PlaceView['place']>['state'], Key> = {
+  awake: 'admin.place.awake',
+  asleep: 'admin.place.asleep',
+  none: 'admin.place.none',
+  unknown: 'admin.place.unknown',
 };
 
 export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin?: boolean }) {
@@ -46,7 +87,6 @@ export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [terminal, setTerminal] = useState(false);
-  const [freshening, setFreshening] = useState<{ id: string; name: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -97,24 +137,20 @@ export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin
   const away = allowed && (place?.worksWhileAway ?? false);
   const stateText =
     place?.state === 'asleep' && away
-      ? 'Asleep: it wakes when one of your agents has work'
-      : place && STATE[place.state];
+      ? t('admin.place.asleepAway')
+      : place && t(STATE[place.state]);
 
   return (
     <section aria-labelledby="place-heading" className="mb-8 border-t border-line pt-4">
       <h2 id="place-heading" className="text-section text-ink">
-        Your place on the server
+        {t('admin.place.title')}
       </h2>
       {place === null ? (
         <>
-          <p className="mt-2 max-w-[72ch] text-read text-ink-2">
-            A container of yours on the company's server. Sign in there once with your Claude or
-            ChatGPT subscription, and your agents run in it while you work in Agentome. Nothing is
-            installed on your computer.
-          </p>
+          <p className="mt-2 max-w-[72ch] text-read text-ink-2">{t('admin.place.intro')}</p>
           <div className="mt-3">
             <Button variant="primary" disabled={busy} onClick={() => void act('/api/me/place')}>
-              {busy ? 'Making your place…' : 'Make my place'}
+              {busy ? t('admin.place.making') : t('admin.place.make')}
             </Button>
           </div>
         </>
@@ -125,32 +161,63 @@ export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin
           </p>
           {place.disk && place.disk.usedBytes > place.disk.limitBytes && (
             <p role="alert" className="mt-3 max-w-[72ch] text-read text-failed">
-              Your place holds {gb(place.disk.usedBytes)} of its {gb(place.disk.limitBytes)}, so it
-              sleeps and takes no runs. Start an agent’s folders fresh below, then wake it.
+              {t('admin.place.full', {
+                used: gb(place.disk.usedBytes),
+                limit: gb(place.disk.limitBytes),
+              })}
             </p>
           )}
           {claudeOut && (
             <p className="mt-3 max-w-[72ch] text-read text-ink-2">
-              Claude Code is not signed in there yet, so the place takes no runs of Claude Code
-              agents. Open the terminal, run <code>claude</code> and sign in with your subscription.
+              {tn('admin.place.claudeOut', { claude: <code>claude</code> })}
             </p>
+          )}
+          {place.seatId !== null && (
+            <div className="mt-4 max-w-[72ch]">
+              <h3 className="text-read font-medium text-ink">{t('admin.place.subscriptions')}</h3>
+              <dl className="mt-2 divide-y divide-line border-y border-line">
+                {CLIS.map((cli) => {
+                  const { text, signedIn } = subscriptionOf(place, cli.engine);
+                  return (
+                    <div key={cli.engine} className="flex items-center justify-between gap-3 py-2">
+                      <dt className="text-ink">{cli.name}</dt>
+                      <dd className={signedIn ? 'text-ink' : 'text-ink-3'}>{text}</dd>
+                    </div>
+                  );
+                })}
+                {CODING_PLANS.filter((plan) => place.plans?.[plan.id]).map((plan) => (
+                  <div key={plan.id} className="flex items-center justify-between gap-3 py-2">
+                    <dt className="text-ink">{plan.name}</dt>
+                    <dd className="text-ink">{t('admin.place.signedIn')}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-2 text-small text-ink-3">
+                {tn('admin.place.codingPlans', {
+                  command: <code className="whitespace-nowrap">agentome-seat sign-in glm</code>,
+                  kimi: <code>kimi</code>,
+                  minimax: <code>minimax</code>,
+                  qwen: <code>qwen</code>,
+                })}
+              </p>
+            </div>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant={claudeOut ? 'primary' : 'secondary'} onClick={() => setTerminal(true)}>
-              Open terminal
+              {t('admin.place.openTerminal')}
             </Button>
             {place.state === 'asleep' && (
               <Button disabled={busy} onClick={() => void act('/api/me/place/wake')}>
-                Wake
+                {t('admin.place.wake')}
               </Button>
             )}
             {place.state === 'awake' && (
               <Button disabled={busy} onClick={() => void act('/api/me/place/sleep')}>
-                Put to sleep
+                {t('admin.place.sleep')}
               </Button>
             )}
             <Button variant="quiet" disabled={busy} onClick={() => setDeleting(true)}>
-              Delete place
+              {t('admin.place.delete')}
             </Button>
           </div>
           <div className="mt-6 flex max-w-[72ch] items-start gap-3">
@@ -166,36 +233,17 @@ export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin
             />
             <div className="grid gap-0.5">
               <label htmlFor="place-away" className="text-read font-medium text-ink">
-                Work while I'm away
+                {t('admin.place.away')}
               </label>
               <p id="place-away-hint" className="text-read text-ink-2">
                 {!allowed
-                  ? 'An admin has turned this off: your place takes runs only while you are here.'
+                  ? t('admin.place.awayOff')
                   : away
-                    ? 'Your place takes your agents’ runs on your subscription when you are not in Agentome, at night too.'
-                    : 'Your agents’ runs wait until you are back in Agentome.'}
+                    ? t('admin.place.awayOn')
+                    : t('admin.place.awayWait')}
               </p>
             </div>
           </div>
-          {place.agents.length > 0 && (
-            <div className="mt-6 max-w-[72ch]">
-              <h3 className="text-read font-medium text-ink">Working folders</h3>
-              <p className="mt-1 text-read text-ink-2">
-                Each agent keeps a folder per repository here between runs: its dependencies and
-                builds stay. Start one fresh if it went wrong.
-              </p>
-              <ul className="mt-2 divide-y divide-line border-y border-line">
-                {place.agents.map((agent) => (
-                  <li key={agent.id} className="flex items-center justify-between gap-3 py-2">
-                    <span className="truncate text-ink">{agent.name}</span>
-                    <Button variant="quiet" disabled={busy} onClick={() => setFreshening(agent)}>
-                      Start fresh
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </>
       )}
       {props.admin && (
@@ -210,11 +258,10 @@ export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin
           />
           <div className="grid gap-0.5">
             <label htmlFor="places-away" className="text-read font-medium text-ink">
-              Let people's places work while they are away
+              {t('admin.place.allowAway')}
             </label>
             <p id="places-away-hint" className="text-read text-ink-2">
-              For everyone here. Each person still turns it on for their own place. Off, every place
-              waits for its person.
+              {t('admin.place.allowAwayText')}
             </p>
           </div>
         </div>
@@ -231,43 +278,13 @@ export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin
           void load();
         }}
       />
-      <D.Dialog open={freshening !== null} onOpenChange={(open) => !open && setFreshening(null)}>
-        <D.DialogContent>
-          <D.DialogTitle>Start {freshening?.name}'s folders fresh?</D.DialogTitle>
-          <D.DialogDescription>
-            Its clones and what it installed or built in your place go. Its next run clones the
-            repository again. Its memory and history stay in Agentome.
-          </D.DialogDescription>
-          <D.DialogFooter>
-            <D.DialogClose asChild>
-              <Button variant="quiet">Cancel</Button>
-            </D.DialogClose>
-            <Button
-              variant="danger"
-              disabled={busy}
-              onClick={() =>
-                void act(`/api/me/place/folders/${freshening?.id ?? ''}`, 'DELETE').then(
-                  (done) => done && setFreshening(null),
-                )
-              }
-            >
-              Start fresh
-            </Button>
-          </D.DialogFooter>
-        </D.DialogContent>
-      </D.Dialog>
       <D.Dialog open={confirmingAway} onOpenChange={setConfirmingAway}>
         <D.DialogContent>
-          <D.DialogTitle>Let your place work while you are away?</D.DialogTitle>
-          <D.DialogDescription>
-            Your agents will run on your own Claude or ChatGPT subscription when you are not in
-            Agentome: at night, in a meeting, on a day off. Anthropic's and OpenAI's terms for
-            personal plans may not allow use with nobody at it, and a limit or a block would fall on
-            your account, not the company's. You can turn this off at any time.
-          </D.DialogDescription>
+          <D.DialogTitle>{t('admin.place.awayTitle')}</D.DialogTitle>
+          <D.DialogDescription>{t('admin.place.awayText')}</D.DialogDescription>
           <D.DialogFooter>
             <D.DialogClose asChild>
-              <Button variant="quiet">Cancel</Button>
+              <Button variant="quiet">{t('common.cancel')}</Button>
             </D.DialogClose>
             <Button
               variant="primary"
@@ -278,21 +295,18 @@ export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin
                 )
               }
             >
-              Work while I'm away
+              {t('admin.place.away')}
             </Button>
           </D.DialogFooter>
         </D.DialogContent>
       </D.Dialog>
       <D.Dialog open={deleting} onOpenChange={setDeleting}>
         <D.DialogContent>
-          <D.DialogTitle>Delete your place on the server?</D.DialogTitle>
-          <D.DialogDescription>
-            Its sign-in to Claude Code and Codex and your agents' working folders go with it. A run
-            in it is cancelled. Your agents, their memory and history stay in Agentome.
-          </D.DialogDescription>
+          <D.DialogTitle>{t('admin.place.deleteTitle')}</D.DialogTitle>
+          <D.DialogDescription>{t('admin.place.deleteText')}</D.DialogDescription>
           <D.DialogFooter>
             <D.DialogClose asChild>
-              <Button variant="quiet">Cancel</Button>
+              <Button variant="quiet">{t('common.cancel')}</Button>
             </D.DialogClose>
             <Button
               variant="danger"
@@ -301,7 +315,7 @@ export function PlaceSection(props: { onComputers?: (on: boolean) => void; admin
                 void act('/api/me/place', 'DELETE').then((done) => done && setDeleting(false))
               }
             >
-              Delete place
+              {t('admin.place.delete')}
             </Button>
           </D.DialogFooter>
         </D.DialogContent>

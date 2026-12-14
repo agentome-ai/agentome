@@ -2,13 +2,15 @@ import { backoff, seatClient, sleep, Unauthorized } from './client.js';
 import type { LaunchPackage } from './client.js';
 import { alive, describe, readState, writeState } from './config.js';
 import type { Connection, Log, Settings, WorkerState } from './config.js';
-import { claudeSignedOut, probe } from './claude/launcher.js';
-import { codexSignedOut, probeCodex } from './codex/launcher.js';
+import { claudeSignIn, probe } from './claude/launcher.js';
+import { codexSignIn, probeCodex } from './codex/launcher.js';
 import { idleMs } from './presence.js';
+import { signedInPlans } from './coding-plans.js';
 import { executeRun } from './run.js';
 import type { RunDeps } from './run.js';
 import { shippingLog } from './shipping.js';
 import { removeRuns } from './workspace.js';
+import { guardAt, seatContainers } from './seat-runs.js';
 
 // The seat: ask the server for a run, execute it, ask again — one run at a time, and only while
 // somebody is at the computer. An outage is waited out; a refused seat token ends the
@@ -44,7 +46,10 @@ export interface WorkerOptions {
   readonly backoff?: (attempt: number) => number;
   /** The SHA-256 of this worker's file, as the server names the bundle it hands out. */
   readonly build?: string;
-  readonly run?: Pick<RunDeps, 'cliPath' | 'codexPath' | 'env' | 'timing' | 'self'>;
+  readonly run?: Pick<
+    RunDeps,
+    'cliPath' | 'codexPath' | 'env' | 'timing' | 'self' | 'containers' | 'volumes'
+  >;
 }
 
 export async function runWorker(options: WorkerOptions): Promise<'stopped' | 'disconnected'> {
@@ -85,6 +90,14 @@ async function work(
   };
   save({});
   log('info', `worker started for ${connection.serverUrl}, seat ${connection.seatId}`);
+  if (settings.server) {
+    log(
+      settings.seatGuard ? 'info' : 'warn',
+      settings.seatGuard
+        ? "each run's CLI and commands run in containers of their own, made through the seat's docker guard"
+        : "no docker guard for this seat (AGENTOME_SEAT_GUARD): agents with a shell fail here, since their commands would run beside the seat's token",
+    );
+  }
 
   // Claude Code is the worker's own engine; Codex counts when it is on this computer. A computer
   // with Codex alone, as a person with a ChatGPT subscription has it, takes Codex runs only.
@@ -104,19 +117,29 @@ async function work(
   // it: the engines are asked first, and the server keeps their runs in the queue. A
   // server seat is not asked: it works with a model connection's key.
   let signedOut: string[] = [];
+  // The plan each signed-in engine names, `claude-code:max`, for the person's page.
+  let plans: string[] = [];
   let askedAt = 0;
   const askSignIn = async () => {
     if (settings.server || Date.now() - askedAt < (options.signInEveryMs ?? 60_000)) return;
     askedAt = Date.now();
     const cli = { env: options.run?.env };
     const out: string[] = [];
-    const claudeHere = engines.includes('claude-code');
-    if (claudeHere && (await claudeSignedOut({ ...cli, cliPath: options.run?.cliPath }))) {
-      out.push('claude-code');
+    const named: string[] = [];
+    const said = [
+      engines.includes('claude-code') &&
+        (['claude-code', await claudeSignIn({ ...cli, cliPath: options.run?.cliPath })] as const),
+      codex.installed &&
+        (['codex', await codexSignIn({ ...cli, cliPath: options.run?.codexPath })] as const),
+    ];
+    for (const answer of said) {
+      if (!answer) continue;
+      const [engine, signIn] = answer;
+      if (signIn.signedOut) out.push(engine);
+      else if (signIn.plan) named.push(`${engine}:${signIn.plan}`);
     }
-    if (codex.installed && (await codexSignedOut({ ...cli, cliPath: options.run?.codexPath }))) {
-      out.push('codex');
-    }
+    // The coding plans signed in in a place, which no CLI is asked about: they are files of ours.
+    plans = settings.signInHome ? [...named, ...signedInPlans(settings.signInHome)] : named;
     for (const engine of out.filter((name) => !signedOut.includes(name))) {
       const { name, signIn } = ENGINES[engine] ?? { name: engine, signIn: engine };
       log(
@@ -154,7 +177,7 @@ async function work(
     let launch: LaunchPackage | undefined;
     try {
       await askSignIn();
-      const answer = await client.claim(signal, engines, options.build, signedOut);
+      const answer = await client.claim(signal, engines, options.build, signedOut, plans);
       launch = answer.launch;
       if ((answer.waitsForOwner === true) !== waitingForOwner) {
         waitingForOwner = answer.waitsForOwner === true;
@@ -192,6 +215,14 @@ async function work(
     log('info', `run ${run.id} claimed: ${agent.name}${task ? `, "${task.title}"` : ''}`);
     const startedAt = new Date().toISOString();
     save({ activeRun: { id: run.id, agent: agent.name, task: task?.title, startedAt } });
+    const containers =
+      settings.server && settings.seatGuard
+        ? seatContainers({
+            guard: guardAt(settings.seatGuard),
+            serverUrl: client.serverUrl,
+            egress: (options.run?.env ?? process.env).AGENTOME_PLACE_EGRESS,
+          })
+        : undefined;
     const deps = {
       client,
       log,
@@ -203,6 +234,22 @@ async function work(
       // In a person's place each run's CLI runs in a container of its own, with the
       // sign-in folders of the place's home.
       ...(settings.place && settings.signInHome && { signInHome: settings.signInHome }),
+      // On a server seat with its guard, each run's CLI and commands in containers of their own.
+      ...(containers && { containers }),
+      // Each agent's folders in a volume of its own: in a place through the server, which has
+      // the launcher make the folder's container; on a server seat through its guard.
+      ...(settings.agentVolumes && {
+        volumes: {
+          diskBytes: settings.agentVolumes.diskBytes,
+          ...(containers?.startFolder && containers.endFolder
+            ? { startFolder: containers.startFolder, endFolder: containers.endFolder }
+            : {
+                startFolder: (runId: string, _agentId: string, stop?: AbortSignal) =>
+                  client.startFolder(runId, stop),
+                endFolder: (runId: string) => client.endFolder(runId),
+              }),
+        },
+      }),
       ...options.run,
     };
     const status = await executeRun(launch, deps);

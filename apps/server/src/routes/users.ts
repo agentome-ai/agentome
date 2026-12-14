@@ -13,6 +13,7 @@ import {
 } from '@agentome/db';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { verifyPassword } from 'better-auth/crypto';
+import { Locale } from '@agentome/shared';
 import { z } from 'zod';
 import { transferAgentsOf } from '../agents/ownership.js';
 import { browserOnly, hasPassword } from '../auth.js';
@@ -26,11 +27,23 @@ export const Role = z.enum(['admin', 'member']);
 export const Email = z.email().max(254).toLowerCase();
 export { Name } from './validators.js';
 const Handed = z.object({ id: z.uuid(), name: z.string() });
-export const User = z.object({ id: z.uuid(), name: z.string(), email: z.string(), role: Role });
+export const User = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  email: z.string(),
+  role: Role,
+  locale: Locale.nullable(),
+});
 const Person = User.extend({ disabledAt: z.string().nullable(), createdAt: z.string() });
 
 type UserRow = typeof users.$inferSelect;
-export const toUser = ({ id, name, email, role }: UserRow) => ({ id, name, email, role });
+export const toUser = ({ id, name, email, role, locale }: UserRow) => ({
+  id,
+  name,
+  email,
+  role,
+  locale,
+});
 const toPerson = (row: UserRow) => ({
   ...toUser(row),
   disabledAt: row.disabledAt?.toISOString() ?? null,
@@ -90,7 +103,12 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
       onRequest: app.requireSession,
       schema: { summary: 'The signed-in person', response: { 200: User } },
     },
-    async (request) => request.user,
+    async (request) => {
+      // The session carries who the person is; their language is read here, where it is shown.
+      const [row] = await db.select().from(users).where(eq(users.id, request.user.id));
+      if (!row) throw new AppError('not_found', 'There is no such person');
+      return toUser(row);
+    },
   );
 
   // What the Account page shows of the second step: someone who signs in through Keycloak
@@ -138,7 +156,7 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
     },
   );
 
-  // The name and the email a person signs in with. A new email asks for the password too: an
+  // The name, the language and the email a person signs in with. A new email asks for the password too: an
   // open session alone must not be enough to take the account's sign-in. The password itself
   // changes through better-auth (POST /api/auth/change-password).
   app.patch(
@@ -146,9 +164,11 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
     {
       onRequest: app.requireSession,
       schema: {
-        summary: 'Renames the signed-in person or changes their email',
+        summary: 'Renames the signed-in person, changes their language or their email',
         body: z.object({
           name: Name.optional(),
+          // null goes back to the browser's language.
+          locale: Locale.nullable().optional(),
           email: Email.optional(),
           currentPassword: z.string().max(128).optional(),
         }),
@@ -156,7 +176,7 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
       },
     },
     async (request) => {
-      const { name, email, currentPassword } = request.body;
+      const { name, locale, email, currentPassword } = request.body;
       const me = request.user;
       const newEmail = email !== undefined && email !== me.email ? email : undefined;
       if (newEmail !== undefined) {
@@ -181,7 +201,12 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
           .update(users)
           // A new address is the person's word only: it no longer joins a Keycloak sign-in,
           // or anyone could take another person's address and catch their sign-in.
-          .set({ name, email: newEmail, ...(newEmail !== undefined && { emailVerified: false }) })
+          .set({
+            name,
+            locale,
+            email: newEmail,
+            ...(newEmail !== undefined && { emailVerified: false }),
+          })
           .where(eq(users.id, me.id))
           .returning();
       } catch (error) {

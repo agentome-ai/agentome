@@ -20,6 +20,29 @@ async function renderPage(routes: Parameters<typeof mockApi>[0]) {
 }
 
 describe('Settings, Account', () => {
+  it('switches the interface to Russian, for this person on every device', async () => {
+    let locale: string | null = null;
+    const { calls, user } = await renderPage({
+      'GET /api/me': () => ({ json: { ...admin, email: 'ann@acme.com', locale } }),
+      'PATCH /api/me': (body) => {
+        locale = (body as { locale: string | null }).locale;
+        return { json: { ...admin, locale } };
+      },
+    });
+    await user.click(screen.getByRole('combobox', { name: 'Interface language' }));
+    await user.click(await screen.findByRole('option', { name: 'Русский' }));
+    expect(calls.find((call) => call.route === 'PATCH /api/me')?.body).toEqual({ locale: 'ru' });
+    // The page draws itself again in Russian, the shell too.
+    await screen.findByRole('heading', { name: 'Аккаунт' });
+    expect(screen.getAllByRole('link', { name: 'Задачи' }).length).toBeGreaterThan(0);
+    expect(document.documentElement.lang).toBe('ru');
+
+    await user.click(screen.getByRole('combobox', { name: 'Язык интерфейса' }));
+    await user.click(await screen.findByRole('option', { name: 'Как в браузере' }));
+    await screen.findByRole('heading', { name: 'Account' });
+    expect(locale).toBeNull();
+  });
+
   it('renames without a password', async () => {
     const { last, reloads, user } = await renderPage({
       'PATCH /api/me': { id: 'u1', name: 'Ann Lee', email: 'ann@acme.com', role: 'admin' },

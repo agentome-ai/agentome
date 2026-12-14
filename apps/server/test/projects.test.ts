@@ -1547,4 +1547,39 @@ describe("a project's team", () => {
     const listed = await call(admin, 'GET', `/api/tasks?project=${payments.id}`);
     expect(listed.json<{ tasks: unknown[] }>().tasks).toHaveLength(3);
   });
+
+  it('marks the agents of its team apart from the others left on the project', async () => {
+    const elm = await project('Team marks');
+    const team = async (name: string) => {
+      const lead = await agentOf(admin, `${name} lead`);
+      const member = await agentOf(admin, `${name} member`);
+      const made = await call(admin, 'POST', '/api/teams', {
+        name,
+        leadId: lead,
+        members: [member],
+      });
+      return { id: made.json<{ id: string }>().id, lead, member };
+    };
+    const before = await team('Site');
+    const now = await team('ELM');
+    const byHand = await agentOf(admin, 'Docs writer');
+    await call(admin, 'PATCH', `/api/projects/${elm.id}`, { teamId: before.id });
+    await call(admin, 'PUT', `/api/projects/${elm.id}/agents/${byHand}`);
+    // The team changes: the agents of the one before stay on the project, out of its team.
+    await call(admin, 'PATCH', `/api/projects/${elm.id}`, { teamId: now.id });
+
+    const view = await call(admin, 'GET', `/api/projects/${elm.id}`);
+    const marks = Object.fromEntries(
+      view
+        .json<{ agents: { id: string; inTeam: boolean }[] }>()
+        .agents.map((agent) => [agent.id, agent.inTeam]),
+    );
+    expect(marks).toEqual({
+      [before.lead]: false,
+      [before.member]: false,
+      [now.lead]: true,
+      [now.member]: true,
+      [byHand]: false,
+    });
+  });
 });

@@ -1,5 +1,6 @@
 import { LucideProvider } from 'lucide-react';
-import { lazy, Suspense, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, type ReactNode } from 'react';
+import { t, useLocale } from './i18n';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import { AdminPage } from './admin/admin-page';
 import { ConnectionsPage } from './admin/connections-page';
@@ -11,6 +12,7 @@ import { SeatsPage } from './admin/seats-page';
 import { AgentEditorPage } from './agents/agent-editor';
 import { AgentsPage } from './agents/agents-page';
 import { ApprovalsPage } from './approvals/approvals-page';
+import { ChatIndex, ChatRoom } from './chat/chat-page';
 import { InvitePage } from './auth/invite-page';
 import { LoginPage } from './auth/login-page';
 import { TwoStepPage } from './auth/two-step-page';
@@ -21,12 +23,14 @@ import { ProjectPage } from './projects/project-page';
 import { ProjectsPage } from './projects/projects-page';
 import { AccountPage } from './settings/account-page';
 import { ApiTokensPage } from './settings/api-tokens-page';
+import { JiraAccountsPage } from './settings/jira-accounts-page';
 import { NotificationsPage } from './settings/notifications-page';
 import { RunsPage } from './runs/runs-page';
 import { SessionShell, useMe } from './session';
 import { frame, PageHeader } from './shell/page-header';
 import { ServersPage } from './library/servers-page';
 import { SkillsPage } from './library/skills-page';
+import { TeamWorkPage } from './team/team-work-page';
 import { footerSections, mainSections, SectionPage } from './shell/sections';
 import { EmptyState, ErrorState } from './shell/states';
 import { TaskPage } from './tasks/task-page';
@@ -59,9 +63,23 @@ function AdminOnly({ children }: { children?: ReactNode }) {
   return children ?? <Outlet />;
 }
 
+/** The home is Teams at /teams: the old home's links (`/?agent=`) keep their agent or team. */
+function ToTeams() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/teams${search}${hash}`} replace />;
+}
+
+/** /teams was the chart: its old links (`/teams?view=list`) still open the chart. */
+function TeamsHome() {
+  const { search } = useLocation();
+  if (new URLSearchParams(search).has('view'))
+    return <Navigate to={`/teams/chart${search}`} replace />;
+  return <TeamWorkPage />;
+}
+
 // Sections that have a page of their own; the others show their empty state.
 const pages: Record<string, ReactNode> = {
-  '/': <DashboardPage />,
+  '/dashboard': <DashboardPage />,
   '/admin': (
     <AdminOnly>
       <AdminPage />
@@ -70,7 +88,9 @@ const pages: Record<string, ReactNode> = {
   '/approvals': <ApprovalsPage />,
   '/agents': <AgentsPage />,
   '/tasks': <TasksPage />,
-  '/teams': <TeamsPage />,
+  '/chat': <ChatIndex />,
+  '/teams': <TeamsHome />,
+  '/teams/chart': <TeamsPage />,
   '/projects': <ProjectsPage />,
   '/runs': <RunsPage />,
   '/skills': <SkillsPage />,
@@ -79,68 +99,80 @@ const pages: Record<string, ReactNode> = {
 };
 
 export function App() {
+  // A new language draws every page afresh: the pages read their words with t() as they render.
+  const locale = useLocale();
   return (
     <LucideProvider size={16} strokeWidth={1.5}>
       <TooltipProvider delayDuration={300}>
-        <Routes>
-          <Route path="/setup" element={<SetupPage />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/invite/:token" element={<InvitePage />} />
-          <Route path="/reset-password" element={<ResetPage />} />
-          <Route path="/two-step" element={<TwoStepPage />} />
-          <Route element={<SessionShell />}>
-            {[...mainSections, ...footerSections].map((section) => (
+        <Fragment key={locale}>
+          <Routes>
+            <Route path="/setup" element={<SetupPage />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/invite/:token" element={<InvitePage />} />
+            <Route path="/reset-password" element={<ResetPage />} />
+            <Route path="/two-step" element={<TwoStepPage />} />
+            <Route element={<SessionShell />}>
+              {[...mainSections, ...footerSections].map((section) => (
+                <Route
+                  key={section.path}
+                  path={section.path}
+                  element={pages[section.path] ?? <SectionPage section={section} />}
+                />
+              ))}
+              <Route path="/" element={<ToTeams />} />
+              <Route path="/more" element={<MorePage />} />
+              <Route path="/settings/account" element={<AccountPage />} />
+              <Route path="/settings/api-tokens" element={<ApiTokensPage />} />
+              <Route path="/settings/notifications" element={<NotificationsPage />} />
+              <Route path="/settings/jira" element={<JiraAccountsPage />} />
+              <Route path="/agents/:id" element={<AgentEditorPage />} />
+              <Route path="/tasks/:id" element={<TaskPage />} />
+              <Route path="/chat/:teamId" element={<ChatRoom />} />
+              <Route path="/teams/:id" element={<TeamPage />} />
+              <Route path="/admin/computers" element={<SeatsPage />} />
+              {/* The page's earlier name: old links still land on it. */}
+              <Route path="/admin/seats" element={<Navigate to="/admin/computers" replace />} />
+              <Route path="/library" element={<LibraryMoved />} />
+              {/* Computers stays open: a member connects their own computer there. */}
+              <Route element={<AdminOnly />}>
+                <Route path="/admin/people" element={<PeoplePage />} />
+                <Route path="/admin/connections" element={<ConnectionsPage />} />
+                <Route path="/admin/models" element={<ModelsPage />} />
+                <Route path="/admin/license" element={<LicensePage />} />
+                <Route path="/admin/logs" element={<LogsPage />} />
+                <Route path="/admin/logs/traces/:id" element={<TracePage />} />
+              </Route>
+              <Route path="/projects/:id" element={<ProjectPage />} />
               <Route
-                key={section.path}
-                path={section.path}
-                element={pages[section.path] ?? <SectionPage section={section} />}
+                path="/runs/:id"
+                element={
+                  <Suspense
+                    fallback={
+                      <PageHeader
+                        title={t('app.run')}
+                        crumbs={[{ label: t('section.runs'), to: '/runs' }]}
+                      />
+                    }
+                  >
+                    <RunPage />
+                  </Suspense>
+                }
               />
-            ))}
-            <Route path="/more" element={<MorePage />} />
-            <Route path="/settings/account" element={<AccountPage />} />
-            <Route path="/settings/api-tokens" element={<ApiTokensPage />} />
-            <Route path="/settings/notifications" element={<NotificationsPage />} />
-            <Route path="/agents/:id" element={<AgentEditorPage />} />
-            <Route path="/tasks/:id" element={<TaskPage />} />
-            <Route path="/teams/:id" element={<TeamPage />} />
-            <Route path="/admin/computers" element={<SeatsPage />} />
-            {/* The page's earlier name: old links still land on it. */}
-            <Route path="/admin/seats" element={<Navigate to="/admin/computers" replace />} />
-            <Route path="/library" element={<LibraryMoved />} />
-            {/* Computers stays open: a member connects their own computer there. */}
-            <Route element={<AdminOnly />}>
-              <Route path="/admin/people" element={<PeoplePage />} />
-              <Route path="/admin/connections" element={<ConnectionsPage />} />
-              <Route path="/admin/models" element={<ModelsPage />} />
-              <Route path="/admin/license" element={<LicensePage />} />
-              <Route path="/admin/logs" element={<LogsPage />} />
-              <Route path="/admin/logs/traces/:id" element={<TracePage />} />
+              <Route path="*" element={<NotFound />} />
             </Route>
-            <Route path="/projects/:id" element={<ProjectPage />} />
-            <Route
-              path="/runs/:id"
-              element={
-                <Suspense
-                  fallback={<PageHeader title="Run" crumbs={[{ label: 'Runs', to: '/runs' }]} />}
-                >
-                  <RunPage />
-                </Suspense>
-              }
-            />
-            <Route path="*" element={<NotFound />} />
-          </Route>
-          {Styleguide && (
-            <Route
-              path="/styleguide"
-              element={
-                <Suspense>
-                  <Styleguide />
-                </Suspense>
-              }
-            />
-          )}
-        </Routes>
-        <Toaster />
+            {Styleguide && (
+              <Route
+                path="/styleguide"
+                element={
+                  <Suspense>
+                    <Styleguide />
+                  </Suspense>
+                }
+              />
+            )}
+          </Routes>
+          <Toaster />
+        </Fragment>
       </TooltipProvider>
     </LucideProvider>
   );
@@ -168,10 +200,10 @@ function LibraryMoved() {
 function StalePage() {
   return (
     <>
-      <PageHeader title="Page didn't load" />
+      <PageHeader title={t('app.stale.page')} />
       <div className={frame.wide}>
-        <ErrorState title="This page didn't load" onRetry={() => window.location.reload()}>
-          Agentome was updated since this tab opened, or the network dropped. Retry reloads it.
+        <ErrorState title={t('app.stale.title')} onRetry={() => window.location.reload()}>
+          {t('app.stale.text')}
         </ErrorState>
       </div>
     </>
@@ -181,10 +213,8 @@ function StalePage() {
 function NotFound() {
   return (
     <>
-      <PageHeader title="Page not found" />
-      <EmptyState title="This address has no page">
-        Check the link you followed, or pick a page in the sidebar.
-      </EmptyState>
+      <PageHeader title={t('app.notFound.page')} />
+      <EmptyState title={t('app.notFound.title')}>{t('app.notFound.text')}</EmptyState>
     </>
   );
 }

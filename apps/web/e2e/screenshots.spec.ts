@@ -26,7 +26,14 @@ const pages = [
   ['models', '/admin/models', 'Models'],
   ['logs', '/admin/logs', 'Logs'],
   ['skills', '/skills', 'Skills'],
-  ['mcp-servers', '/mcp-servers', 'MCP servers'],
+  ['mcp-servers', '/mcp-servers', 'Tools'],
+  ['home', '/teams?agent=a2', 'Teams'],
+  ['home-team', '/teams?team=t1', 'Teams'],
+  ['tasks', '/tasks', 'Tasks'],
+  ['tasks-panel', '/tasks?task=k1', 'Tasks'],
+  ['team-chat', '/chat/t1', 'Refunds delivery'],
+  ['dashboard', '/dashboard', 'Dashboard'],
+  ['jira-accounts', '/settings/jira', 'Jira accounts'],
 ] as const;
 
 /** A run's events are in: its first line, or under a plan the folded transcript. */
@@ -59,6 +66,9 @@ async function shoot(page: Page, name: string) {
 for (const theme of ['light', 'dark'] as const) {
   for (const size of sizes) {
     test(`${theme} ${size.width}`, async ({ page }) => {
+      // Every page, then at 1536 the states after an action, then the style sheets: longer than
+      // 30 s, and the first of these tests also waits for Vite to build each page once.
+      test.setTimeout(90_000);
       await mockApi(page);
       await page.addInitScript((value) => localStorage.setItem('agentome-theme', value), theme);
       await page.setViewportSize(size);
@@ -74,6 +84,8 @@ for (const theme of ['light', 'dark'] as const) {
         await page.getByRole('heading', { level: 1, name: heading }).waitFor();
         if (name === 'people') await page.getByText('Pending invitations').waitFor();
         if (name === 'admin') await page.getByText('Agentome 0.2.0 is out.').waitFor();
+        if (name === 'home-team')
+          await page.getByRole('region', { name: "Refunds delivery's work" }).waitFor();
         await shoot(page, `${name}-${theme}-${size.width}`);
       }
       await page.goto('/styleguide');
@@ -121,6 +133,29 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('menuitem', { name: 'Disable' }).click();
       await page.getByRole('dialog', { name: 'Disable Maria Garcia?' }).waitFor();
       await shoot(page, `people-disable-${theme}`);
+      await page.keyboard.press('Escape');
+      // The team chat's @ list: the lead and the members to write to.
+      await page.goto('/chat/t1');
+      await page.getByRole('textbox', { name: 'Message Refunds delivery' }).pressSequentially('@');
+      await page.getByRole('listbox', { name: 'Agents of the team' }).waitFor();
+      await shoot(page, `chat-mention-${theme}`);
+      await page.keyboard.press('Escape');
+      // The team chat kept open on another page, unfolded and then folded to its bar.
+      await page.evaluate(() =>
+        localStorage.setItem(
+          'agentome-chat-dock',
+          JSON.stringify({ teamId: 't1', collapsed: false }),
+        ),
+      );
+      await page.goto('/tasks');
+      const dock = page.getByRole('region', { name: 'Refunds delivery chat' });
+      await dock
+        .getByText('Should the eighth failure stop retrying, or keep the last backoff of 6 hours?')
+        .waitFor();
+      await shoot(page, `chat-dock-${theme}`);
+      await dock.getByRole('button', { name: 'Collapse the chat' }).click();
+      await shoot(page, `chat-dock-collapsed-${theme}`);
+      await page.evaluate(() => localStorage.removeItem('agentome-chat-dock'));
 
       // Taller than any sheet, so the sticky page header never lands inside an element shot.
       await page.goto('/styleguide');
@@ -274,8 +309,14 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize(size);
       await mockApi(page);
       await page.goto('/tasks');
-      await page.getByRole('row', { name: /Add a README/ }).waitFor();
+      await page.getByRole('link', { name: 'Add a README to the test repository' }).waitFor();
       await shoot(page, `tasks-${theme}-${size.width}`);
+      if (size.width === 1280) {
+        await page.getByRole('combobox', { name: 'Team' }).click();
+        await page.getByRole('option', { name: 'All teams' }).waitFor();
+        await shoot(page, `tasks-team-filter-${theme}-${size.width}`);
+        await page.keyboard.press('Escape');
+      }
       await page
         .getByRole('checkbox', { name: /^Select / })
         .nth(1)
@@ -285,10 +326,17 @@ for (const theme of ['light', 'dark'] as const) {
         .nth(2)
         .click();
       await shoot(page, `tasks-selected-${theme}-${size.width}`);
+      // A task opened beside the list.
+      await page.goto('/tasks?task=k1');
+      await page
+        .getByRole('complementary', { name: 'Task' })
+        .getByRole('heading', { level: 2, name: 'Add a README to the test repository' })
+        .waitFor();
+      await shoot(page, `tasks-panel-${theme}-${size.width}`);
       await page.goto('/tasks/k1');
       await page.getByRole('heading', { name: 'Done when' }).waitFor();
       await shoot(page, `task-${theme}-${size.width}`);
-      await page.goto('/');
+      await page.goto('/dashboard');
       // The card of the project at work, once its run's plan is read from the run's events.
       await page.getByRole('article', { name: 'Payments' }).getByText('1 of 4 done').waitFor();
       await page.getByRole('region', { name: 'Recent activity' }).waitFor();
@@ -508,7 +556,7 @@ const teamEvents = [
 ];
 const teamRoutes = {
   ...api,
-  // Billing reviewer leads Payments, in which Payments backend leads Refunds delivery.
+  // Billing reviewer leads Payments, in which Payments backend leads its own people: one team.
   'GET /api/teams': {
     teams: [
       deliveryTeam,
@@ -541,24 +589,32 @@ for (const theme of ['light', 'dark'] as const) {
       await page.addInitScript((value) => localStorage.setItem('agentome-theme', value), theme);
       await page.setViewportSize(size);
       await mockApi(page, teamRoutes);
-      await page.goto('/teams');
-      await page.getByRole('link', { name: 'Refunds delivery' }).waitFor();
+      await page.goto('/teams/chart');
+      await page.getByRole('link', { name: 'Payments', exact: true }).waitFor();
       await shoot(page, `teams-chart-${theme}-${size.width}`);
-      await page.goto('/teams?view=list');
-      await page.getByRole('link', { name: 'Refunds delivery' }).waitFor();
+      await page.goto('/teams/chart?view=list');
+      await page.getByRole('link', { name: 'Payments', exact: true }).waitFor();
       await shoot(page, `teams-${theme}-${size.width}`);
       await page.getByRole('button', { name: 'New team' }).click();
       await page.getByRole('radio', { name: 'Development team' }).click();
       await settle(page);
       await shoot(page, `team-new-${theme}-${size.width}`);
       await page.keyboard.press('Escape');
+      // Team home: Payments as one team, the agents Payments backend leads under it.
+      await page.goto('/teams?team=t2');
+      await page.getByRole('region', { name: "Payments's work" }).waitFor();
+      await shoot(page, `home-nested-${theme}-${size.width}`);
       await page.goto('/teams/t1');
       await page.getByRole('group', { name: 'Agents of step 2' }).waitFor();
       await shoot(page, `team-${theme}-${size.width}`);
       await page.goto('/agents/a1');
       // Below 1280 the sections have no nav: the page scrolls to the section instead.
-      if (size.width >= 1280) await page.getByRole('link', { name: 'Team', exact: true }).click();
-      else await page.getByRole('region', { name: 'Team' }).scrollIntoViewIfNeeded();
+      if (size.width >= 1280)
+        await page
+          .getByRole('navigation', { name: 'Sections' })
+          .getByRole('link', { name: 'Teams', exact: true })
+          .click();
+      else await page.getByRole('region', { name: 'Teams' }).scrollIntoViewIfNeeded();
       await page.getByText(/^Leads/).waitFor();
       await shoot(page, `agent-team-${theme}-${size.width}`);
       await page.goto('/runs/r3');
@@ -725,6 +781,7 @@ for (const theme of ['light', 'dark'] as const) {
         ...license,
         status: 'read_only',
         enterprise: false,
+        trial: false,
         id: null,
         company: null,
         expiresAt: null,
@@ -749,6 +806,7 @@ for (const theme of ['light', 'dark'] as const) {
         ...license,
         status: 'free',
         enterprise: false,
+        trial: false,
         id: null,
         company: null,
         expiresAt: null,
@@ -764,8 +822,10 @@ for (const theme of ['light', 'dark'] as const) {
       },
     });
     await page.goto('/agents/a1');
-    await page.getByText(/Agents on the server need a license key/).waitFor();
-    await page.getByText(/Agents on the server need a license key/).scrollIntoViewIfNeeded();
+    await page.getByText(/Agents that work by themselves need a license key/).waitFor();
+    await page
+      .getByText(/Agents that work by themselves need a license key/)
+      .scrollIntoViewIfNeeded();
     await shoot(page, `agent-editor-free-${theme}-1280`);
     await page.getByText(/A monthly limit needs a license key/).scrollIntoViewIfNeeded();
     await shoot(page, `agent-editor-free-budget-${theme}-1280`);
@@ -873,6 +933,24 @@ test('notifications on an iPhone', async ({ browser }) => {
   await context.close();
 });
 
+// An agent set to work by itself on a gateway: every model the gateway serves, for Claude Code.
+for (const theme of ['light', 'dark'] as const) {
+  test(`agent on a gateway ${theme}`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('agentome-theme', value), theme);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mockApi(page);
+    await page.goto('/agents/a1');
+    await page.getByRole('radio', { name: 'API key or LiteLLM' }).click();
+    await page.getByRole('combobox', { name: 'Model connection' }).click();
+    await page.getByRole('option', { name: 'Northfold LiteLLM' }).click();
+    await page.getByRole('combobox', { name: 'Model', exact: true }).click();
+    await page.getByRole('option', { name: 'qwen3-coder' }).click();
+    await page.getByRole('heading', { name: 'Model', exact: true }).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await shoot(page, `agent-gateway-models-${theme}-1280`);
+  });
+}
+
 // Admin → Models: New model connection for a gateway, the company's LiteLLM, and a connection's models.
 for (const theme of ['light', 'dark'] as const) {
   test(`model connections ${theme}`, async ({ page }) => {
@@ -882,9 +960,13 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/admin/models');
     await page.getByRole('button', { name: 'New connection' }).click();
     const composer = page.getByRole('dialog', { name: 'New model connection' });
-    await composer.getByLabel('Name').fill('Northfold LiteLLM');
+    // Connect pressed with the name left empty: what is missing is marked and said.
     await composer.getByLabel('Address').fill('https://litellm.northfold.dev');
     await composer.getByLabel('API key').fill('sk-not-a-real-key');
+    await composer.getByRole('button', { name: 'Connect' }).click();
+    await settle(page);
+    await shoot(page, `models-missing-${theme}-1280`);
+    await composer.getByLabel('Name').fill('Northfold LiteLLM');
     await settle(page);
     await shoot(page, `models-new-${theme}-1280`);
     await page.keyboard.press('Escape');
@@ -914,6 +996,11 @@ for (const theme of ['light', 'dark'] as const) {
     await dialog.getByLabel('Filter (optional)').fill('labels = ai-team');
     await settle(page);
     await shoot(page, `connection-new-jira-${theme}-1280`);
+    await dialog.getByRole('radio', { name: 'OAuth 2.0' }).click();
+    await dialog.getByLabel('Client ID').fill('agentome-northfold');
+    await dialog.getByLabel('Client secret').fill('a-secret-of-the-link');
+    await settle(page);
+    await shoot(page, `connection-new-jira-oauth-${theme}-1280`);
   });
 }
 
@@ -955,6 +1042,19 @@ for (const theme of ['light', 'dark'] as const) {
       .fill('nexus.northfold.dev:8443');
     await settle(page);
     await shoot(page, `project-network-add-${theme}-1280`);
+    // The network mode: Open asks first.
+    await page.keyboard.press('Escape');
+    for (const width of [1536, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await refused.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await shoot(page, `project-network-${theme}-${String(width)}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByRole('radio', { name: 'Open' }).click();
+    await page.getByRole('dialog', { name: 'Open the network to any host?' }).waitFor();
+    await settle(page);
+    await shoot(page, `project-network-open-${theme}-1280`);
   });
 }
 
@@ -1008,8 +1108,12 @@ for (const theme of ['light', 'dark'] as const) {
 // A phone: the pages a push opens and the ones used on the go, at 375 px with touch. Each
 // must fit the width; a page wider than the screen fails the run.
 const phonePages = [
-  ['dashboard', '/', 'Dashboard'],
+  ['home', '/teams', 'Teams'],
+  ['home-agent', '/teams?agent=a2', 'Teams'],
+  ['chat', '/chat/t1', 'Refunds delivery'],
+  ['dashboard', '/dashboard', 'Dashboard'],
   ['tasks', '/tasks', 'Tasks'],
+  ['tasks-panel', '/tasks?task=k1', 'Tasks'],
   ['task', '/tasks/k1', 'Add a README'],
   ['task-thread', '/tasks/k5', 'Retry webhook deliveries with backoff'],
   ['runs', '/runs', 'Runs'],
@@ -1019,12 +1123,12 @@ const phonePages = [
   ['license', '/admin/license', 'License'],
   ['agents', '/agents', 'Agents'],
   ['agent', '/agents/a1', ''],
-  ['teams', '/teams', 'Teams'],
+  ['teams', '/teams/chart', 'Teams chart'],
   ['team', '/teams/t1', 'Refunds delivery'],
   ['projects', '/projects', 'Projects'],
   ['project', '/projects/p1', 'Payments'],
   ['skills', '/skills', 'Skills'],
-  ['mcp-servers', '/mcp-servers', 'MCP servers'],
+  ['mcp-servers', '/mcp-servers', 'Tools'],
   ['admin', '/admin', 'Admin'],
   ['people', '/admin/people', 'People'],
   ['seats', '/admin/computers', 'Computers'],
@@ -1096,8 +1200,8 @@ for (const theme of ['light', 'dark'] as const) {
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     if (width > 375) wide.push(`more: ${width}px`);
     await shoot(page, `phone-menu-${theme}`);
-    await page.getByRole('main').getByRole('link', { name: 'Library' }).click();
-    await page.getByRole('heading', { level: 1, name: 'Library' }).waitFor();
+    await page.getByRole('main').getByRole('link', { name: 'Skills' }).click();
+    await page.getByRole('heading', { level: 1, name: 'Skills' }).waitFor();
     await context.close();
     if (wide.length > 0) throw new Error(`Wider than the phone: ${wide.join(', ')}`);
   });
@@ -1119,12 +1223,12 @@ for (const theme of ['light', 'dark'] as const) {
     const page = await context.newPage();
     await mockApi(page);
     await page.goto('/');
-    await page.getByRole('heading', { level: 1, name: 'Dashboard' }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'Teams' }).waitFor();
     await shoot(page, `phone-splash-${theme}`);
     await page.locator('#splash').waitFor({ state: 'detached', timeout: 5000 });
     // A reload in the same tab goes straight to the page.
     await page.reload();
-    await page.getByRole('heading', { level: 1, name: 'Dashboard' }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'Teams' }).waitFor();
     if (await page.locator('html.splash').count()) throw new Error('The splash showed on reload');
     await context.close();
   });
@@ -1144,11 +1248,14 @@ for (const theme of ['light', 'dark'] as const) {
       ...api,
       'GET /api/approvals': { approvals: [] },
       'GET /api/tasks': { tasks: [], nextBefore: null },
+      'GET /api/tasks?status=open&limit=100': { tasks: [], nextBefore: null },
+      'GET /api/tasks?status=review&limit=100': { tasks: [], nextBefore: null },
+      'GET /api/tasks?status=done&limit=50': { tasks: [], nextBefore: null },
       'GET /api/runs': { runs: [], nextBefore: null },
     });
     for (const [name, path, heading] of [
       ['approvals', '/approvals', 'Nothing is waiting for you'],
-      ['tasks', '/tasks', 'No open tasks'],
+      ['tasks', '/tasks', 'No tasks yet'],
       ['runs', '/runs', 'Nothing is running'],
     ] as const) {
       await page.goto(path);
@@ -1208,7 +1315,8 @@ for (const theme of ['light', 'dark'] as const) {
         place: {
           seatId: 's-place',
           state: 'asleep',
-          signedOut: [],
+          signedOut: ['codex'],
+          plans: { 'claude-code': 'max', glm: 'key' },
           lastSeenAt: null,
           worksWhileAway: false,
           agents: [{ id: 'a1', name: 'Backend developer' }],
@@ -1224,4 +1332,71 @@ for (const theme of ['light', 'dark'] as const) {
     await settle(page);
     await shoot(page, `place-away-confirm-${theme}-1280`);
   });
+}
+
+// The pages already in Russian (the shell, sign-in and the person's settings), for a person who
+// picked it on their Account page.
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [1280, 1920]) {
+    test(`russian ${theme} ${width}`, async ({ page }) => {
+      await mockApi(page, {
+        ...api,
+        'GET /api/me': { ...(api['GET /api/me'] as object), locale: 'ru' },
+      });
+      await page.addInitScript((value) => localStorage.setItem('agentome-theme', value), theme);
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 1080 });
+      for (const [name, path, heading] of [
+        ['account', '/settings/account', 'Аккаунт'],
+        ['api-tokens', '/settings/api-tokens', 'API-токены'],
+        ['help', '/help', 'Справка'],
+        ['admin', '/admin', 'Администрирование'],
+        ['license', '/admin/license', 'Лицензия'],
+        ['people', '/admin/people', 'Люди'],
+        ['connections', '/admin/connections', 'Подключения'],
+        ['models', '/admin/models', 'Модели'],
+        ['logs', '/admin/logs', 'Журналы'],
+      ] as const) {
+        await page.goto(path);
+        await page.getByRole('heading', { level: 1, name: heading }).waitFor();
+        await shoot(page, `ru-${name}-${theme}-${width}`);
+      }
+      await page.getByRole('button', { name: 'Поиск' }).click();
+      await shoot(page, `ru-palette-${theme}-${width}`);
+      await page.keyboard.press('Escape');
+      await page.goto('/login');
+      await page.getByRole('heading', { level: 1, name: 'Вход в Agentome' }).waitFor();
+      await shoot(page, `ru-login-${theme}-${width}`);
+    });
+
+    test(`russian computers ${theme} ${width}`, async ({ page }) => {
+      await mockApi(page, {
+        ...api,
+        'GET /api/me': { ...(api['GET /api/me'] as object), locale: 'ru' },
+        'GET /api/me/place': {
+          available: true,
+          computers: true,
+          awayAllowed: true,
+          place: {
+            seatId: 's-place',
+            state: 'asleep',
+            signedOut: ['claude-code'],
+            lastSeenAt: null,
+            worksWhileAway: false,
+            agents: [{ id: 'a1', name: 'Backend developer' }],
+            disk: null,
+          },
+        },
+      });
+      await fakeSeatsApi(page);
+      await page.addInitScript((value) => localStorage.setItem('agentome-theme', value), theme);
+      await page.setViewportSize({ width, height: width === 1280 ? 800 : 1080 });
+      await page.goto('/admin/computers');
+      await page.getByRole('row', { name: /old-thinkpad/ }).waitFor();
+      await shoot(page, `ru-computers-${theme}-${width}`);
+      await page.getByRole('switch', { name: 'Работать без меня' }).click();
+      await page.getByRole('dialog').waitFor();
+      await settle(page);
+      await shoot(page, `ru-place-away-${theme}-${width}`);
+    });
+  }
 }

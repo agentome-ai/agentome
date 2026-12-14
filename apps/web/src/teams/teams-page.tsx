@@ -13,7 +13,13 @@ import { Field, FormError } from '../ui/field';
 import { Input } from '../ui/input';
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 import { Table, TableCell, TableHead, TableRow } from '../ui/table';
-import { agentLabel, modeLabel, type TeamSummary, type TeamTemplate } from './teams-data';
+import {
+  agentLabel,
+  modeLabel,
+  type TeamSummary,
+  type TeamTemplate,
+  teamTrees,
+} from './teams-data';
 import { Tint } from '../ui/tint';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { OrgChart } from './org-chart';
@@ -25,30 +31,6 @@ const columns: [string, string, string][] = [
   ['Members', 'w-80 max-md:hidden', 'text-ink-2 max-md:hidden'],
   ['Order', 'w-40 max-lg:hidden', 'text-ink-2 max-lg:hidden'],
 ];
-
-/**
- * The teams as their chart: a team whose lead is a member of another team sits under
- * it, so the company reads from the top lead down. The server keeps the chart free of circles.
- */
-function chartOf(teams: TeamSummary[]) {
-  const above = new Map<string, TeamSummary>();
-  for (const team of teams) {
-    const parent = teams.find((other) => other.members.some((m) => m.id === team.lead.id));
-    if (parent) above.set(team.id, parent);
-  }
-  const rows: { team: TeamSummary; depth: number; under?: TeamSummary }[] = [];
-  const visit = (team: TeamSummary, depth: number) => {
-    if (rows.some((row) => row.team.id === team.id)) return;
-    rows.push({ team, depth, under: above.get(team.id) });
-    for (const child of teams.filter((other) => above.get(other.id)?.id === team.id)) {
-      visit(child, depth + 1);
-    }
-  };
-  for (const team of teams.filter((one) => !above.has(one.id))) visit(team, 0);
-  // A team only a circle reaches, which the server refuses, still shows.
-  for (const team of teams) visit(team, 0);
-  return rows;
-}
 
 /** Teams: agents that work together in their lead's runs, put together and copied whole. */
 export function TeamsPage() {
@@ -70,7 +52,7 @@ export function TeamsPage() {
   const newTeam = <NewTeamDialog />;
   return (
     <>
-      <PageHeader title="Teams" actions={teams?.length ? newTeam : undefined} />
+      <PageHeader title="Teams chart" actions={teams?.length ? newTeam : undefined} />
       <div className={cn(frame.wide, 'pt-4 pb-24')}>
         {error ? (
           <ApiErrorState title="Couldn't load teams" error={error} onRetry={load} />
@@ -111,23 +93,24 @@ export function TeamsPage() {
                   </TableRow>
                 </thead>
                 <tbody>
-                  {chartOf(teams).map(({ team, depth, under }) => (
+                  {teamTrees(teams).map(({ team, agents }) => (
                     <TableRow key={team.id} className="relative hover:bg-hover">
                       <TableCell primary className={columns[0]?.[2]}>
                         <Link
                           to={`/teams/${team.id}`}
                           className="flex min-w-0 items-center gap-2 after:absolute after:inset-0"
-                          style={{ paddingLeft: `${depth * 1.25}rem` }}
                         >
                           <Tint id={team.id} kind="team" />
                           <span className="truncate">{team.name}</span>
-                          {under && <span className="sr-only">, under {under.name}</span>}
                         </Link>
                       </TableCell>
                       <TableCell className={columns[1]?.[2]}>{team.lead.name}</TableCell>
                       <TableCell className={columns[2]?.[2]}>
-                        {team.members.length
-                          ? team.members.map((member) => member.name).join(', ')
+                        {agents.length > 1
+                          ? agents
+                              .slice(1)
+                              .map((member) => member.name)
+                              .join(', ')
                           : 'No members yet'}
                       </TableCell>
                       <TableCell className={columns[3]?.[2]}>{modeLabel[team.mode]}</TableCell>

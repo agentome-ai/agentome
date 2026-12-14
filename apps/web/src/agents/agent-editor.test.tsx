@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../app';
 import { admin, answer, failure, mockApi } from '../test-api';
 import type { Agent } from './agents-data';
+import { modelsFor } from './agent-editor';
 
 const agent: Agent = {
   id: '7f3a9c21-0000-4000-8000-000000000001',
@@ -144,7 +145,7 @@ describe('the agent editor', () => {
   it('switches the agent to Codex, with a model Codex runs', async () => {
     const { calls, user } = renderEditor({ 'GET /api/models': { connections: [] } });
     await screen.findByRole('heading', { level: 1, name: 'Payments backend' });
-    await user.click(await screen.findByRole('radio', { name: 'Codex' }));
+    await user.click(await screen.findByRole('radio', { name: 'ChatGPT subscription' }));
     await user.click(screen.getByRole('combobox', { name: 'Model' }));
     expect(screen.queryByRole('option', { name: /Claude Opus/ })).toBeNull();
     await user.click(await screen.findByRole('option', { name: /GPT-5 Codex/ }));
@@ -171,7 +172,7 @@ describe('the agent editor', () => {
       },
     });
     await screen.findByRole('heading', { level: 1, name: 'Payments backend' });
-    await user.click(await screen.findByRole('radio', { name: 'By itself' }));
+    await user.click(await screen.findByRole('radio', { name: 'API key or LiteLLM' }));
     await user.click(screen.getByRole('combobox', { name: 'Model connection' }));
     await user.click(await screen.findByRole('option', { name: 'OpenRouter' }));
     await user.click(screen.getByRole('combobox', { name: 'Model' }));
@@ -191,6 +192,139 @@ describe('the agent editor', () => {
     });
   });
 
+  it('says that its runs wait while no server seat is running', async () => {
+    const { user } = renderEditor({
+      'GET /api/models': {
+        connections: [{ id: 'mc1', name: 'LiteLLM', kind: 'gateway', models: [] }],
+        serverSeat: false,
+      },
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Payments backend' });
+    expect(screen.queryByText(/No server seat is running/)).toBeNull();
+    await user.click(await screen.findByRole('radio', { name: 'API key or LiteLLM' }));
+    expect(screen.getByText(/No server seat is running/)).toBeTruthy();
+  });
+
+  it('offers a gateway’s Qwen and GLM to Claude Code, under Other, not as Codex', async () => {
+    const both = ['claude-code', 'codex'];
+    const { calls, user } = renderEditor({
+      'GET /api/models': {
+        connections: [
+          {
+            id: 'mc1',
+            name: 'Company LiteLLM',
+            kind: 'gateway',
+            models: [
+              { id: 'claude-sonnet-4-5', engine: 'claude-code', engines: both },
+              { id: 'glm-5.4', engine: 'codex', engines: both },
+              { id: 'qwen3-coder', engine: 'codex', engines: both },
+            ],
+          },
+        ],
+      },
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Payments backend' });
+    await user.click(await screen.findByRole('radio', { name: 'API key or LiteLLM' }));
+    await user.click(screen.getByRole('combobox', { name: 'Model connection' }));
+    await user.click(await screen.findByRole('option', { name: 'Company LiteLLM' }));
+    await user.click(screen.getByRole('combobox', { name: 'Model' }));
+    const other = await screen.findByRole('group', { name: 'Other' });
+    expect(within(other).getByRole('option', { name: 'glm-5.4' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Claude' }).textContent).toContain(
+      'claude-sonnet-4-5',
+    );
+    await user.click(within(other).getByRole('option', { name: 'qwen3-coder' }));
+    await user.keyboard('{Meta>}s{/Meta}');
+    expect(calls.find((call) => call.route === `PATCH ${url}`)?.body).toEqual({
+      modelPref: 'qwen3-coder',
+      runsOn: 'server',
+      modelConnectionId: 'mc1',
+    });
+  });
+
+  it('runs on what the connection serves: OpenAI’s in Codex, and asks for a connection first', async () => {
+    const { calls, user } = renderEditor({
+      'GET /api/models': {
+        connections: [
+          {
+            id: 'mc2',
+            name: 'OpenAI',
+            kind: 'openai',
+            models: [{ id: 'gpt-5', engine: 'codex' }],
+          },
+        ],
+      },
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Payments backend' });
+    await user.click(await screen.findByRole('radio', { name: 'API key or LiteLLM' }));
+    expect(screen.getByText('Pick a connection first: the models are its.')).toBeTruthy();
+    await user.click(screen.getByRole('combobox', { name: 'Model connection' }));
+    await user.click(await screen.findByRole('option', { name: 'OpenAI' }));
+    // A vendor's own API has one coding agent: nothing to choose.
+    expect(screen.queryByRole('radio', { name: 'Codex' })).toBeNull();
+    await user.click(screen.getByRole('combobox', { name: 'Model' }));
+    await user.click(await screen.findByRole('option', { name: 'gpt-5' }));
+    await user.keyboard('{Meta>}s{/Meta}');
+    expect(calls.find((call) => call.route === `PATCH ${url}`)?.body).toMatchObject({
+      engine: 'codex',
+      runsOn: 'server',
+      modelConnectionId: 'mc2',
+      modelPref: 'gpt-5',
+    });
+  });
+
+  it('lets an agent on a gateway pick its coding agent, Claude Code at first', async () => {
+    const { user } = renderEditor({
+      'GET /api/models': {
+        connections: [
+          {
+            id: 'mc3',
+            name: 'Company LiteLLM',
+            kind: 'gateway',
+            models: [{ id: 'qwen3-coder', engine: 'codex' }],
+          },
+        ],
+      },
+    });
+    await screen.findByRole('heading', { level: 1, name: 'Payments backend' });
+    expect(screen.queryByRole('radio', { name: 'Codex' })).toBeNull();
+    await user.click(await screen.findByRole('radio', { name: 'API key or LiteLLM' }));
+    await user.click(screen.getByRole('combobox', { name: 'Model connection' }));
+    await user.click(await screen.findByRole('option', { name: 'Company LiteLLM' }));
+    expect(screen.getByRole('radio', { name: 'Claude Code' })).toHaveProperty(
+      'ariaChecked',
+      'true',
+    );
+    expect(screen.getByRole('radio', { name: 'Codex' })).toBeTruthy();
+  });
+
+  it('offers every model of a gateway to either engine, and only its own to a vendor', () => {
+    const models = [
+      { id: 'claude-sonnet-4-5', engine: 'claude-code' as const },
+      { id: 'qwen3-coder', engine: 'codex' as const },
+    ];
+    const gateway = { id: 'g', name: 'LiteLLM', kind: 'gateway' as const, models };
+    expect(modelsFor(gateway, 'claude-code').map((model) => model.id)).toEqual([
+      'claude-sonnet-4-5',
+      'qwen3-coder',
+    ]);
+    const anthropic = { ...gateway, kind: 'anthropic' as const };
+    expect(modelsFor(anthropic, 'claude-code').map((model) => model.id)).toEqual([
+      'claude-sonnet-4-5',
+    ]);
+    expect(modelsFor(undefined, 'codex')).toEqual([]);
+    // As the server names them: GLM on a gateway runs on Claude Code as well.
+    const named = {
+      ...gateway,
+      models: [
+        { id: 'glm-5.4', engine: 'codex' as const, engines: ['claude-code', 'codex'] as const },
+        { id: 'gpt-5', engine: 'codex' as const, engines: ['codex'] as const },
+      ].map((model) => ({ ...model, engines: [...model.engines] })),
+    };
+    expect(modelsFor(named, 'claude-code').map((model) => model.id)).toEqual(['glm-5.4']);
+    expect(modelsFor(named, 'codex').map((model) => model.id)).toEqual(['glm-5.4', 'gpt-5']);
+  });
+
   it('shows the sections and the sheet of the agent', async () => {
     renderEditor();
     expect(await screen.findByRole('heading', { level: 1, name: 'Payments backend' })).toBeTruthy();
@@ -203,13 +337,13 @@ describe('the agent editor', () => {
       'Identity',
       'Instructions',
       'Skills',
-      'Team',
+      'Teams',
       'Tools & policies',
       'Memory',
       'Schedules',
       'Access',
       'Budget',
-      'Engine & model',
+      'Model',
       'Quality',
     ]);
     expect(within(sheet()).getByRole('heading', { name: 'Payments backend' })).toBeTruthy();
@@ -298,14 +432,14 @@ describe('the agent editor', () => {
     const { router, user } = renderEditor();
     await screen.findByRole('heading', { level: 1, name: 'Payments backend' });
     await user.type(nameField(), ' v2');
-    const dashboard = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', {
-      name: 'Dashboard',
+    const team = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', {
+      name: 'Teams',
     });
-    await user.click(dashboard);
+    await user.click(team);
     const ask = screen.getByRole('dialog', { name: 'Leave without saving?' });
     await user.click(within(ask).getByRole('button', { name: 'Keep editing' }));
     expect((nameField() as HTMLInputElement).value).toBe('Payments backend v2');
-    expect(document.activeElement).toBe(dashboard);
+    expect(document.activeElement).toBe(team);
 
     await act(() => router.navigate(-1));
     const back = screen.getByRole('dialog', { name: 'Leave without saving?' });
@@ -314,11 +448,11 @@ describe('the agent editor', () => {
 
     await user.click(
       within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', {
-        name: 'Dashboard',
+        name: 'Teams',
       }),
     );
     await user.click(screen.getByRole('button', { name: 'Leave without saving' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teams' })).toBeTruthy();
   });
 
   it('previews the workspace a run gets', async () => {
@@ -491,7 +625,7 @@ describe("the agent's teams", () => {
         ],
       },
     });
-    const section = await screen.findByRole('region', { name: 'Team' });
+    const section = await screen.findByRole('region', { name: 'Teams' });
     expect((await within(section).findByText(/^Leads/)).textContent).toBe(
       'Leads Payments, with QA.',
     );
@@ -503,7 +637,7 @@ describe("the agent's teams", () => {
 
   it('offers a team to one that leads none', async () => {
     renderEditor();
-    const section = await screen.findByRole('region', { name: 'Team' });
+    const section = await screen.findByRole('region', { name: 'Teams' });
     expect(await within(section).findByText(/leads no team/)).toBeTruthy();
     expect(within(section).getByRole('button', { name: 'Create a team it leads' })).toBeTruthy();
   });
@@ -790,6 +924,7 @@ describe('the policy matrix', () => {
       'GET /api/license': {
         status: 'free',
         enterprise: false,
+        trial: false,
         installationId: '3f2a-91c0-7be4-55d1',
         id: null,
         company: null,
@@ -805,10 +940,11 @@ describe('the policy matrix', () => {
         "An agent's quality needs a license key.",
       ),
     });
-    expect(
-      await screen.findByText(/Agents that work by themselves need a license key/),
-    ).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'By itself' })).toHaveProperty('disabled', true);
+    expect(await screen.findByText(/An API key or LiteLLM needs a license key/)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'API key or LiteLLM' })).toHaveProperty(
+      'disabled',
+      true,
+    );
     expect(screen.getByRole('textbox', { name: 'Monthly limit, USD' })).toHaveProperty(
       'disabled',
       true,

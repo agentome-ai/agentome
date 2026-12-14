@@ -1,6 +1,7 @@
 import { Ellipsis } from 'lucide-react';
 import type { LiHTMLAttributes, ReactNode } from 'react';
 import { Button } from './button';
+import { t } from '../i18n';
 import { cn } from './cn';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from './dropdown-menu';
 
@@ -54,7 +55,7 @@ export function Row(props: {
               <Button
                 variant="quiet"
                 size="icon-sm"
-                aria-label={`Actions for ${props.what}`}
+                aria-label={t('common.actionsFor', { what: props.what })}
                 className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 max-md:opacity-100"
               >
                 <Ellipsis aria-hidden="true" className="size-4" />

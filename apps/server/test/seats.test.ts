@@ -522,6 +522,36 @@ describe('claim', () => {
     await db.update(agents).set({ status: 'archived' }).where(eq(agents.id, agent.id));
   });
 
+  it("keeps the plan each signed-in engine names, for its owner's place", async () => {
+    const owner = await person();
+    const seat = await pairSeat(owner.email);
+    const claimWith = (plans?: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/api/seats/claim?wait=0${plans === undefined ? '' : `&plans=${encodeURIComponent(plans)}`}`,
+        headers: bearer(seat.token),
+      });
+    const kept = async () => {
+      const [row] = await db
+        .select({ capabilities: seats.capabilities })
+        .from(seats)
+        .where(eq(seats.id, seat.seatId));
+      return row?.capabilities.plans;
+    };
+
+    expect((await claimWith('claude-code:max,codex:chatgpt')).statusCode).toBe(204);
+    expect(await kept()).toEqual({ 'claude-code': 'max', codex: 'chatgpt' });
+    // A worker older than plans names none: what was said stays.
+    expect((await claimWith()).statusCode).toBe(204);
+    expect(await kept()).toEqual({ 'claude-code': 'max', codex: 'chatgpt' });
+    // Signed out of both: an empty list is said, and nothing stays.
+    expect((await claimWith('')).statusCode).toBe(204);
+    expect(await kept()).toEqual({});
+
+    expect((await claimWith('emacs:max')).statusCode).toBe(400);
+    expect((await claimWith('claude-code:<b>')).statusCode).toBe(400);
+  });
+
   it('hands a Windows computer no run until an admin allows it to run without a sandbox', async () => {
     const owner = await person();
     const { agent, task } = await agentWithTask(owner.id);

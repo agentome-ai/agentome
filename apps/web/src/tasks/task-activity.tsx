@@ -18,8 +18,10 @@ import { FormError } from '../ui/field';
 import { Textarea } from '../ui/input';
 import { StatusMarker } from '../ui/status';
 import { AgentTile, PersonAvatar } from '../ui/tint';
+import { DeliveryNote } from '../chat/delivery-note';
 import { Prose } from './prose';
 import { Pill } from './task-changes';
+import { resultOf } from './task-result';
 import type { Task, TaskComment, TaskQuestion, TaskRun } from './tasks-data';
 
 // The task's life by stages, oldest first, the way Linear tells an issue's: who made it,
@@ -96,6 +98,8 @@ function foldedWords(questions: TaskQuestion[], requests: ChangeRequest[]) {
 /** Under a run's line: its page, its cost, and what it asked and opened, folded. */
 function RunStage(props: {
   run: TaskRun;
+  /** Its report is the task's result, shown above the thread: said here, not again. */
+  reported: boolean;
   agent: string;
   questions: TaskQuestion[];
   requests: ChangeRequest[];
@@ -107,7 +111,11 @@ function RunStage(props: {
   const folded = questions.length + requests.length > 0;
   return (
     <>
-      {run.summary?.trim() && <Report text={run.summary} />}
+      {props.reported ? (
+        <p className="text-small text-ink-2">Its report is the result at the top.</p>
+      ) : (
+        run.summary?.trim() && <Report text={run.summary} />
+      )}
       <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-small">
         {run.status === 'failed' && (
           <Pill className="text-failed">{run.errorCode ? stoppedBy(run.errorCode) : 'Failed'}</Pill>
@@ -211,10 +219,13 @@ export const TaskActivity = forwardRef<
     aside?: ReactNode;
     /** Why a run cannot start now, if it cannot: Comment and run waits for it. */
     cannotRun?: string;
+    /** A run is queued or at work: a comment with Comment and run waits for it. */
+    going?: boolean;
     onCommented: () => Promise<void>;
   }
->(function TaskActivity({ task, aside, cannotRun, onCommented }, ref) {
+>(function TaskActivity({ task, aside, cannotRun, going, onCommented }, ref) {
   const agent = task.agent.name;
+  const result = resultOf(task);
   const feed = useRef<HTMLOListElement>(null);
   const entries: Entry[] = [
     ...task.runs.map((run) => ({
@@ -264,6 +275,7 @@ export const TaskActivity = forwardRef<
             >
               <RunStage
                 run={entry.run}
+                reported={entry.run.id === result?.id}
                 agent={agent}
                 questions={task.questions.filter((asked) => asked.runId === entry.run.id)}
                 requests={task.changeRequests.filter((request) => request.runId === entry.run.id)}
@@ -284,11 +296,13 @@ export const TaskActivity = forwardRef<
               last={index === entries.length - 1}
               line={
                 <>
-                  <b className="font-medium text-ink">{entry.comment.author.name}</b> commented
+                  <b className="font-medium text-ink">{entry.comment.author.name}</b>
+                  {entry.comment.to ? ` wrote to ${entry.comment.to.name}` : ' commented'}
                 </>
               }
             >
               <Report text={entry.comment.body} />
+              <DeliveryNote delivery={entry.comment.delivery} by={agent} />
             </Stage>
           ),
         )}
@@ -296,6 +310,7 @@ export const TaskActivity = forwardRef<
       <Composer
         task={task}
         cannotRun={cannotRun}
+        going={going}
         onCommented={onCommented}
         onSentFromSheet={() =>
           // After the reloaded feed is drawn: the new comment is its last entry.
@@ -316,6 +331,7 @@ export const TaskActivity = forwardRef<
 function Composer(props: {
   task: Task;
   cannotRun?: string;
+  going?: boolean;
   onCommented: () => Promise<void>;
   /** After a comment sent from the sheet: the feed's end is out of sight on a phone. */
   onSentFromSheet: () => void;
@@ -364,6 +380,11 @@ function Composer(props: {
         {props.cannotRun && !empty && (
           <span className="mr-auto text-small text-ink-3">
             {props.cannotRun} The next run reads your comment.
+          </span>
+        )}
+        {!props.cannotRun && props.going && !empty && (
+          <span className="mr-auto text-small text-ink-3">
+            {props.task.agent.name} is at work: Comment and run waits until it reads your comment.
           </span>
         )}
         <Button type="submit" disabled={pending || empty}>

@@ -1,6 +1,6 @@
 import { agents, and, costEvents, type Db, eq, gte, runs, sql, tasks } from '@agentome/db';
 import { z } from 'zod';
-import { edition, type Reader } from '../license/edition.js';
+import { type BudgetedAgent, edition, type Reader } from '../license/edition.js';
 
 // Budgets in money: an agent's and a project's limit for a calendar month, against what
 // their runs cost by the price table. What a month cost is the core's, and every agent and
@@ -62,6 +62,10 @@ export const requireBudget = (db: Reader, taskId: string): Promise<void> =>
 /** After a run's costs are in: its owners' notifications near the limit, by the edition. */
 export const notifyBudget = (db: Db, runId: string): Promise<string[]> =>
   edition().notifyBudget(db, runId);
+
+/** Refuses a new run of an agent whose month is spent: a task's, or one of its team chat's. */
+export const requireAgentBudget = (db: Reader, agent: BudgetedAgent): Promise<void> =>
+  edition().requireAgentBudget(db, agent);
 
 /** The owner lets the agent go past its limit for the rest of this month. */
 export async function resumeBudget(db: Db, agentId: string): Promise<void> {

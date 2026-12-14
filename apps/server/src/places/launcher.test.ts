@@ -46,7 +46,12 @@ function fakeDocker() {
     if (method === 'GET' && path.startsWith('/containers/json?all=true')) {
       const wanted = JSON.parse(decodeURIComponent(path.split('filters=')[1] ?? '{}')) as {
         label: string[];
+        volume?: string[];
       };
+      const mountsOf = (body: unknown) =>
+        ((body as { HostConfig?: { Mounts?: { Source: string }[] } }).HostConfig?.Mounts ?? []).map(
+          (mount) => ({ Name: mount.Source }),
+        );
       const matches = (labels: Record<string, string>) =>
         wanted.label.every((label) => {
           const [key, value] = label.split('=');
@@ -56,9 +61,15 @@ function fakeDocker() {
         status: 200,
         body: [...containers]
           .filter(([, container]) => matches(labelsOf(container.body)))
+          .filter(([, container]) =>
+            (wanted.volume ?? []).every((volume) =>
+              mountsOf(container.body).some((mount) => mount.Name === volume),
+            ),
+          )
           .map(([name, container]) => ({
             Names: [`/${name}`],
             Labels: labelsOf(container.body),
+            Mounts: mountsOf(container.body),
             State: container.running ? 'running' : 'exited',
           })),
       };
@@ -144,6 +155,12 @@ function fakeDocker() {
     const name = /\/containers\/([^/?]+)/.exec(path)?.[1];
     const made = /\/containers\/create\?name=(.+)$/.exec(path)?.[1];
     if (method === 'GET' && path.startsWith('/images/')) return { status: 200, body: {} };
+    if (method === 'GET' && path.startsWith('/volumes/')) {
+      const labels = volumes.get(path.slice('/volumes/'.length));
+      return labels
+        ? { status: 200, body: { Labels: labels } }
+        : { status: 404, body: { message: 'no such volume' } };
+    }
     if (method === 'POST' && path === '/volumes/create') {
       volumes.set((body as { Name: string }).Name, labelsOf(body));
       return { status: 201, body: {} };
@@ -338,6 +355,9 @@ describe('the place launcher', () => {
       'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
       'DISABLE_AUTOUPDATER=1',
       'CLAUDE_CONFIG_DIR=/home/node/.claude',
+      // Each agent's folders in a volume of its own.
+      'AGENTOME_AGENT_VOLUMES=1',
+      'AGENTOME_AGENT_DISK_GB=20',
     ]);
     expect(place?.User).toBe('1000:1000');
     expect(place?.HostConfig).toMatchObject({
@@ -514,7 +534,9 @@ describe('the place launcher', () => {
     const settings = settingsWith(docker);
     await order(settings, 'POST', `/places/${ID}`, { code: 'K7QX-M2PH' });
     const agent = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
-    expect((await order(settings, 'DELETE', `/places/${ID}/folders/${agent}`)).status).toBe(204);
+    const emptied = await order(settings, 'DELETE', `/places/${ID}/folders/${agent}`);
+    expect(emptied.body).toBeUndefined();
+    expect(emptied.status).toBe(204);
     const made = asked.find(
       (call) => call.path === `/containers/create?name=agentome-place-${ID}-fresh`,
     );
@@ -714,6 +736,106 @@ describe("a place's run", () => {
     await order(settings, 'POST', `/places/${ID}/sleep`);
     expect(containers.has(`agentome-run-${RUN}`)).toBe(false);
     expect(containers.has(`agentome-run-${RUN}-sandbox`)).toBe(false);
+  });
+
+  it("keeps an agent's working folders in a volume of its own, with what the place kept of it", async () => {
+    const { docker, asked, containers, volumes, exits } = fakeDocker();
+    const settings = settingsWith(docker);
+    await order(settings, 'POST', `/places/${ID}`, { code: 'K7QX-M2PH' });
+    const AGENT = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const RUN = '9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4';
+    const OLD = '1b2c3d4e-5f60-4a6b-8c7d-9e0f1a2b3c4d';
+    const FOLDER = '0123456789abcdef';
+    const volume = `agentome-agent-${AGENT}`;
+    const copy = `agentome-place-${ID}-copy-${AGENT}`;
+    const seat = `agentome-place-${ID}-seat`;
+    type Mount = { Source: string; Target: string; ReadOnly?: boolean; VolumeOptions?: object };
+    const bodyOf = (name: string) =>
+      (containers.get(name)?.body ??
+        [...asked].reverse().find((call) => call.path.endsWith(`=${name}`))?.body) as {
+        Entrypoint?: string[];
+        HostConfig: { Mounts: Mount[] };
+      };
+    const mounts = (name: string) =>
+      bodyOf(name).HostConfig.Mounts.map((m) => [m.Source, m.Target, m.ReadOnly === true]);
+    const made = (name: string) =>
+      asked.filter((call) => call.path === `/containers/create?name=${name}`).length;
+
+    // A container an earlier run of the agent left with its volume: gone before another mounts it.
+    containers.set(`agentome-run-${OLD}-sandbox`, {
+      running: true,
+      body: {
+        Labels: { 'ai.agentome.place': ID },
+        HostConfig: { Mounts: [{ Source: volume, Target: `/agent/${FOLDER}` }] },
+      },
+    });
+
+    // The folder steps' own container, before any run: the volume is made, the place's old copy of
+    // the agent's folders copied in and marked, and the container has it whole and the git
+    // proxy's password, nothing else.
+    const folder = await order(settings, 'PUT', `/places/${ID}/runs/${RUN}/folder`, {
+      agent: AGENT,
+    });
+    expect(folder.status).toBe(200);
+    expect(folder.body).toMatchObject({ port: 7420, host: expect.stringMatching(/^10\.9\./) });
+    expect(volumes.get(volume)).toEqual({ 'ai.agentome.agent': AGENT });
+    expect(containers.has(`agentome-run-${OLD}-sandbox`)).toBe(false);
+    expect(made(copy)).toBe(1);
+    expect(containers.has(copy)).toBe(false);
+    expect(mounts(copy)).toEqual([
+      [seat, '/seat', true],
+      [volume, '/agent', false],
+    ]);
+    const script = bodyOf(copy).Entrypoint ?? [];
+    expect(script.at(-1)).toBe(AGENT);
+    expect(script.join(' ')).toContain('.agentome-copied');
+    expect(mounts(`agentome-run-${RUN}-folder`)).toEqual([
+      [seat, `/seat/runs/${RUN}/git`, true],
+      [volume, '/agent', false],
+    ]);
+    expect((await order(settings, 'DELETE', `/places/${ID}/runs/${RUN}/folder`)).status).toBe(204);
+    expect(containers.has(`agentome-run-${RUN}-folder`)).toBe(false);
+    expect(
+      (await order(settings, 'PUT', `/places/${ID}/runs/${RUN}/folder`, { agent: '..' })).status,
+    ).toBe(400);
+
+    // The run: each container has the run's repository alone, at its path; not copied again.
+    const started = await order(settings, 'PUT', `/places/${ID}/runs/${RUN}`, {
+      agent: { id: AGENT, folder: FOLDER },
+    });
+    expect(started.status).toBe(200);
+    expect(made(copy)).toBe(1);
+    for (const name of [`agentome-run-${RUN}`, `agentome-run-${RUN}-sandbox`]) {
+      const own = bodyOf(name).HostConfig.Mounts.filter((m) => m.Source === volume);
+      expect(own).toEqual([
+        {
+          Type: 'volume',
+          Source: volume,
+          Target: `/agent/${FOLDER}`,
+          ReadOnly: false,
+          VolumeOptions: { Subpath: FOLDER },
+        },
+      ]);
+      expect(mounts(name).some(([, target]) => String(target).startsWith('/seat/folders'))).toBe(
+        false,
+      );
+    }
+    await order(settings, 'DELETE', `/places/${ID}/runs/${RUN}`);
+
+    // Start fresh deletes the volume; the next one is checked and marked again. A copy that
+    // fails is not taken for done.
+    expect((await order(settings, 'DELETE', `/places/${ID}/folders/${AGENT}`)).status).toBe(204);
+    expect(volumes.has(volume)).toBe(false);
+    exits.code = 1;
+    const failed = await order(settings, 'PUT', `/places/${ID}/runs/${RUN}/folder`, {
+      agent: AGENT,
+    });
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    exits.code = 0;
+    expect(
+      (await order(settings, 'PUT', `/places/${ID}/runs/${RUN}/folder`, { agent: AGENT })).status,
+    ).toBe(200);
+    expect(made(copy)).toBe(3);
   });
 
   it('gives a run a Docker of its own under gVisor, which its sandbox reaches, and which goes with it', async () => {

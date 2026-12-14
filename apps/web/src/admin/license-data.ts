@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from '../api';
+import { type Key, t } from '../i18n';
+import { api, monthName } from '../api';
 
 // The license as the API answers it.
 
@@ -9,6 +10,8 @@ export type License = {
   /** free: no key, within Free; valid, grace: a key; read_only: over Free without one. */
   status: 'free' | 'valid' | 'grace' | 'read_only';
   enterprise: boolean;
+  /** The key is a 30-day trial from agentome.ai, which ends without grace. */
+  trial: boolean;
   installationId: string;
   id: string | null;
   company: string | null;
@@ -24,21 +27,21 @@ export type License = {
 export const FREE_AGENTS = 5;
 
 /** Where an installation is over Free, in words for a list. */
-export const overWords: Record<OverFree, string> = {
-  agents: `More than ${FREE_AGENTS} active agents`,
-  teams: 'More than one team',
-  server_agents: 'Agents on the server',
-  budgets: 'Monthly budgets',
+const overKeys: Record<OverFree, Key> = {
+  agents: 'admin.over.agents',
+  teams: 'admin.over.teams',
+  server_agents: 'admin.over.server',
+  budgets: 'admin.over.budgets',
 };
+export const overWords = (item: OverFree) => t(overKeys[item], { count: FREE_AGENTS });
 
-const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 /**
  * A day of the license, as formatDate writes one but in UTC: a key "until 2 Nov" ends at its
  * last moment in UTC, which is already 3 Nov east of Greenwich.
  */
 export function licenseDay(iso: string): string {
   const date = new Date(iso);
-  return `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+  return `${date.getUTCDate()} ${monthName(date.getUTCMonth())} ${date.getUTCFullYear()}`;
 }
 
 /** The license, read once and again every ten minutes: the banner follows a key that ends. */

@@ -52,6 +52,8 @@ import { issueOf, tellJira } from '../jira/push.js';
 import { taskRepository } from '../tasks/repository.js';
 import { assignTask } from '../tasks/subtasks.js';
 import { reportsOf } from '../agents/team.js';
+import { chatRunOf } from '../tasks/chat-run.js';
+import { CHAT_TOOLS } from './chat.js';
 import { untrusted, untrustedResult } from './untrusted.js';
 
 // POST /mcp: the agent's tools, opened by the run token while the run is live.
@@ -375,6 +377,21 @@ export const mcpRoutes: FastifyPluginAsyncZod<{
         },
         handler(run, tool) as never,
       );
+    }
+    // The team chat's tools: the lead's alone, in a run for the chat's messages.
+    if (run.taskId === null && run.agentId === run.leadAgentId && (await chatRunOf(db, run.id))) {
+      for (const tool of CHAT_TOOLS) {
+        server.registerTool(
+          tool.name,
+          {
+            title: tool.title,
+            description: tool.description,
+            inputSchema: tool.input,
+            annotations: { title: tool.title, readOnlyHint: tool.readOnly, openWorldHint: false },
+          },
+          handler(run, tool, 'allow') as never,
+        );
+      }
     }
     // A lead with leads under it hands them work down; a member's token never does.
     if (

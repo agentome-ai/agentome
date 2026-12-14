@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mockApi } from '../test-api';
-import { PlaceSection } from './place-section';
+import { PlaceSection, subscriptionOf } from './place-section';
 import { terminalUrl } from './place-terminal';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -109,6 +109,35 @@ describe('Your place on the server', () => {
   });
 });
 
+describe('the subscriptions of a place', () => {
+  it('says what each CLI is signed in with', async () => {
+    mockApi({
+      'GET /api/me/place': {
+        ...awake,
+        place: { ...awake.place, signedOut: ['codex'], plans: { 'claude-code': 'max' } },
+      },
+    });
+    render(<PlaceSection />);
+    const list = within(
+      await screen
+        .findByRole('heading', { name: 'Subscriptions' })
+        .then((heading) => heading.parentElement as HTMLElement),
+    );
+    expect(list.getByText('Claude Max')).toBeTruthy();
+    expect(list.getByText('Not signed in')).toBeTruthy();
+  });
+
+  it('names a plan it does not know as the CLI said it, and a sign-in without one plainly', () => {
+    expect(
+      subscriptionOf({ signedOut: [], plans: { 'claude-code': 'ultra' } }, 'claude-code'),
+    ).toEqual({ text: 'ultra', signedIn: true });
+    expect(subscriptionOf({ signedOut: [] }, 'codex')).toEqual({
+      text: 'Signed in',
+      signedIn: true,
+    });
+  });
+});
+
 describe('the terminal of a place', () => {
   it('says when it holds more than it may, and what to do', async () => {
     const gb = 1024 ** 3;
@@ -125,7 +154,7 @@ describe('the terminal of a place', () => {
     });
     render(<PlaceSection />);
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Your place holds 25.0 GB of its 20.0 GB, so it sleeps and takes no runs. Start an agent’s folders fresh below, then wake it.',
+      'Your place holds 25.0 GB of its 20.0 GB, so it sleeps and takes no runs. Start an agent’s folders fresh on its page, under Engine & model, then wake it.',
     );
   });
 
@@ -147,18 +176,11 @@ describe('the terminal of a place', () => {
 });
 
 describe('the working folders of a place', () => {
-  it("start an agent's folders fresh after asking", async () => {
-    const calls = mockApi({
-      'GET /api/me/place': awake,
-      'DELETE /api/me/place/folders/a1': () => ({ status: 204 }),
-    });
-    const user = userEvent.setup();
+  it('are on each agent’s page, not here', async () => {
+    mockApi({ 'GET /api/me/place': awake });
     render(<PlaceSection />);
-    await user.click(await screen.findByRole('button', { name: 'Start fresh' }));
-    const dialog = screen.getByRole('dialog', { name: "Start Backend developer's folders fresh?" });
-    await user.click(within(dialog).getByRole('button', { name: 'Start fresh' }));
-    await vi.waitFor(() =>
-      expect(calls.map((call) => call.route)).toContain('DELETE /api/me/place/folders/a1'),
-    );
+    expect(await screen.findByText('Awake')).toBeTruthy();
+    expect(screen.queryByText('Working folders')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start fresh' })).toBeNull();
   });
 });

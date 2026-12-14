@@ -1,7 +1,6 @@
 import { and, type Db, eq, projectConnections, sql, tasks } from '@agentome/db';
 import { enqueueRun } from '../runs/service.js';
 import { projectIntake } from '../tasks/service.js';
-import { decryptSecret } from '../connections/crypto.js';
 import { ConnectionConfig } from '../connections/service.js';
 import { AppError } from '../errors.js';
 import { refusesRun } from '../license/service.js';
@@ -14,6 +13,7 @@ import {
   type JiraConnection,
   type JiraIssue,
 } from './client.js';
+import { jiraConnectionOf } from './oauth.js';
 
 // Jira's issues become tasks by polling: nothing to set up on the Jira side, and a quiet
 // Jira costs one search per connection per interval. What a poll keeps lives in the connection's
@@ -103,11 +103,6 @@ export async function pollConnection(
   if (!row) throw new AppError('not_found', 'Jira connection not found');
   const config = ConnectionConfig.parse({ kind: row.kind, ...row.config });
   if (config.kind !== 'jira') throw new Error('Not a Jira connection');
-  const connection: JiraConnection = {
-    baseUrl: config.baseUrl,
-    token: decryptSecret(key, row.tokenCiphertext),
-    request: { fetchImpl },
-  };
   // Issues go to the connection's agent, or else to the project's team lead.
   const intake = await projectIntake(db, row.projectId);
   const agentId = row.agentId ?? intake.leadId;
@@ -124,6 +119,8 @@ export async function pollConnection(
   try {
     if (!agentId)
       throw new Error('The project has no team to take its issues. Give it one on its page.');
+    // With OAuth, the sign-in of the agent's owner: without it, the poll says who must sign in.
+    const connection = await jiraConnectionOf(db, key, row, config, fetchImpl);
     // A connection never checked has no time zone yet, and a window in the wrong one misses hours.
     const filter = projectFilter(config.projectKey, config.jql);
     const timeZone = config.timeZone ?? (await probeJira(connection, filter)).timeZone;

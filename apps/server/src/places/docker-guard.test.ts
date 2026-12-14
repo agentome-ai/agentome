@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cutVolume,
   callAllowed,
   containerAllowed,
   cutInfo,
@@ -177,6 +178,72 @@ describe('the docker guard', () => {
     );
     expect(allowed('POST', '/networks/create', { Name: `${place}-n`, Internal: true })).toBe(true);
     expect(allowed('POST', '/volumes/create', { Name: 'agentome-run-9e8d-docker' })).toBe(true);
+  });
+
+  it('makes, mounts and deletes an agent’s own volume, whole at /agent alone', () => {
+    const allowed = (method: string, path: string, body?: Record<string, unknown>) =>
+      callAllowed(method, path, body, settings).ok;
+    const agent = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const volume = `agentome-agent-${agent}`;
+    const label = { 'ai.agentome.agent': agent };
+    expect(allowed('POST', '/volumes/create', { Name: volume, Labels: label })).toBe(true);
+    expect(allowed('GET', `/volumes/${volume}`)).toBe(true);
+    expect(allowed('DELETE', `/volumes/${volume}`)).toBe(true);
+    // Another agent's label, more labels, none, a driver's options, or a name not an agent's.
+    for (const labels of [
+      { 'ai.agentome.agent': '1a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' },
+      { ...label, 'com.docker.compose.project': 'agentome' },
+      {},
+    ]) {
+      expect(allowed('POST', '/volumes/create', { Name: volume, Labels: labels })).toBe(false);
+    }
+    expect(allowed('POST', '/volumes/create?driver=local', { Name: volume, Labels: label })).toBe(
+      false,
+    );
+    expect(allowed('POST', '/volumes/create', { Name: 'agentome-agent-x', Labels: label })).toBe(
+      false,
+    );
+    expect(allowed('GET', '/volumes/agentome-data')).toBe(false);
+    expect(allowed('GET', `/volumes/${place}-seat`)).toBe(false);
+
+    // A server seat's agent's volume is not the launcher's.
+    const seats = `agentome-seat-agent-${agent}`;
+    expect(allowed('POST', '/volumes/create', { Name: seats, Labels: label })).toBe(false);
+    expect(allowed('DELETE', `/volumes/${seats}`)).toBe(false);
+
+    // Whole at /agent (the folder's container), or one repository's folder at its path there.
+    const mount = { Type: 'volume', Source: volume, Target: '/agent', ReadOnly: false };
+    const part = {
+      ...mount,
+      Target: '/agent/0123456789abcdef',
+      VolumeOptions: { Subpath: '0123456789abcdef' },
+    };
+    expect(refused({ HostConfig: { Mounts: [mount] } })).toBe(true);
+    expect(refused({ HostConfig: { Mounts: [part] } })).toBe(true);
+    for (const odd of [
+      { ...mount, Target: '/' },
+      { ...mount, Target: '/seat' },
+      { ...mount, VolumeOptions: { Subpath: 'other' } },
+      { ...mount, Type: 'bind' },
+      { ...mount, ReadOnly: true },
+      { ...part, Target: '/agent' },
+      { ...part, Target: '/agent/fedcba9876543210' },
+      { ...part, VolumeOptions: { Subpath: '..' } },
+      { ...mount, Source: seats },
+    ]) {
+      expect(refused({ HostConfig: { Mounts: [odd] } }), JSON.stringify(odd)).toBe(false);
+    }
+  });
+
+  it('shows of an agent’s volume its name and labels, not where it is on the host', () => {
+    expect(
+      cutVolume({
+        Name: 'agentome-agent-x',
+        Labels: { a: 'b' },
+        Mountpoint: '/var/lib/docker/volumes/agentome-agent-x/_data',
+        Options: { device: '/' },
+      }),
+    ).toEqual({ Name: 'agentome-agent-x', Labels: { a: 'b' } });
   });
 
   it("joins a place's network with places, runs and the installation's app and proxy only", () => {

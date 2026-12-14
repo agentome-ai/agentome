@@ -388,6 +388,7 @@ async function placeLauncherCommand(): Promise<void> {
         peers: composePeers(dockerAt(socket)),
         runtime: config.runtime,
         dockerRuntime: config.dockerRuntime,
+        agentDiskGb: config.agentDiskGb,
       });
   const server = launcherServer({ key: launcherKey(config.placesKey), places }, (line) =>
     process.stderr.write(`${new Date().toISOString()} ${line}\n`),
@@ -441,6 +442,35 @@ async function dockerGuardCommand(): Promise<void> {
   // The launcher runs as the node user; the folder is theirs alone, in a volume of the two.
   chmodSync(GUARD_SOCKET, 0o666);
   process.stderr.write(`The docker guard listens on ${GUARD_SOCKET}.\n`);
+  await new Promise<void>((resolve) => {
+    const stop = () => server.close(() => resolve());
+    process.once('SIGTERM', stop);
+    process.once('SIGINT', stop);
+  });
+}
+
+/** Where the server seat's docker guard listens, in a volume it shares with the seat alone. */
+const SEAT_GUARD_SOCKET = '/run/agentome-seat-guard/docker.sock';
+
+async function seatGuardCommand(): Promise<void> {
+  const { chmodSync, rmSync } = await import('node:fs');
+  const { hostname } = await import('node:os');
+  const { seatGuard } = await import('./places/seat-guard.js');
+  // As an admin names it; unnamed, gVisor's where Docker has it and `runc` where it has not:
+  // then the seat's runs are on the host's kernel, apart from the seat but not from the host.
+  const runtime = process.env.AGENTOME_SEAT_RUNTIME?.trim() || undefined;
+  const server = seatGuard(
+    '/var/run/docker.sock',
+    { ...(runtime && { runtime }), service: 'seat', self: hostname() },
+    (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
+  );
+  rmSync(SEAT_GUARD_SOCKET, { force: true });
+  await new Promise<void>((resolve) => server.listen(SEAT_GUARD_SOCKET, resolve));
+  // The seat runs as the node user; the folder is the two's alone.
+  chmodSync(SEAT_GUARD_SOCKET, 0o666);
+  process.stderr.write(
+    `The seat's docker guard listens on ${SEAT_GUARD_SOCKET}; the seat's runs run under ${runtime ?? 'gVisor where Docker has it, runc where it has not'}.\n`,
+  );
   await new Promise<void>((resolve) => {
     const stop = () => server.close(() => resolve());
     process.once('SIGTERM', stop);
@@ -549,9 +579,12 @@ async function main([command, ...rest]: string[]): Promise<number> {
       return 1;
     }
   }
-  if (command === 'docker-guard' && rest.length === 0) {
+  if (
+    command === 'docker-guard' &&
+    (rest.length === 0 || (rest.length === 1 && rest[0] === '--seat'))
+  ) {
     try {
-      await dockerGuardCommand();
+      await (rest[0] === '--seat' ? seatGuardCommand() : dockerGuardCommand());
       return 0;
     } catch (error) {
       if (!(error instanceof Error)) throw error;

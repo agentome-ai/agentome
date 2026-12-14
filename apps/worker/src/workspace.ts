@@ -22,7 +22,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } fr
 import { teamDir, type TeamHookConfig } from './claude/team-hook.js';
 import type { Artifact, LaunchPackage, LaunchSkill } from './client.js';
 import type { SkillFile } from './skill-files.js';
-import { skillFilePath } from '@agentome/shared';
+import { AGENT_HOME, skillFilePath } from '@agentome/shared';
 import { connectionFile, describe } from './config.js';
 import { cliCommand, rulePath, unsandboxed } from './platform.js';
 
@@ -357,6 +357,10 @@ export async function prepareWorkspace(
     place?: boolean;
     /** The skills' files, by skill version, as skillFilesFor fetched them. */
     skillFiles?: Map<string, SkillFile[]>;
+    /** Readies the agent's kept folder where it is: in a container that mounts its volume. */
+    folderStep?: (input: FolderInput) => Promise<FolderReady>;
+    /** What the agent's volume may hold, with `folderStep`. */
+    diskBytes?: number;
   },
 ) {
   const skillFiles = options.skillFiles ?? new Map<string, SkillFile[]>();
@@ -367,54 +371,40 @@ export async function prepareWorkspace(
   const source = launch.task?.repository;
   // A connected repository comes through the proxy, which holds the host's token.
   const remote = launch.workspace.git && proxyOf(dir, launch.workspace.git);
-  // In a person's place, an agent keeps one folder per repository between runs, on the place's
-  // volume: its dependencies and builds stay. Elsewhere each run clones afresh into its own.
+  // In a person's place, and on the server seat where each agent has a volume, an agent keeps one
+  // folder per repository between runs: its dependencies and builds stay. Elsewhere each run
+  // clones afresh into its own.
+  const volume = options.folderStep !== undefined;
+  const folders = volume ? AGENT_HOME : join(home, 'folders', launch.agent.id);
   const folder =
-    options.place === true && remote && source
-      ? folderOf(home, launch.agent.id, source)
+    (options.place === true || volume) && remote && source
+      ? join(folders, repositoryKey(source))
       : undefined;
-  if (folder) pruneFolders(home);
   const repo = folder ?? join(dir, 'repo');
-  let leftover: string | undefined;
-  if (folder && remote && existsSync(join(folder, '.git'))) {
-    leftover = await refreshFolder(folder, remote, launch, options);
-  } else {
-    if (folder) {
-      rmSync(folder, { recursive: true, force: true });
-      mkdirSync(dirname(folder), { recursive: true, mode: 0o700 });
-    }
-    const origin = remote
-      ? { from: remote.url, local: false }
-      : source
-        ? sourceOf(source)
-        : undefined;
-    const create = origin
-      ? ['clone', '--quiet', '--no-hardlinks', '--', origin.from, repo]
-      : ['init', '--quiet', '--initial-branch=main', repo];
-    await git([...(remote ? ['-c', `credential.helper=${remote.helper}`] : []), ...create], dir, {
-      ...options,
-      allow: remote ? 'http:https' : 'file:git:http:https',
-      create: true,
-    });
-  }
-  if (remote) {
-    // The agent's own git pushes with it; the empty entry first drops the person's helpers, so
-    // that the password never lands in their keychain.
-    await git(['config', 'credential.helper', ''], repo);
-    await git(['config', '--add', 'credential.helper', remote.helper], repo);
-  }
-  // The agent's commits carry its name, not that of the person whose ~/.gitconfig the CLI reads.
-  const name = launch.agent.name
-    .replace(/[\p{Cc}<>]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  await git(['config', 'user.name', name || 'Agentome agent'], repo);
-  await git(['config', 'user.email', `agent-${launch.agent.id.slice(0, 8)}@agentome.ai`], repo);
-  const base = await head(repo);
+  const input: FolderInput = {
+    // In a place's volume, every agent's idle folders go; an agent's own volume holds only its.
+    ...(!volume && { home }),
+    folders,
+    repo,
+    kept: folder !== undefined,
+    ...(remote && { remote: { url: remote.url, helper: remote.helper } }),
+    ...(!remote && source && { source }),
+    runId: launch.run.id,
+    agentId: launch.agent.id,
+    agentName: launch.agent.name,
+    timeout: options.timeout,
+    ...(options.diskBytes !== undefined && { diskBytes: options.diskBytes }),
+  };
+  // An agent's volume is not the keeper's: its folder is readied in a container that mounts it.
+  const ready =
+    folder && options.folderStep
+      ? await options.folderStep(input)
+      : await readyFolder(input, options.signal);
+  const { leftover, base } = ready;
   // The agent may write .git/config (a checkout's upstream, a remote of its own); the worker's
   // own git at the end reads the copy it wrote, not what the agent left (see branchArtifact).
   const gitConfig = join(dir, 'git-config');
-  copyFileSync(join(repo, '.git', 'config'), gitConfig);
+  writeFileSync(gitConfig, ready.gitConfig, { mode: 0o600 });
 
   // Beside the profile, not in it: the agent reads its profile (the CLAUDE.md there), and this
   // file holds the run token, with which it could forge its own transcript or end its run.
@@ -436,9 +426,7 @@ export async function prepareWorkspace(
 
   mkdirSync(profile, { mode: 0o700 });
   const claudeMd = inertImports(
-    launch.workspace.profile.claudeMd +
-      repositoryInstructionsSection(repo) +
-      repositorySkillsSection(repo),
+    launch.workspace.profile.claudeMd + ready.instructions + ready.skills,
   );
   writeFileSync(join(profile, 'CLAUDE.md'), claudeMd, { mode: 0o400 });
   writeMemory(profile, launch.agent.memoryDocuments ?? []);
@@ -481,10 +469,149 @@ export async function prepareWorkspace(
   } satisfies Workspace;
 }
 
-/** Where an agent's folder for a repository stays, in a place: by agent and by repository. */
-export function folderOf(home: string, agentId: string, source: string): string {
-  const repository = createHash('sha256').update(source).digest('hex').slice(0, 16);
-  return join(home, 'folders', agentId, repository);
+/** An agent's folder for a repository, by the repository: its name in the agent's folders. */
+export function repositoryKey(source: string): string {
+  return createHash('sha256').update(source).digest('hex').slice(0, 16);
+}
+
+/** What readying an agent's folder takes: nothing secret but the helper's path to the password. */
+export interface FolderInput {
+  /** A place's home, whose `folders/` holds every agent's: idle ones go there. */
+  home?: string;
+  /** Where this agent's folders by repository are: its volume, or its folder in a place's. */
+  folders: string;
+  /** The working copy: the agent's kept folder, or the run's own `repo`. */
+  repo: string;
+  /** Whether `repo` is a folder kept between runs. */
+  kept: boolean;
+  remote?: { url: string; helper: string };
+  /** A repository without the git proxy (a path or a URL on a person's computer). */
+  source?: string;
+  runId: string;
+  agentId: string;
+  agentName: string;
+  timeout: number;
+  /** What the agent's volume may hold: repositories the run does not use go first. */
+  diskBytes?: number;
+}
+
+/** The folder, ready: what the worker writes beside the profile, and what the agent reads. */
+export interface FolderReady {
+  leftover?: string;
+  base?: string;
+  /** The clone's `.git/config` as the worker wrote it. */
+  gitConfig: string;
+  /** The repository's own instructions and skills, for the agent's CLAUDE.md. */
+  instructions: string;
+  skills: string;
+}
+
+/**
+ * Readies the working copy: a kept folder refreshed, or a clone made; git configured for the
+ * agent; its HEAD and configuration read. Run by the worker itself, or, where the folder is an
+ * agent's volume, by `agentome-worker folder prepare` in a container of the run that mounts it.
+ */
+export async function readyFolder(input: FolderInput, signal: AbortSignal): Promise<FolderReady> {
+  const { repo, remote, source } = input;
+  const options = { signal, timeout: input.timeout };
+  const launch = { run: { id: input.runId }, agent: { id: input.agentId, name: input.agentName } };
+  if (input.kept) {
+    if (input.home !== undefined) pruneFolders(input.home);
+    else pruneAgent(input.folders);
+    if (input.diskBytes !== undefined) fitFolders(input.folders, repo, input.diskBytes);
+  }
+  let leftover: string | undefined;
+  let fresh = !(input.kept && remote && existsSync(join(repo, '.git')));
+  if (!fresh && remote) {
+    // What the last run left is saved first; only then may a folder too big go.
+    leftover = await refreshFolder(repo, remote, launch, options);
+    if (input.diskBytes !== undefined && sizeOf(input.folders) > input.diskBytes) fresh = true;
+  }
+  if (fresh) {
+    if (input.kept) {
+      rmSync(repo, { recursive: true, force: true });
+      mkdirSync(dirname(repo), { recursive: true, mode: 0o700 });
+    }
+    const origin = remote
+      ? { from: remote.url, local: false }
+      : source
+        ? sourceOf(source)
+        : undefined;
+    const create = origin
+      ? ['clone', '--quiet', '--no-hardlinks', '--', origin.from, repo]
+      : ['init', '--quiet', '--initial-branch=main', repo];
+    await git(
+      [...(remote ? ['-c', `credential.helper=${remote.helper}`] : []), ...create],
+      dirname(repo),
+      { ...options, allow: remote ? 'http:https' : 'file:git:http:https', create: true },
+    );
+  }
+  if (remote) {
+    // The agent's own git pushes with it; the empty entry first drops the person's helpers, so
+    // that the password never lands in their keychain.
+    await git(['config', 'credential.helper', ''], repo);
+    await git(['config', '--add', 'credential.helper', remote.helper], repo);
+  }
+  // The agent's commits carry its name, not that of the person whose ~/.gitconfig the CLI reads.
+  const name = input.agentName
+    .replace(/[\p{Cc}<>]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  await git(['config', 'user.name', name || 'Agentome agent'], repo);
+  await git(['config', 'user.email', `agent-${input.agentId.slice(0, 8)}@agentome.ai`], repo);
+  const base = await head(repo);
+  return {
+    ...(leftover && { leftover }),
+    ...(base !== undefined && { base }),
+    gitConfig: readFileSync(join(repo, '.git', 'config'), 'utf8'),
+    instructions: repositoryInstructionsSection(repo),
+    skills: repositorySkillsSection(repo),
+  };
+}
+
+/**
+ * Keeps an agent's volume in bounds: its other repositories go, least recently worked in first,
+ * until what is left fits. The run's own stays: what its last run left is saved before it may go
+ * (readyFolder clones it afresh if it alone does not fit).
+ */
+function fitFolders(root: string, repo: string, limit: number): void {
+  if (!existsSync(root)) return;
+  let total = sizeOf(root);
+  const others = repositoryFolders(root)
+    .filter((folder) => folder.path !== repo)
+    .sort((a, b) => a.at - b.at);
+  for (const folder of others) {
+    if (total <= limit) return;
+    const size = sizeOf(folder.path);
+    rmSync(folder.path, { recursive: true, force: true });
+    total -= size;
+  }
+}
+
+/**
+ * The repositories' folders in an agent's folders, by when they were last worked in: folders
+ * only, their links not followed, so nothing a run left there (a link, a file) stops the next.
+ */
+function repositoryFolders(root: string): { path: string; at: number }[] {
+  return readdirSync(root).flatMap((name) => {
+    const path = join(root, name);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    return stat?.isDirectory() ? [{ path, at: stat.mtimeMs }] : [];
+  });
+}
+
+/**
+ * A folder's size on disk, its links not followed. Where the file system counts no blocks for a
+ * small entry (APFS keeps an empty folder or a tiny file in its metadata), its length counts.
+ */
+function sizeOf(path: string): number {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return 0;
+  const own = Math.max(stat.blocks * 512, stat.size);
+  if (!stat.isDirectory()) return own;
+  let total = own;
+  for (const name of readdirSync(path)) total += sizeOf(join(path, name));
+  return total;
 }
 
 /** A folder nobody has worked in for this long goes, to keep the place's volume in bounds. */
@@ -492,12 +619,15 @@ const FOLDER_DAYS = 30;
 
 function pruneFolders(home: string): void {
   const root = join(home, 'folders');
+  for (const agent of existsSync(root) ? readdirSync(root) : []) pruneAgent(join(root, agent));
+}
+
+/** An agent's folders nobody has worked in for FOLDER_DAYS go. */
+function pruneAgent(folders: string): void {
   const old = Date.now() - FOLDER_DAYS * 24 * 60 * 60_000;
-  for (const agent of existsSync(root) ? readdirSync(root) : []) {
-    for (const repository of readdirSync(join(root, agent))) {
-      const folder = join(root, agent, repository);
-      if (statSync(folder).mtimeMs < old) rmSync(folder, { recursive: true, force: true });
-    }
+  if (!existsSync(folders)) return;
+  for (const folder of repositoryFolders(folders)) {
+    if (folder.at < old) rmSync(folder.path, { recursive: true, force: true });
   }
 }
 
@@ -509,8 +639,8 @@ function pruneFolders(home: string): void {
  */
 async function refreshFolder(
   folder: string,
-  remote: NonNullable<ReturnType<typeof proxyOf>>,
-  launch: LaunchPackage,
+  remote: { url: string; helper: string },
+  launch: { run: { id: string }; agent: { id: string; name: string } },
   options: { signal: AbortSignal; timeout: number },
 ): Promise<string | undefined> {
   const gitDir = join(folder, '.git');

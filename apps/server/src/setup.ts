@@ -10,7 +10,7 @@ import { type Config, ConfigError, Password } from './config.js';
 import { AppError } from './errors.js';
 import { isSetupCode, setupCode } from './setup-code.js';
 import { Email, insertUser, Name, toUser, User } from './routes/users.js';
-import { keycloakAllowed, useInstallation } from './license/service.js';
+import { currentInstallation, keycloakAllowed, useInstallation } from './license/service.js';
 
 const SetupBody = z.object({
   code: z.string().max(64),
@@ -140,9 +140,9 @@ export const setupRoutes: FastifyPluginAsyncZod<{ db: Db; auth: Auth; config: Co
     {
       schema: {
         summary:
-          "Completes the setup with the setup code from the server's log: the company and its first admin, who is signed in",
+          "Completes the setup with the setup code from the server's log: the company and its first admin, who is signed in, and the installation's ID, which a trial key is asked for with",
         body: SetupBody,
-        response: { 201: User },
+        response: { 201: User.extend({ installationId: z.string() }) },
       },
     },
     async (request, reply) => {
@@ -154,7 +154,9 @@ export const setupRoutes: FastifyPluginAsyncZod<{ db: Db; auth: Auth; config: Co
       }
       const user = await completeSetup(db, config, input);
       await signIn(auth, request, reply, request.body.admin);
-      return reply.status(201).send(toUser(user));
+      // The admin has a second step to set up before the license can be read: the page asks
+      // agentome.ai for a trial key with this ID before then.
+      return reply.status(201).send({ ...toUser(user), installationId: currentInstallation() });
     },
   );
 };

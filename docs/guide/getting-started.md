@@ -222,15 +222,15 @@ what it is, stays on the right. For a first task, look at three sections:
 - **Tools & policies.** For each tool the agent can call, choose **Allow**, **Ask** or **Deny**.
   **Ask** holds the call in **Approvals** until you approve it. **Auto** allows every tool and
   **Manual** asks for every tool, except the ones you deny. Policies save as you change them.
-- **Engine & model.** Pick the **Engine**, **Claude Code** or **Codex**, and under **Where it
-  works** pick **With its owner** or **By itself**. With its owner, leave **Model** on **Default**
-  to let the engine choose. By itself, pick a **Model connection** and a **Model**; the
-  **By itself** choice needs a license key and a model connection.
+- **Model.** Under **Runs on** pick **Claude subscription**, **ChatGPT subscription** or **API
+  key or LiteLLM**. On a subscription, leave **Model** on **Default** to let the CLI choose. On an
+  API key or LiteLLM, pick a **Model connection** and a **Model**; that choice needs a license key
+  and a model connection.
 
 Click **Save changes** at the top when you are done. The other sections, such as **Skills**,
 **Memory** and **Budget**, are described in [Agents](agents.md).
 
-![The agent editor: sections on the left, the Engine & model section in the middle, the agent's sheet on the right](img/agent-editor.jpg)
+![The agent editor: sections on the left, the Model section in the middle, the agent's sheet on the right](img/agent-editor.jpg)
 
 ## 6. Put the agent on the project
 

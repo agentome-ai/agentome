@@ -1,5 +1,8 @@
+import { type Locale, t } from './i18n';
+
 export type Role = 'admin' | 'member';
-export type Me = { id: string; name: string; email: string; role: Role };
+/** `locale`: the language the person picked; null follows their browser. */
+export type Me = { id: string; name: string; email: string; role: Role; locale: Locale | null };
 
 /** Every failed call: the server's { error: { code, message, details } }, or code "network". */
 export class ApiError extends Error {
@@ -20,11 +23,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(path, init);
   } catch {
-    throw new ApiError(
-      0,
-      'network',
-      "Couldn't reach the server. Check your connection, then try again.",
-    );
+    throw new ApiError(0, 'network', t('common.error.network'));
   }
 }
 
@@ -35,7 +34,7 @@ async function failure(response: Response): Promise<ApiError> {
   return new ApiError(
     response.status,
     error?.code ?? 'unknown',
-    error?.message ?? `The server answered ${response.status}. Try again in a minute.`,
+    error?.message ?? t('common.error.status', { status: String(response.status) }),
     error?.details,
   );
 }
@@ -82,27 +81,29 @@ export function fieldErrors(error: ApiError): Record<string, string> {
   );
 }
 
-// Intl's en-GB writes "Sept"; the product gives every month three letters.
-const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+// Intl's en-GB writes "Sept" and ru puts a dot after its month: the product gives every month
+// three letters.
+/** A month's three letters, January being 0, in the person's language. */
+export const monthName = (month: number) => t('common.months').split(' ')[month] ?? '';
 /** 21 Oct 2026, as everywhere in the product. */
 export function formatDate(iso: string): string {
   const date = new Date(iso);
-  return `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()}`;
+  return `${date.getDate()} ${monthName(date.getMonth())} ${date.getFullYear()}`;
 }
 
 /** "just now", "12 min ago", "3 h ago", and the date after a day. */
 /** "35m", "3h", "2d": how long ago, in the width a phone has for it. */
 export function shortAgo(iso: string, now = Date.now()) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
-  return `${Math.floor(minutes / (24 * 60))}d`;
+  if (minutes < 60) return t('common.short.minutes', { n: String(minutes) });
+  if (minutes < 24 * 60) return t('common.short.hours', { n: String(Math.floor(minutes / 60)) });
+  return t('common.short.days', { n: String(Math.floor(minutes / (24 * 60))) });
 }
 
 export function timeAgo(iso: string, now = Date.now()): string {
   const minutes = Math.floor((now - new Date(iso).getTime()) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
+  if (minutes < 1) return t('common.ago.now');
+  if (minutes < 60) return t('common.ago.minutes', { n: String(minutes) });
+  if (minutes < 24 * 60) return t('common.ago.hours', { n: String(Math.floor(minutes / 60)) });
   return formatDate(iso);
 }
