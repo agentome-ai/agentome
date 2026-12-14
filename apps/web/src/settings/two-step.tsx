@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { type ApiError, api, asApiError } from '../api';
+import { type Key, t } from '../i18n';
 import { useMe } from '../session';
 import { Button } from '../ui/button';
 import { Copyable } from '../ui/copyable';
@@ -13,12 +14,15 @@ import { Panel, Row } from './panel';
 // password; it is on once the app's first code is right. Admins set it up before anything else
 // (the page at /two-step); everyone else here, on their Account page.
 
-const say = (error: ApiError) =>
-  ({
-    invalid_password: 'The password is wrong. Check it, then try again.',
-    invalid_code: 'That code is wrong or has expired. Enter the one your app shows now.',
-    rate_limited: 'Too many attempts. Wait 10 seconds, then try again.',
-  })[error.code] ?? error.message;
+const sayKey: Record<string, Key> = {
+  invalid_password: 'settings.twoStep.wrongPassword',
+  invalid_code: 'auth.error.code',
+  rate_limited: 'auth.error.rateLimited',
+};
+const say = (error: ApiError) => {
+  const key = sayKey[error.code];
+  return key ? t(key) : error.message;
+};
 
 /** The address an authenticator app reads, as a QR code: dark squares on light, as apps expect. */
 function QrCode({ value }: { value: string }) {
@@ -39,7 +43,7 @@ function QrCode({ value }: { value: string }) {
     // White in the dark theme too: some apps cannot read a code drawn light on dark.
     <svg
       role="img"
-      aria-label="QR code for your authenticator app"
+      aria-label={t('settings.twoStep.qr')}
       viewBox={`-2 -2 ${cells.size + 4} ${cells.size + 4}`}
       className="size-44 rounded-md bg-white text-black"
       shapeRendering="crispEdges"
@@ -66,14 +70,11 @@ function BackupCodes({ codes }: { codes: string[] }) {
 
   return (
     <div className="grid gap-3">
-      <p className="text-ink-2">
-        Keep these backup codes somewhere safe. Each one signs you in once if you lose your phone;
-        they are not shown again.
-      </p>
+      <p className="text-ink-2">{t('settings.twoStep.keepCodes')}</p>
       <div className="flex items-start gap-3 rounded-lg bg-desk py-3 pr-2 pl-4">
         <ul
           ref={list}
-          aria-label="Backup codes"
+          aria-label={t('settings.twoStep.codes')}
           className="grid flex-1 grid-cols-[repeat(2,max-content)] gap-x-10 gap-y-1.5 font-mono text-small max-sm:grid-cols-1"
         >
           {codes.map((code) => (
@@ -81,7 +82,7 @@ function BackupCodes({ codes }: { codes: string[] }) {
           ))}
         </ul>
         <Button size="sm" className="shrink-0" onClick={() => void copy()}>
-          {copied ? 'Copied' : 'Copy codes'}
+          {t(copied ? 'common.copied' : 'settings.twoStep.copyCodes')}
         </Button>
       </div>
     </div>
@@ -140,7 +141,7 @@ export function TwoStepSetup(props: { onDone: () => void }) {
       <div className="grid gap-5">
         <BackupCodes codes={started.backupCodes} />
         <Button variant="primary" className="justify-self-start" onClick={props.onDone}>
-          Done
+          {t('common.done')}
         </Button>
       </div>
     );
@@ -149,16 +150,13 @@ export function TwoStepSetup(props: { onDone: () => void }) {
     return (
       <form onSubmit={confirm} noValidate className="grid gap-5">
         <div className="grid justify-items-start gap-3">
-          <p className="text-ink-2">
-            Scan this with your authenticator app, such as 1Password, Google Authenticator or
-            Microsoft Authenticator. No camera? Enter the key instead.
-          </p>
+          <p className="text-ink-2">{t('settings.twoStep.scan')}</p>
           <QrCode value={started.uri} />
           <div className="w-full">
-            <Copyable label="Copy key" value={key} />
+            <Copyable label={t('settings.twoStep.copyKey')} value={key} />
           </div>
         </div>
-        <Field label="Code from the app" error={error ? say(error) : undefined}>
+        <Field label={t('settings.twoStep.codeFromApp')} error={error ? say(error) : undefined}>
           {(control) => (
             <Input
               {...control}
@@ -176,14 +174,14 @@ export function TwoStepSetup(props: { onDone: () => void }) {
           className="justify-self-start"
           disabled={pending || code.length < 6}
         >
-          {pending ? 'Checking…' : 'Turn on'}
+          {t(pending ? 'auth.checking' : 'settings.twoStep.turnOn')}
         </Button>
       </form>
     );
   }
   return (
     <form onSubmit={start} noValidate className="grid gap-5">
-      <Field label="Your password" error={error ? say(error) : undefined}>
+      <Field label={t('settings.twoStep.yourPassword')} error={error ? say(error) : undefined}>
         {(control) => (
           <PasswordInput
             {...control}
@@ -199,7 +197,7 @@ export function TwoStepSetup(props: { onDone: () => void }) {
         className="justify-self-start"
         disabled={pending || password === ''}
       >
-        {pending ? 'Checking…' : 'Continue'}
+        {t(pending ? 'auth.checking' : 'common.continue')}
       </Button>
     </form>
   );
@@ -249,13 +247,12 @@ export function TwoStepPanel() {
       .finally(() => setPending(false));
   }
 
-  const status = state.enabled
-    ? 'On. A password sign-in also asks for a code from your authenticator app.'
-    : 'Off. Turn it on to ask for a code from your authenticator app after your password.';
+  const status = t(state.enabled ? 'settings.twoStep.on' : 'settings.twoStep.off');
+  const title = t('settings.twoStep.title');
 
   if (mode === 'setup') {
     return (
-      <Panel title="Two-step sign-in">
+      <Panel title={title}>
         <div className="px-4 py-4 max-md:px-3.5">
           <TwoStepSetup
             onDone={() => {
@@ -271,7 +268,7 @@ export function TwoStepPanel() {
     return (
       <form onSubmit={withPassword} noValidate>
         <Panel
-          title="Two-step sign-in"
+          title={title}
           footer={
             codes ? (
               <Button
@@ -281,20 +278,20 @@ export function TwoStepPanel() {
                   setMode('idle');
                 }}
               >
-                Done
+                {t('common.done')}
               </Button>
             ) : (
               <>
                 {error && <FormError>{say(error)}</FormError>}
                 <Button variant="quiet" onClick={() => setMode('idle')}>
-                  Cancel
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   type="submit"
                   variant={mode === 'off' ? 'danger' : 'primary'}
                   disabled={pending || password === ''}
                 >
-                  {mode === 'off' ? 'Turn off' : 'Make new codes'}
+                  {t(mode === 'off' ? 'settings.twoStep.turnOff' : 'settings.twoStep.makeCodes')}
                 </Button>
               </>
             )
@@ -306,12 +303,8 @@ export function TwoStepPanel() {
             </div>
           ) : (
             <Row
-              label="Your password"
-              hint={
-                mode === 'off'
-                  ? 'Your password alone will sign you in again.'
-                  : 'New codes replace the ones you have.'
-              }
+              label={t('settings.twoStep.yourPassword')}
+              hint={t(mode === 'off' ? 'settings.twoStep.offHint' : 'settings.twoStep.codesHint')}
             >
               {(control) => (
                 <PasswordInput
@@ -329,21 +322,21 @@ export function TwoStepPanel() {
   }
   return (
     <Panel
-      title="Two-step sign-in"
+      title={title}
       footer={
         state.enabled ? (
           <>
-            <Button onClick={() => setMode('codes')}>New backup codes</Button>
+            <Button onClick={() => setMode('codes')}>{t('settings.twoStep.newCodes')}</Button>
             {/* An admin keeps it: without it, they would be asked to set it up again at once. */}
             {me.role !== 'admin' && (
               <Button variant="danger" onClick={() => setMode('off')}>
-                Turn off
+                {t('settings.twoStep.turnOff')}
               </Button>
             )}
           </>
         ) : (
           <Button variant="primary" onClick={() => setMode('setup')}>
-            Turn on
+            {t('settings.twoStep.turnOn')}
           </Button>
         )
       }

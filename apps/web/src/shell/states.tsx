@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { t } from '../i18n';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { StatusMarker } from '../ui/status';
@@ -52,10 +53,10 @@ function Ghost({ kind }: { kind: 'rows' | 'approval' }) {
           {kind === 'approval' && (
             <div className="mt-3 grid grid-cols-2 gap-2 text-small text-ink-3">
               <span className="grid h-7 place-items-center rounded-md border border-line-strong">
-                Deny
+                {t('common.deny')}
               </span>
               <span className="grid h-7 place-items-center rounded-md bg-accent-subtle text-accent">
-                Approve
+                {t('common.approve')}
               </span>
             </div>
           )}
@@ -98,7 +99,7 @@ export function ErrorState(props: { title: string; children: ReactNode; onRetry?
         <p className="text-ink-2">{props.children}</p>
         {props.onRetry && (
           <Button size="sm" className="mt-3" onClick={props.onRetry}>
-            Retry
+            {t('common.retry')}
           </Button>
         )}
       </div>

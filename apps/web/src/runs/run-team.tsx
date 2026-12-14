@@ -130,7 +130,7 @@ export function RunTeam({ work, live }: { work: TeamWork; live: boolean }) {
   const ticks = ticksOf(total);
   const left = (ms: number) => `${total > 0 ? (ms / total) * 100 : 0}%`;
   return (
-    <section aria-labelledby="team" className="mb-8 grid max-w-205 grid-cols-[minmax(0,1fr)] gap-3">
+    <section aria-labelledby="team" className="mb-8 grid grid-cols-[minmax(0,1fr)] gap-3">
       <div className="flex items-baseline gap-3">
         <h2 id="team" className="text-section">
           Team

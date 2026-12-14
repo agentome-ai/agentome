@@ -33,6 +33,7 @@ const empty: TeamSummary = {
   lead: ref(lead),
   members: [],
   steps: [],
+  chatEnabled: false,
 };
 const devTeam = {
   name: 'Development team',
@@ -186,7 +187,7 @@ describe('a team', () => {
 
 describe('Teams', () => {
   it('lists the teams, and New team makes one with its lead and opens it', async () => {
-    const { calls, router, user } = renderAt('/teams?view=list', {
+    const { calls, router, user } = renderAt('/teams/chart?view=list', {
       'GET /api/teams': { teams: [{ ...empty, members: [ref(qa)] }] },
       'POST /api/teams': { ...empty, id: 't3', name: 'Checkout' },
       'GET /api/teams/t3': { ...empty, id: 't3', name: 'Checkout' },
@@ -209,7 +210,7 @@ describe('Teams', () => {
   });
 
   it('makes a team from a template, its agents with it', async () => {
-    const { calls, router, user } = renderAt('/teams?view=list', {
+    const { calls, router, user } = renderAt('/teams/chart?view=list', {
       'GET /api/teams': { teams: [] },
       'POST /api/teams/from-template': { ...empty, id: 't4', name: 'Development team' },
       'GET /api/teams/t4': { ...empty, id: 't4', name: 'Development team' },
@@ -238,7 +239,7 @@ describe('Teams', () => {
   });
 
   it('says why a template could not be made: Free holds five agents', async () => {
-    const { user } = renderAt('/teams?view=list', {
+    const { user } = renderAt('/teams/chart?view=list', {
       'GET /api/teams': { teams: [] },
       'POST /api/teams/from-template': failure(
         402,
@@ -253,14 +254,14 @@ describe('Teams', () => {
     expect(await within(dialog).findByText(/Free holds five active agents/)).toBeTruthy();
   });
 
-  it('reads as the chart: a team whose lead is in another team sits under it', async () => {
+  it('lists the top teams only: a team whose lead is in another team is part of it', async () => {
     const company = { ...empty, id: 't0', name: 'Company', lead: ref(front), members: [ref(lead)] };
-    renderAt('/teams?view=list', {
+    renderAt('/teams/chart?view=list', {
       'GET /api/teams': { teams: [{ ...empty, members: [ref(qa)] }, company] },
     });
-    const links = await screen.findAllByRole('link', { name: /^(Company|Payments)/ });
-    expect(links.map((link) => link.textContent)).toEqual(['Company', 'Payments, under Company']);
-    expect(links[1]?.getAttribute('style')).toContain('padding-left: 1.25rem');
+    const row = (await screen.findByRole('link', { name: 'Company' })).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Payments backend, QA')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /^Payments/ })).toBeNull();
   });
 });
 
@@ -269,23 +270,35 @@ describe('the chart of the teams', () => {
   const payments = { ...empty, members: [ref(qa)] };
   const company = { ...empty, id: 't0', name: 'Company', lead: ref(front), members: [ref(lead)] };
   const chart = (routes: Parameters<typeof mockApi>[0] = {}) =>
-    renderAt('/teams', { 'GET /api/teams': { teams: [payments, company] }, ...routes });
+    renderAt('/teams/chart', { 'GET /api/teams': { teams: [payments, company] }, ...routes });
 
-  it('reads from the top lead down, each lead with its team', async () => {
+  // Each team opens from its lead's arrow: the chart comes folded.
+  const unfold = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: "Frontend's team" }));
+    await user.click(screen.getByRole('button', { name: "Payments backend's team" }));
+  };
+
+  it('comes folded, and reads from the top lead down as each lead opens', async () => {
     chart();
+    const user = userEvent.setup();
     const tree = await screen.findByRole('list', { name: 'Chart of the teams' });
-    const names = within(tree)
-      .getAllByRole('link')
-      .map((link) => link.textContent);
-    expect(names).toEqual(['Frontend', 'Company', 'Payments backend', 'Payments', 'QA']);
+    const names = () =>
+      within(tree)
+        .getAllByRole('link')
+        .map((link) => link.textContent);
+    expect(names()).toEqual(['Frontend', 'Company, 1']);
     expect(screen.getByText('Every agent of yours is on the chart.')).toBeTruthy();
-    await userEvent.setup().click(screen.getByRole('button', { name: "Payments backend's team" }));
+    await unfold(user);
+    // Only the top team is named: the agents Payments backend leads are its people, under it.
+    expect(names()).toEqual(['Frontend', 'Company', 'Payments backend', 'QA']);
+    await user.click(screen.getByRole('button', { name: "Payments backend's team" }));
     expect(within(tree).queryByRole('link', { name: 'QA' })).toBeNull();
-    expect(within(tree).getByRole('link', { name: 'Payments, 1' })).toBeTruthy();
+    expect(within(tree).getByText('1')).toBeTruthy();
   });
 
   it('puts an agent under one with no team, which makes its team', async () => {
     const { calls, user } = chart({ 'POST /api/teams': { ...empty, id: 't9' } });
+    await unfold(user);
     await user.click(await screen.findByRole('combobox', { name: 'Put an agent under QA' }));
     await user.click(await screen.findByRole('option', { name: 'Frontend' }));
     await screen.findAllByRole('link', { name: 'QA' });
@@ -297,10 +310,11 @@ describe('the chart of the teams', () => {
   });
 
   it('moves an agent dragged onto another, out of the team it was in', async () => {
-    const { calls } = chart({
+    const { calls, user } = chart({
       'PATCH /api/teams/t0': saved({}),
       'PATCH /api/teams/t1': saved({}),
     });
+    await unfold(user);
     const tree = await screen.findByRole('list', { name: 'Chart of the teams' });
     const row = (name: string) =>
       within(tree).getByRole('link', { name }).closest('[draggable]') as HTMLElement;
@@ -317,10 +331,42 @@ describe('the chart of the teams', () => {
     );
   });
 
+  it('gives an agent moved into a manual team a step of its own', async () => {
+    const manual = {
+      ...company,
+      mode: 'manual' as const,
+      steps: [{ agents: [lead.id], note: 'Build' }],
+    };
+    const { calls, user } = renderAt('/teams/chart', {
+      'GET /api/teams': { teams: [payments, manual] },
+      'PATCH /api/teams/t0': saved({}),
+      'PATCH /api/teams/t1': saved({}),
+    });
+    await unfold(user);
+    const tree = await screen.findByRole('list', { name: 'Chart of the teams' });
+    const row = (name: string) =>
+      within(tree).getByRole('link', { name }).closest('[draggable]') as HTMLElement;
+    fireEvent.dragStart(row('QA'), { dataTransfer: { setData: () => {}, effectAllowed: '' } });
+    fireEvent.dragOver(row('Frontend'));
+    fireEvent.drop(row('Frontend'));
+    await waitFor(() =>
+      expect(calls.find((call) => call.route === 'PATCH /api/teams/t0')?.body).toEqual({
+        members: [lead.id, qa.id],
+        steps: [
+          { agents: [lead.id], note: 'Build' },
+          { agents: [qa.id], note: '' },
+        ],
+      }),
+    );
+  });
+
   it('removes an agent from its team from its menu', async () => {
     const { calls, user } = chart({ 'PATCH /api/teams/t1': saved({}) });
+    await unfold(user);
     await user.click(await screen.findByRole('button', { name: 'Actions for QA' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Remove from Payments' }));
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Take out from under Payments backend' }),
+    );
     await waitFor(() =>
       expect(calls.find((call) => call.route === 'PATCH /api/teams/t1')?.body).toEqual({
         members: [],

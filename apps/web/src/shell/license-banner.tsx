@@ -1,21 +1,30 @@
 import { Link } from 'react-router';
 import { licenseDay, useLicense } from '../admin/license-data';
+import { t, tn } from '../i18n';
 import { textLink } from '../ui/properties';
 
 /**
- * A line over every page when the license needs someone: in a key's grace,
- * what happens when it ends; over Free without a key, that Agentome is read-only. Nothing on
- * Free or while a key holds.
+ * A line over every page when the license needs someone: on a trial or in a key's grace,
+ * when it ends and what happens then; over Free without a key, that Agentome is read-only.
+ * Nothing on Free or while a bought key holds.
  */
 export function LicenseBanner({ admin }: { admin: boolean }) {
   const { license } = useLicense();
-  if (!license || (license.status !== 'grace' && license.status !== 'read_only')) return null;
+  if (!license) return null;
+  const onTrial = license.trial && license.status === 'valid';
+  if (!onTrial && license.status !== 'grace' && license.status !== 'read_only') return null;
   const fix = admin ? (
     <Link to="/admin/license" className={textLink}>
-      {license.status === 'read_only' ? 'Add a license key or cut back' : 'Add a new license key'}
+      {t(
+        license.status === 'read_only'
+          ? 'shell.license.addOrCut'
+          : onTrial
+            ? 'shell.license.add'
+            : 'shell.license.addNew',
+      )}
     </Link>
   ) : (
-    'Ask an admin.'
+    t('shell.license.askAdmin')
   );
   const readOnly = license.status === 'read_only';
   return (
@@ -31,16 +40,24 @@ export function LicenseBanner({ admin }: { admin: boolean }) {
         aria-hidden="true"
         className={`mr-2 inline-block size-1.5 -translate-y-px rounded-full ${readOnly ? 'bg-failed' : 'bg-waiting'}`}
       />
-      {readOnly ? (
+      {onTrial ? (
         <>
-          <b className="font-medium">Agentome is read-only.</b> It is over Free without a license
-          key: you can look at everything, but nothing runs or changes. {fix}
+          {tn(license.over.length > 0 ? 'shell.license.trialOver' : 'shell.license.trial', {
+            ends: licenseDay(license.expiresAt ?? ''),
+          })}{' '}
+          {fix}
+        </>
+      ) : readOnly ? (
+        <>
+          <b className="font-medium">{t('shell.license.readOnly')}</b>{' '}
+          {t('shell.license.readOnlyText')} {fix}
         </>
       ) : (
         <>
-          The license ended on {licenseDay(license.expiresAt ?? '')}. On{' '}
-          {licenseDay(license.graceEndsAt ?? '')} Agentome{' '}
-          {license.over.length > 0 ? 'turns read-only, being over Free' : 'goes back to Free'}.{' '}
+          {tn(license.over.length > 0 ? 'shell.license.graceOver' : 'shell.license.grace', {
+            ended: licenseDay(license.expiresAt ?? ''),
+            on: licenseDay(license.graceEndsAt ?? ''),
+          })}{' '}
           {fix}
         </>
       )}

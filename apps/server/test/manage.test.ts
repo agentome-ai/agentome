@@ -287,6 +287,8 @@ describe('the management MCP', () => {
         'update_team',
         'duplicate_team',
         'remove_team',
+        'read_team_chat',
+        'write_team_chat',
         'list_knowledge_sources',
         'add_knowledge_source',
         'sync_knowledge_source',
@@ -294,6 +296,27 @@ describe('the management MCP', () => {
         'remove_mcp_server',
         'remove_project',
         'remove_skill',
+        'get_agent_workspace_preview',
+        'archive_agent',
+        'unarchive_agent',
+        'duplicate_agent',
+        'get_task_changes',
+        'list_task_folders',
+        'create_project',
+        'remove_agent_from_project',
+        'list_refused_hosts',
+        'list_skill_agents',
+        'list_mcp_server_agents',
+        'list_connections',
+        'get_connection',
+        'test_connection',
+        'sync_connection',
+        'list_seats',
+        'update_seat',
+        'get_me',
+        'list_users',
+        'get_version',
+        'get_log_level',
       ].sort(),
     );
     const createTask = tools.find((tool) => tool.name === 'create_task');
@@ -310,13 +333,55 @@ describe('the management MCP', () => {
       expect.arrayContaining(['id', 'after']),
     );
     expect(transcript?.annotations?.readOnlyHint).toBe(true);
+    // The team's chat takes what its routes take: a page of it, and a message to the team or one agent.
+    const readChat = tools.find((tool) => tool.name === 'read_team_chat');
+    expect(Object.keys(readChat?.inputSchema.properties ?? {})).toEqual(
+      expect.arrayContaining(['id', 'limit', 'before']),
+    );
+    expect(readChat?.annotations?.readOnlyHint).toBe(true);
+    const writeChat = tools.find((tool) => tool.name === 'write_team_chat');
+    expect(Object.keys(writeChat?.inputSchema.properties ?? {})).toEqual(
+      expect.arrayContaining(['id', 'body', 'to']),
+    );
     // An MCP server's header is a secret: adding or changing one stays in the web app.
     expect(names).not.toContain('add_mcp_server');
+    // Deleting a memory document or a connection stays in the web app, as do secrets and roles.
+    for (const kept of ['delete_agent_memory', 'remove_connection', 'remove_model_connection'])
+      expect(names).not.toContain(kept);
     const memory = tools.find((tool) => tool.name === 'get_agent_memory_versions');
     expect(Object.keys(memory?.inputSchema.properties ?? {})).toEqual(
       expect.arrayContaining(['id', 'path']),
     );
     await client.close();
+  });
+
+  it('archives an agent and brings it back, and copies it, as the person', async () => {
+    const agent = (await inBrowser('POST', '/api/agents', { name: 'Archivist' })).json<{
+      id: string;
+    }>();
+    const { token } = await newToken();
+    const client = await clientFor(token);
+    try {
+      const archived = await client.callTool({
+        name: 'archive_agent',
+        arguments: { id: agent.id },
+      });
+      expect(archived.isError).toBeFalsy();
+      const back = await client.callTool({ name: 'unarchive_agent', arguments: { id: agent.id } });
+      expect(back.isError).toBeFalsy();
+      const copy = await client.callTool({ name: 'duplicate_agent', arguments: { id: agent.id } });
+      expect(copy.isError).toBeFalsy();
+      const me = await client.callTool({ name: 'get_me', arguments: {} });
+      expect(me.isError).toBeFalsy();
+      // Free counts active agents: the two made here go, so the tests after them have room.
+      const made = [agent.id, JSON.parse(text(copy)).id as string];
+      for (const id of made)
+        expect(
+          (await client.callTool({ name: 'archive_agent', arguments: { id } })).isError,
+        ).toBeFalsy();
+    } finally {
+      await client.close();
+    }
   });
 
   it('creates a task as the person, and reads it back', async () => {

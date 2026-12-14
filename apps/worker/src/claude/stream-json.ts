@@ -69,6 +69,19 @@ function bounded(value: unknown): unknown {
   return text === undefined || text.length <= MAX_TEXT_CHARS ? value : clip(text);
 }
 
+/**
+ * A tool's input: an object stays one, so the screens still read its short fields (an
+ * assignment's `subagent_type`) when its long ones are cut; each value is bounded on its own.
+ */
+function boundedInput(value: unknown): unknown {
+  const record = asRecord(value);
+  const text = JSON.stringify(value);
+  if (record === undefined || text === undefined || text.length <= MAX_TEXT_CHARS) {
+    return bounded(value);
+  }
+  return Object.fromEntries(Object.entries(record).map(([key, field]) => [key, bounded(field)]));
+}
+
 function unknown(rawType: string, raw: unknown): RunEventDraft {
   return { type: 'unknown', rawType, raw: bounded(raw) };
 }
@@ -156,7 +169,7 @@ function assistant(line: Json, state: ParserState, member: boolean): RunEventDra
     // A call without an id or a name cannot be paired or shown: kept as is, never guessed.
     events.push(
       kind === 'tool_use' && id !== undefined && name !== undefined
-        ? { type: 'tool_use', id, name, input: bounded(block.input ?? {}) }
+        ? { type: 'tool_use', id, name, input: boundedInput(block.input ?? {}) }
         : unknown(`assistant/${kind}`, block),
     );
   }

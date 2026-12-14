@@ -136,6 +136,36 @@ describe('connections', () => {
     });
   });
 
+  it("offers Jira's issues to the project's team only, and a token to any agent of the project", async () => {
+    const { user } = open({
+      'GET /api/projects/p1': {
+        id: 'p1',
+        name: 'Payments',
+        team: { id: 't1', name: 'Payments team', lead: { id: 'a1', name: 'Lead' } },
+        agents: [
+          { id: 'a1', name: 'Lead', roleTitle: 'Lead', status: 'active', inTeam: true },
+          { id: 'a2', name: 'Docs bot', roleTitle: 'Writer', status: 'active', inTeam: false },
+        ],
+        connections: [],
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'New connection' }));
+    const dialog = screen.getByRole('dialog', { name: 'New connection' });
+    // Docs bot is on the project but not in its team: it was assigned by hand, or left from a
+    // team the project had before.
+    await user.click(within(dialog).getByRole('combobox', { name: 'For' }));
+    await user.click(await screen.findByRole('option', { name: 'Docs bot only' }));
+    await user.click(within(dialog).getByLabelText('Jira'));
+    expect(within(dialog).getByRole('combobox', { name: 'Issues go to' }).textContent).toBe(
+      'Pick an agent',
+    );
+    await user.click(within(dialog).getByRole('combobox', { name: 'Issues go to' }));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      "The project's team",
+      'Lead',
+    ]);
+  });
+
   it('connects Jira to one agent of the project, with a filter and the statuses to move to', async () => {
     const jira = {
       ...github,
@@ -190,8 +220,68 @@ describe('connections', () => {
         inProgress: 'In Progress',
         inReview: 'In Review',
         done: 'Closed',
+        auth: 'token',
       },
     });
+  });
+
+  it("connects Jira with OAuth: the link's redirect URL, client ID and secret", async () => {
+    const jira = {
+      ...github,
+      id: 'c2',
+      kind: 'jira',
+      agent: { id: 'a2', name: 'Docs bot' },
+      config: { baseUrl: 'https://jira.acme.com', projectKey: 'DOC', auth: 'oauth' },
+      host: 'jira.acme.com',
+      namespace: 'project = DOC',
+      signIn: { user: { id: 'u9', name: 'Maria' }, signedIn: false },
+    };
+    const { user, calls } = open({
+      'GET /api/connections': { connections: [jira] },
+      'POST /api/connections': jira,
+      'GET /api/connections/jira/redirect-url': {
+        url: 'https://agentome.acme.com/api/connections/jira/oauth/callback',
+      },
+      'GET /api/projects/p1': {
+        id: 'p1',
+        name: 'Payments',
+        agents: [{ id: 'a2', name: 'Docs bot', roleTitle: 'Writer', status: 'active' }],
+        connections: [],
+      },
+    });
+    // Nobody signed in yet: the list says whom it waits for, not that the sync failed.
+    expect(await screen.findByText('Waiting for Maria to sign in')).toBeTruthy();
+    expect(screen.getByText('Waiting for sign-in')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'New connection' }));
+    const dialog = screen.getByRole('dialog', { name: 'New connection' });
+    await user.click(within(dialog).getByLabelText('Jira'));
+    await user.type(within(dialog).getByLabelText('Jira address'), 'https://jira.acme.com');
+    await user.type(within(dialog).getByLabelText('Project key'), 'DOC');
+    await user.click(within(dialog).getByRole('radio', { name: 'OAuth 2.0' }));
+    expect(
+      await within(dialog).findByText(
+        'https://agentome.acme.com/api/connections/jira/oauth/callback',
+      ),
+    ).toBeTruthy();
+    await user.type(within(dialog).getByLabelText('Client secret'), 'link-secret');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Issues go to' }));
+    await user.click(await screen.findByRole('option', { name: 'Docs bot' }));
+    // A secret without its client is no link.
+    expect(within(dialog).getByRole('button', { name: 'Connect' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    await user.type(within(dialog).getByLabelText('Client ID'), 'agentome-link');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    expect(calls.find((call) => call.route === 'POST /api/connections')?.body).toMatchObject({
+      agentId: 'a2',
+      token: 'link-secret',
+      config: { kind: 'jira', auth: 'oauth', clientId: 'agentome-link' },
+    });
+    // Nothing comes in before its owner signs in: the dialog says whom it waits for.
+    expect(
+      await screen.findByText(/once Maria, who owns the agent they go to, signs in/),
+    ).toBeTruthy();
   });
 
   it('syncs Jira now, and says when the last poll failed', async () => {
@@ -250,9 +340,9 @@ describe('connections', () => {
     expect(screen.queryByRole('button', { name: 'New connection' })).toBeNull();
   });
 
-  it('sends a member to the dashboard: the page is not theirs', async () => {
+  it('sends a member to Team: the page is not theirs', async () => {
     open({}, member);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teams' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
   });
 

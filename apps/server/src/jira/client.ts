@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { CodeHostError } from '../code-host/errors.js';
 import { json, type RequestOptions } from '../code-host/http.js';
 
-// Jira Data Center 10+ over REST v2 with a personal access token: our own fetch, through
-// the same transport as the code hosts, so a Jira that hangs or answers too much is cut off the
-// same way, and a rate limit is waited out once on `retry-after` and then reported. Six endpoints
-// in all: issue, search, transitions, transition, comment, remotelink.
+// Jira Data Center 10+ over REST v2 with a bearer: a personal access token, or an OAuth 2.0
+// access token. Our own fetch, through the same transport as the code hosts, so a Jira
+// that hangs or answers too much is cut off the same way, and a rate limit is waited out once on
+// `retry-after` and then reported. Six endpoints in all: issue, search, transitions, transition,
+// comment, remotelink.
 
 export interface JiraConnection {
   readonly baseUrl: string;
@@ -139,10 +140,7 @@ export async function probeJira(
       `This is Jira ${String(info.version)}: Agentome works with Jira Data Center 10 or newer`,
     );
   }
-  const me = await call<Myself>(connection, 'myself');
-  if (typeof me.name !== 'string' || me.name === '') {
-    throw new CodeHostError('invalid_response', 'Jira answered without an account');
-  }
+  const me = await myself(connection);
   await call(connection, 'search', {
     method: 'POST',
     body: JSON.stringify({ jql, maxResults: 0, fields: ['id'] }),
@@ -152,6 +150,18 @@ export async function probeJira(
   });
   return { login: me.name, timeZone: typeof me.timeZone === 'string' ? me.timeZone : 'UTC' };
 }
+
+async function myself(connection: JiraConnection): Promise<Myself & { name: string }> {
+  const me = await call<Myself>(connection, 'myself');
+  if (typeof me.name !== 'string' || me.name === '') {
+    throw new CodeHostError('invalid_response', 'Jira answered without an account');
+  }
+  return { ...me, name: me.name };
+}
+
+/** Whose token this is: the account's login. */
+export const accountOf = async (connection: JiraConnection): Promise<string> =>
+  (await myself(connection)).name;
 
 export async function getIssue(connection: JiraConnection, key: string): Promise<JiraIssue> {
   const path = issuePath(key, `?fields=${FIELDS.join(',')}`);

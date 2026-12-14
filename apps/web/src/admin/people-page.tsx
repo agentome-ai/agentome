@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner';
 import { type ApiError, api, asApiError, formatDate, type Role } from '../api';
 import { TransferAgentsDialog } from '../agents/transfer-dialog';
+import { type Key, t } from '../i18n';
 import { ApiErrorState, useMe } from '../session';
 import { isOnline, useSeats, type Seat } from './seats-data';
 import { Link } from 'react-router';
@@ -36,7 +37,11 @@ type Confirmation = {
   run: () => Promise<unknown>;
 };
 
-const roleLabel: Record<Role, string> = { admin: 'Admin', member: 'Member' };
+const roleKey: Record<Role, Key> = {
+  admin: 'admin.role.admin',
+  member: 'admin.role.member',
+};
+const roleLabel = (role: Role) => t(roleKey[role]);
 
 export function PeoplePage() {
   const me = useMe();
@@ -71,21 +76,25 @@ export function PeoplePage() {
     try {
       await setDisabled(person, false);
     } catch (caught) {
-      toast.error(`Couldn't enable ${person.name}`, { description: asApiError(caught).message });
+      toast.error(t('admin.people.enableFailed', { name: person.name }), {
+        description: asApiError(caught).message,
+      });
     }
   }
 
   const { seats, reload: reloadSeats } = useSeats();
   const header = (actions?: ReactNode) => (
-    <PageHeader title="People" crumbs={[{ label: 'Admin', to: '/admin' }]} actions={actions} />
+    <PageHeader
+      title={t('admin.people')}
+      crumbs={[{ label: t('section.admin'), to: '/admin' }]}
+      actions={actions}
+    />
   );
   if (me.role !== 'admin') {
     return (
       <>
         {header()}
-        <EmptyState title="Only admins can manage people">
-          Ask an admin to invite someone or to change who can sign in.
-        </EmptyState>
+        <EmptyState title={t('admin.people.onlyAdmins')}>{t('admin.people.askAdmin')}</EmptyState>
       </>
     );
   }
@@ -95,14 +104,19 @@ export function PeoplePage() {
       {header(<InviteDialog onCreated={load} />)}
       <div className={cn(frame.wide, 'pt-4 pb-24')}>
         {error ? (
-          <ApiErrorState title="Couldn't load people" error={error} onRetry={load} />
+          <ApiErrorState title={t('admin.people.loadFailed')} error={error} onRetry={load} />
         ) : !data ? (
-          <LoadingState label="Loading people" />
+          <LoadingState label={t('admin.people.loading')} />
         ) : (
           <>
             <Grid
-              headings={['Name', 'Email', 'Role', 'Computer']}
-              widths={['w-[28%]', '', 'w-28', 'w-52']}
+              headings={[
+                t('settings.name'),
+                t('auth.field.email'),
+                t('admin.people.role'),
+                t('admin.people.computer'),
+              ]}
+              widths={['w-[28%]', '', 'w-36', 'w-52']}
             >
               {data.people.map((person) => (
                 <TableRow key={person.id} className={cn(person.disabledAt && 'text-ink-3')}>
@@ -120,51 +134,55 @@ export function PeoplePage() {
                     <span className="flex min-w-0 items-center gap-2">
                       <PersonAvatar id={person.id} name={person.name} className="max-md:hidden" />
                       <span className="truncate">{person.name}</span>
-                      {person.id === me.id && <span className="font-normal text-ink-3">You</span>}
+                      {person.id === me.id && (
+                        <span className="font-normal text-ink-3">{t('admin.people.you')}</span>
+                      )}
                       {person.disabledAt && (
-                        <span className="font-normal text-ink-3">Disabled</span>
+                        <span className="font-normal text-ink-3">{t('admin.people.disabled')}</span>
                       )}
                     </span>
                   </TableCell>
                   <TableCell className="text-ink-2 max-md:hidden">{person.email}</TableCell>
-                  <TableCell className="text-ink-2">{roleLabel[person.role]}</TableCell>
+                  <TableCell className="text-ink-2">{roleLabel(person.role)}</TableCell>
                   <TableCell>
                     <Computer seats={seats?.filter((seat) => seat.owner.id === person.id) ?? []} />
                   </TableCell>
                   <TableCell data-menu className="py-0 pr-2 text-right">
                     {/* Nobody disables or demotes themselves: the installation keeps an admin. */}
                     {person.id !== me.id && (
-                      <RowMenu label={`Actions for ${person.name}`}>
+                      <RowMenu label={t('common.actionsFor', { what: person.name })}>
                         <M.DropdownMenuItem onSelect={() => setHanding(person)}>
-                          Transfer agents
+                          {t('admin.people.transfer')}
                         </M.DropdownMenuItem>
                         {person.role === 'member' ? (
                           <M.DropdownMenuItem
                             onSelect={() =>
                               setConfirmation({
-                                title: `Make ${person.name} an admin?`,
-                                description: `${person.name} can manage people, connections, models and everything else in Admin, and so can the API tokens they already have. If they sign in with a password, they set up a code from an authenticator app before they continue.`,
-                                action: 'Make admin',
+                                title: t('admin.people.makeAdminQ', { name: person.name }),
+                                description: t('admin.people.makeAdminText', { name: person.name }),
+                                action: t('admin.people.makeAdmin'),
                                 variant: 'primary',
                                 run: () => setRole(person, 'admin'),
                               })
                             }
                           >
-                            Make admin
+                            {t('admin.people.makeAdmin')}
                           </M.DropdownMenuItem>
                         ) : (
                           <M.DropdownMenuItem
                             onSelect={() =>
                               setConfirmation({
-                                title: `Make ${person.name} a member?`,
-                                description: `${person.name} no longer manages anything in Admin, and the invitations they created and nobody used stop working. Their agents, tasks and computers stay.`,
-                                action: 'Make member',
+                                title: t('admin.people.makeMemberQ', { name: person.name }),
+                                description: t('admin.people.makeMemberText', {
+                                  name: person.name,
+                                }),
+                                action: t('admin.people.makeMember'),
                                 variant: 'primary',
                                 run: () => setRole(person, 'member'),
                               })
                             }
                           >
-                            Make member
+                            {t('admin.people.makeMember')}
                           </M.DropdownMenuItem>
                         )}
                         {seats?.some(
@@ -177,9 +195,11 @@ export function PeoplePage() {
                             variant="danger"
                             onSelect={() =>
                               setConfirmation({
-                                title: `Delete ${person.name}’s place?`,
-                                description: `The place on the server is deleted with its volumes: ${person.name}’s sign-in to Claude Code and Codex and their agents’ working folders. A run in it stops. ${person.name} can make a new place from Computers.`,
-                                action: 'Delete place',
+                                title: t('admin.people.deletePlaceQ', { name: person.name }),
+                                description: t('admin.people.deletePlaceText', {
+                                  name: person.name,
+                                }),
+                                action: t('admin.people.deletePlace'),
                                 run: () =>
                                   api(`/api/users/${person.id}/place`, { method: 'DELETE' }).then(
                                     reloadSeats,
@@ -187,26 +207,26 @@ export function PeoplePage() {
                               })
                             }
                           >
-                            Delete place
+                            {t('admin.people.deletePlace')}
                           </M.DropdownMenuItem>
                         )}
                         {person.disabledAt ? (
                           <M.DropdownMenuItem onSelect={() => void enable(person)}>
-                            Enable
+                            {t('admin.people.enable')}
                           </M.DropdownMenuItem>
                         ) : (
                           <M.DropdownMenuItem
                             variant="danger"
                             onSelect={() =>
                               setConfirmation({
-                                title: `Disable ${person.name}?`,
-                                description: `${person.name} is signed out everywhere and can't sign in until an admin enables the account again.`,
-                                action: 'Disable',
+                                title: t('admin.people.disableQ', { name: person.name }),
+                                description: t('admin.people.disableText', { name: person.name }),
+                                action: t('admin.people.disable'),
                                 run: () => setDisabled(person, true),
                               })
                             }
                           >
-                            Disable
+                            {t('admin.people.disable')}
                           </M.DropdownMenuItem>
                         )}
                       </RowMenu>
@@ -217,14 +237,19 @@ export function PeoplePage() {
             </Grid>
 
             <h2 className="mt-10 mb-2 text-ui font-medium text-ink-2 max-md:mx-1">
-              Pending invitations
+              {t('admin.people.pending')}
             </h2>
             {data.invitations.length === 0 ? (
-              <p className="text-ink-2">No pending invitations. Invite someone to get a link.</p>
+              <p className="text-ink-2">{t('admin.people.noPending')}</p>
             ) : (
               <Grid
-                headings={['For', 'Invited by', 'Role', 'Expires']}
-                widths={['w-[28%]', '', 'w-28', 'w-52']}
+                headings={[
+                  t('admin.people.for'),
+                  t('admin.people.invitedBy'),
+                  t('admin.people.role'),
+                  t('settings.tokens.expires'),
+                ]}
+                widths={['w-[28%]', '', 'w-36', 'w-52']}
               >
                 {data.invitations.map((invitation) => (
                   <TableRow key={invitation.id}>
@@ -245,32 +270,33 @@ export function PeoplePage() {
                           className="size-4 shrink-0 text-ink-3 max-md:hidden"
                         />
                         <span className="truncate">
-                          {invitation.email ?? 'Anyone with the link'}
+                          {invitation.email ?? t('admin.people.anyone')}
                         </span>
                       </span>
                     </TableCell>
                     <TableCell className="text-ink-2 max-md:hidden">
                       {invitation.invitedBy}
                     </TableCell>
-                    <TableCell className="text-ink-2">{roleLabel[invitation.role]}</TableCell>
+                    <TableCell className="text-ink-2">{roleLabel(invitation.role)}</TableCell>
                     <TableCell className="text-ink-2">
-                      <span className="md:hidden">Expires </span>
+                      <span className="md:hidden">{t('settings.tokens.expires')} </span>
                       {formatDate(invitation.expiresAt)}
                     </TableCell>
                     <TableCell data-menu className="py-0 pr-2 text-right">
                       <RowMenu
-                        label={`Actions for the invitation for ${invitation.email ?? 'anyone with the link'}`}
+                        label={t('admin.people.inviteActions', {
+                          who: invitation.email ?? t('admin.people.anyoneInline'),
+                        })}
                       >
                         <M.DropdownMenuItem
                           variant="danger"
                           onSelect={() =>
                             setConfirmation({
                               title: invitation.email
-                                ? `Revoke the invitation for ${invitation.email}?`
-                                : 'Revoke the invitation link?',
-                              description:
-                                'The link stops working at once. You can create a new one at any time.',
-                              action: 'Revoke',
+                                ? t('admin.people.revokeForQ', { email: invitation.email })
+                                : t('admin.people.revokeLinkQ'),
+                              description: t('admin.people.revokeText'),
+                              action: t('settings.tokens.revoke'),
                               run: () =>
                                 api(`/api/invitations/${invitation.id}`, { method: 'DELETE' }).then(
                                   load,
@@ -278,7 +304,7 @@ export function PeoplePage() {
                             })
                           }
                         >
-                          Revoke
+                          {t('settings.tokens.revoke')}
                         </M.DropdownMenuItem>
                       </RowMenu>
                     </TableCell>
@@ -309,16 +335,18 @@ function Computer({ seats }: { seats: Seat[] }) {
   const active = seats.filter((seat) => seat.status === 'active');
   const online = active.filter((seat) => isOnline(seat));
   const busy = online.find((seat) => seat.activeRun);
-  if (active.length === 0) return <span className="text-ink-3">Not connected</span>;
+  if (active.length === 0) return <span className="text-ink-3">{t('admin.notConnected')}</span>;
   return (
     <Link to="/admin/computers" className="relative z-1 hover:underline">
       {busy ? (
-        <Status status="running">Running {busy.activeRun?.agentName}</Status>
+        <Status status="running">
+          {t('admin.runningAgent', { agent: busy.activeRun?.agentName ?? '' })}
+        </Status>
       ) : online.length > 0 ? (
-        <Presence online>Online</Presence>
+        <Presence online>{t('admin.online')}</Presence>
       ) : (
         <Presence online={false} className="text-ink-3">
-          Offline
+          {t('admin.offline')}
         </Presence>
       )}
     </Link>
@@ -345,7 +373,7 @@ function Grid(props: { headings: string[]; widths: string[]; children: ReactNode
             </TableHead>
           ))}
           <TableHead>
-            <span className="sr-only">Actions</span>
+            <span className="sr-only">{t('common.actions')}</span>
           </TableHead>
         </TableRow>
       </thead>
@@ -397,7 +425,7 @@ function ConfirmDialog(props: { confirmation?: Confirmation; onDone: () => void 
         {error && <FormError>{error}</FormError>}
         <D.DialogFooter>
           <D.DialogClose asChild>
-            <Button variant="quiet">Cancel</Button>
+            <Button variant="quiet">{t('common.cancel')}</Button>
           </D.DialogClose>
           <Button
             variant={props.confirmation?.variant ?? 'danger'}
@@ -465,23 +493,20 @@ function InviteDialog({ onCreated }: { onCreated: () => void }) {
   return (
     <D.Dialog open={open} onOpenChange={change}>
       <D.DialogTrigger asChild>
-        <Button variant="primary">Invite someone</Button>
+        <Button variant="primary">{t('admin.invite')}</Button>
       </D.DialogTrigger>
       <D.DialogContent>
-        <D.DialogTitle>Invite someone</D.DialogTitle>
+        <D.DialogTitle>{t('admin.invite.title')}</D.DialogTitle>
         {link ? (
           <>
             <D.DialogDescription>
-              Send this link to the person you invite. It works once, until{' '}
-              {formatDate(link.expiresAt)}. Copy it now: it won&apos;t be shown again.
+              {t('admin.invite.send', {
+                date: formatDate(link.expiresAt),
+              })}
             </D.DialogDescription>
             <Field
-              label="Invitation link"
-              hint={
-                copied === 'select'
-                  ? 'The link is selected: copy it with your keyboard.'
-                  : undefined
-              }
+              label={t('admin.invite.link')}
+              hint={copied === 'select' ? t('admin.invite.selected') : undefined}
             >
               {(control) => (
                 <div className="flex gap-2">
@@ -496,37 +521,32 @@ function InviteDialog({ onCreated }: { onCreated: () => void }) {
                     className="font-mono text-small"
                   />
                   <Button variant="primary" onClick={copy}>
-                    {copied === 'yes' ? 'Copied' : 'Copy link'}
+                    {t(copied === 'yes' ? 'common.copied' : 'admin.invite.copy')}
                   </Button>
                 </div>
               )}
             </Field>
             <D.DialogFooter>
               <D.DialogClose asChild>
-                <Button>Done</Button>
+                <Button>{t('common.done')}</Button>
               </D.DialogClose>
             </D.DialogFooter>
           </>
         ) : (
           <>
-            <D.DialogDescription>
-              They create their own account from the link. It works once and expires in 7 days.
-            </D.DialogDescription>
-            <Field label="Role">
+            <D.DialogDescription>{t('admin.invite.text')}</D.DialogDescription>
+            <Field label={t('admin.people.role')}>
               {(control) => (
                 <Select value={role} onValueChange={(value) => setRole(value as Role)}>
                   <SelectTrigger {...control}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="member" description="Works with agents and tasks">
-                      Member
+                    <SelectItem value="member" description={t('admin.role.memberHint')}>
+                      {t('admin.role.member')}
                     </SelectItem>
-                    <SelectItem
-                      value="admin"
-                      description="Also manages people and settings in Admin"
-                    >
-                      Admin
+                    <SelectItem value="admin" description={t('admin.role.adminHint')}>
+                      {t('admin.role.admin')}
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -535,10 +555,10 @@ function InviteDialog({ onCreated }: { onCreated: () => void }) {
             {error && <FormError>{error}</FormError>}
             <D.DialogFooter>
               <D.DialogClose asChild>
-                <Button variant="quiet">Cancel</Button>
+                <Button variant="quiet">{t('common.cancel')}</Button>
               </D.DialogClose>
               <Button variant="primary" disabled={pending} onClick={create}>
-                Create link
+                {t('admin.invite.create')}
               </Button>
             </D.DialogFooter>
           </>

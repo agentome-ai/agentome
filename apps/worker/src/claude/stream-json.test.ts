@@ -405,10 +405,40 @@ describe('single lines', () => {
       }),
     );
     expect(call).toMatchObject({ type: 'tool_use', name: 'Write' });
-    expect(call?.type === 'tool_use' ? call.input : undefined).toMatch(/^\{"content":"y+…/);
+    expect(call?.type === 'tool_use' ? call.input : undefined).toEqual({
+      content: expect.stringMatching(/^y+… \(\d+ more characters\)$/) as unknown,
+    });
     expect(result?.type === 'tool_result' ? result.output.length : 0).toBeLessThan(
       MAX_TEXT_CHARS + 40,
     );
+  });
+
+  it("keeps an oversized assignment's short fields whole, so its member is known", () => {
+    const [call] = parseLines(
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_1',
+              name: 'Agent',
+              input: {
+                description: 'Build Tempo tools',
+                prompt: 'p'.repeat(MAX_TEXT_CHARS * 3),
+                subagent_type: 'mcp-developer',
+              },
+            },
+          ],
+        },
+      }),
+    );
+    const input = call?.type === 'tool_use' ? call.input : undefined;
+    expect(input).toMatchObject({
+      description: 'Build Tempo tools',
+      subagent_type: 'mcp-developer',
+    });
+    expect(JSON.stringify(input).length).toBeLessThan(MAX_TEXT_CHARS + 200);
   });
 
   it('reads a tool output given as content blocks, and the tool verdict', () => {

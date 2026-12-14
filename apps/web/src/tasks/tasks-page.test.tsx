@@ -87,52 +87,213 @@ function renderTasks(routes: Parameters<typeof mockApi>[0], entry: string | obje
 }
 
 describe('Tasks', () => {
-  it('lists the tasks with their latest run, filters them and loads more', async () => {
-    const { calls, router, user } = renderTasks({
-      'GET /api/tasks?status=open': page(
-        [
-          summary('k1', 'Add a README', agents[0], { id: 'r1', status: 'running', at: ago(4) }),
-          summary('k2', 'Fix the flaky test', agents[1]),
-        ],
-        '2026-10-21T08:00:00.123456Z',
-      ),
-      'GET /api/tasks?status=open&before=2026-10-21T08%3A00%3A00.123456Z': page([
-        summary('k3', 'Older'),
+  const open = (tasks: object[], nextBefore: string | null = null) => ({
+    'GET /api/tasks?status=open&limit=100': page(tasks, nextBefore),
+  });
+  const withStatus = <T extends object>(task: T, status: string) => ({ ...task, status });
+
+  it('groups the tasks by where they stand, what needs the person first, and folds Done', async () => {
+    const { user } = renderTasks({
+      ...open([
+        summary('k1', 'Add a README', agents[0], { id: 'r1', status: 'running', at: ago(4) }),
+        summary('k2', 'Fix the flaky test', agents[1], { id: 'r2', status: 'failed', at: ago(9) }),
+        summary('k3', 'Write the changelog', agents[1]),
       ]),
-      'GET /api/tasks?status=done': page([]),
-      'GET /api/tasks?agent=a2&status=done': page([]),
+      'GET /api/tasks?status=review&limit=100': page([
+        withStatus(
+          summary('k4', 'Bump the SDK', agents[0], { id: 'r4', status: 'done', at: ago(30) }),
+          'review',
+        ),
+      ]),
+      'GET /api/tasks?status=done&limit=50': page([
+        withStatus(summary('k5', 'Old work', agents[0]), 'done'),
+      ]),
     });
-    const table = within(await screen.findByRole('table'));
-    const link = table.getByRole('link', { name: 'Add a README' });
-    expect(link.getAttribute('href')).toBe('/tasks/k1');
-    // The agent's tile leads a phone's row, and its name follows the status there after a dot. On
-    // a phone the run's time is short: "4m" in place of "4 min ago".
-    expect(link.closest('tr')?.textContent).toBe(
-      'PBAdd a README·PBPayments backendRunning4 min ago4m1 h ago',
-    );
-    expect(
-      table.getByRole('link', { name: 'Fix the flaky test' }).closest('tr')?.textContent,
-    ).toContain('Never run');
-
-    await user.click(screen.getByRole('button', { name: 'Load more' }));
-    // The last page takes the button with it: focus moves to the first task it brought.
-    expect(document.activeElement).toBe(await screen.findByRole('link', { name: 'Older' }));
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
-
-    await user.click(screen.getByRole('tab', { name: 'Done' }));
-    expect(await screen.findByRole('heading', { name: 'No done tasks' })).toBeTruthy();
-    await user.click(screen.getByRole('combobox', { name: 'Agent' }));
-    await user.click(await screen.findByRole('option', { name: 'Checkout QA' }));
-    expect(await screen.findByRole('heading', { name: 'No done tasks' })).toBeTruthy();
-    expect(router.state.location.search).toBe('?status=done&agent=a2');
-    expect(calls.map((call) => call.route)).toContain('GET /api/tasks?agent=a2&status=done');
+    const groups = await screen.findAllByRole('heading', { level: 2 });
+    expect(groups.map((group) => group.textContent)).toEqual([
+      'Needs you2',
+      'Working1',
+      'Queue1',
+      'Done1',
+    ]);
+    const needs = within(screen.getByRole('region', { name: 'Needs you2' }));
+    expect(needs.getByText('Review the result')).toBeTruthy();
+    expect(needs.getByText('Run failed')).toBeTruthy();
+    expect(needs.getByRole('button', { name: 'Accept' })).toBeTruthy();
+    expect(needs.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    // Done is folded until opened.
+    expect(screen.queryByRole('link', { name: 'Old work' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Done1' }));
+    expect(screen.getByRole('link', { name: 'Old work' }).getAttribute('href')).toBe('/tasks/k5');
   });
 
-  it('opens on the open tasks, and says what to do when there are none', async () => {
-    renderTasks({ 'GET /api/tasks?status=open': page([]) });
-    expect(await screen.findByRole('heading', { name: 'No open tasks' })).toBeTruthy();
-    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
-    expect(tabs).toEqual(['Open', 'In review', 'Done', 'All']);
+  it('reads an older link to the done list as the Done filter, opened', async () => {
+    renderTasks(
+      {
+        ...open([summary('k1', 'Add a README', agents[0])]),
+        'GET /api/tasks?status=done&limit=50': page([
+          withStatus(summary('k5', 'Old work', agents[0]), 'done'),
+        ]),
+      },
+      '/tasks?status=done',
+    );
+    expect(await screen.findByRole('link', { name: 'Old work' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Add a README' })).toBeNull();
+  });
+
+  it('searches and filters the list, says how many it shows, and clears them', async () => {
+    const { router, user } = renderTasks({
+      ...open([
+        summary('k1', 'Add a README', agents[0]),
+        summary('k2', 'Fix the flaky test', agents[1]),
+      ]),
+      'GET /api/tasks?status=done&limit=50': page([
+        withStatus(summary('k5', 'Read me later', agents[0]), 'done'),
+      ]),
+    });
+    const search = await screen.findByRole('searchbox', { name: 'Search tasks' });
+    await user.type(search, 'read');
+    // A match in Done is never hidden by the fold, and its words are marked.
+    expect(screen.getByText('2 of 3 tasks')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Read me later' })).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Add a README' }).querySelector('mark')?.textContent,
+    ).toBe('READ');
+    expect(screen.queryByRole('link', { name: 'Fix the flaky test' })).toBeNull();
+    expect(router.state.location.search).toBe('?q=read');
+
+    await user.click(screen.getByRole('combobox', { name: 'Status' }));
+    await user.click(await screen.findByRole('option', { name: 'Queue' }));
+    expect(screen.getByText('1 of 3 tasks')).toBeTruthy();
+
+    await user.clear(search);
+    await user.click(screen.getByRole('combobox', { name: 'Agent' }));
+    await user.click(await screen.findByRole('option', { name: 'Checkout QA' }));
+    expect(screen.getByRole('link', { name: 'Fix the flaky test' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Add a README' })).toBeNull();
+
+    await user.type(search, 'nothing like it');
+    expect(screen.getByRole('heading', { name: 'No tasks match' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('Fix the flaky test')).toBeTruthy();
+    expect(router.state.location.search).toBe('');
+  });
+
+  it("filters by team: its lead's and its members' tasks", async () => {
+    const ref = (agent: (typeof agents)[number]) => ({ ...agent, status: 'active' });
+    const other = agentOf('a3', 'Docs writer');
+    const checkout = { id: 't1', name: 'Checkout', lead: ref(agents[1]!), members: [] };
+    const payments = { id: 't2', name: 'Payments', lead: ref(agents[0]!), members: [ref(other)] };
+    const { router, user } = renderTasks({
+      'GET /api/teams': { teams: [payments, checkout] },
+      ...open([
+        summary('k1', 'Add a README', agents[0]),
+        summary('k2', 'Fix the flaky test', agents[1]),
+        summary('k3', 'Write the docs', other),
+      ]),
+    });
+    await screen.findByRole('link', { name: 'Add a README' });
+    await user.click(screen.getByRole('combobox', { name: 'Team' }));
+    const options = await screen.findAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual([
+      'All teams',
+      'Checkout',
+      'Payments',
+    ]);
+    await user.click(screen.getByRole('option', { name: 'Payments' }));
+    expect(screen.getByText('2 of 3 tasks')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Write the docs' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Fix the flaky test' })).toBeNull();
+    expect(router.state.location.search).toBe('?team=t2');
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('keeps a team the list lacks in the filter, and shows none of the tasks', async () => {
+    renderTasks(open([summary('k1', 'Add a README', agents[0])]), '/tasks?team=gone');
+    expect(await screen.findByRole('combobox', { name: 'Team' })).toHaveProperty(
+      'textContent',
+      'This team',
+    );
+    expect(screen.queryByRole('link', { name: 'Add a README' })).toBeNull();
+  });
+
+  it('groups by agent on request, and keeps it in the address', async () => {
+    const { router, user } = renderTasks(
+      open([
+        summary('k1', 'Add a README', agents[0]),
+        summary('k2', 'Fix the flaky test', agents[1]),
+      ]),
+    );
+    await screen.findByRole('link', { name: 'Add a README' });
+    await user.click(screen.getByRole('combobox', { name: 'Group' }));
+    await user.click(await screen.findByRole('option', { name: 'Group by agent' }));
+    const groups = screen.getAllByRole('heading', { level: 2 }).map((group) => group.textContent);
+    expect(groups).toEqual(['Checkout QA1', 'Payments backend1']);
+    expect(router.state.location.search).toBe('?group=agent');
+  });
+
+  it('accepts a result from its row, and opens a task beside the list with its result first', async () => {
+    const review = withStatus(
+      summary('k4', 'Bump the SDK', agents[0], { id: 'r4', status: 'done', at: ago(30) }),
+      'review',
+    );
+    const { calls, router, user } = renderTasks({
+      'GET /api/tasks?status=review&limit=100': page([review]),
+      'PATCH /api/tasks/k4': { ...review, status: 'done' },
+      'GET /api/tasks/k4': {
+        ...review,
+        agent: { ...review.agent, status: 'active' },
+        body: 'Move to the new SDK.',
+        externalError: null,
+        runs: [
+          {
+            id: 'r4',
+            status: 'done',
+            startedAt: ago(40),
+            endedAt: ago(30),
+            errorCode: null,
+            seat: null,
+            createdAt: ago(41),
+            usd: '0.42',
+            summary: 'Bumped the SDK to 5.0 and fixed two call sites.',
+          },
+        ],
+        changeRequests: [],
+        questions: [],
+        comments: [],
+        parent: null,
+        subtasks: [],
+      },
+    });
+    const row = await screen.findByRole('link', { name: 'Bump the SDK' });
+    await user.click(row);
+    expect(router.state.location.search).toBe('?task=k4');
+    // The focus goes into the panel, and back to the row when it closes.
+    expect(document.activeElement).toBe(screen.getByRole('complementary', { name: 'Task' }));
+    const panel = within(screen.getByRole('complementary', { name: 'Task' }));
+    expect(await panel.findByText('Bumped the SDK to 5.0 and fixed two call sites.')).toBeTruthy();
+    const headings = panel.getAllByRole('heading').map((heading) => heading.textContent);
+    expect(headings.indexOf('Result')).toBeLessThan(headings.indexOf('Description'));
+    expect(panel.getByRole('link', { name: 'Open full page' }).getAttribute('href')).toBe(
+      '/tasks/k4',
+    );
+    await user.click(panel.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('complementary', { name: 'Task' })).toBeNull();
+    expect(document.activeElement).toBe(row);
+
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    await vi.waitFor(() =>
+      expect(
+        calls.filter((call) => call.route === 'PATCH /api/tasks/k4').map((call) => call.body),
+      ).toEqual([{ status: 'done' }]),
+    );
+  });
+
+  it('says what to do when there are no tasks', async () => {
+    renderTasks({});
+    expect(await screen.findByRole('heading', { name: 'No tasks yet' })).toBeTruthy();
     expect(
       screen.getByText(
         'Give an agent something to do: create a task, then run it on a connected computer.',
@@ -143,19 +304,18 @@ describe('Tasks', () => {
   it('moves the picked tasks at once, and keeps the one refused picked with its reason', async () => {
     const tasks = [summary('k1', 'Add a README'), summary('k2', 'Fix the flaky test')];
     const { calls, user } = renderTasks({
-      'GET /api/tasks?status=open': page(tasks),
+      ...open(tasks),
       'PATCH /api/tasks/k1': { ...tasks[0], status: 'done' },
       'PATCH /api/tasks/k2': failure(409, 'run_in_progress', 'Its run goes on.'),
     });
-    const table = within(await screen.findByRole('table'));
-    await user.click(table.getByRole('checkbox', { name: 'Select Add a README' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Add a README' }));
     // X on a focused row picks it, as the box does.
-    table.getByRole('link', { name: 'Fix the flaky test' }).focus();
+    screen.getByRole('link', { name: 'Fix the flaky test' }).focus();
     await user.keyboard('x');
     const bar = within(screen.getByRole('toolbar', { name: 'Selected tasks' }));
     expect(bar.getByText('2 selected')).toBeTruthy();
     // The filters give their place to the bar while tasks are picked.
-    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('search')).toBeNull();
 
     await user.click(bar.getByRole('button', { name: 'Mark as done' }));
     expect(calls.filter((call) => call.route.startsWith('PATCH')).map((call) => call.body)).toEqual(
@@ -168,17 +328,18 @@ describe('Tasks', () => {
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('toolbar')).toBeNull();
-    expect(screen.getByRole('tablist')).toBeTruthy();
+    expect(screen.getByRole('search')).toBeTruthy();
   });
 
-  it('deletes every task shown after one question', async () => {
+  it('deletes the picked tasks after one question', async () => {
     const tasks = [summary('k1', 'Add a README'), summary('k2', 'Fix the flaky test')];
     const { calls, user } = renderTasks({
-      'GET /api/tasks?status=open': page(tasks),
+      ...open(tasks),
       'DELETE /api/tasks/k1': () => ({ status: 204 }),
       'DELETE /api/tasks/k2': () => ({ status: 204 }),
     });
-    await user.click(await screen.findByRole('checkbox', { name: 'Select all tasks shown' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Add a README' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select Fix the flaky test' }));
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Delete 2 tasks?' }));
     await user.click(dialog.getByRole('button', { name: 'Delete 2 tasks' }));
@@ -257,7 +418,7 @@ describe('New task', () => {
   it('creates a task without running it when Run now is cleared, and opens the task', async () => {
     const created = { task: { ...summary('k8', 'Later'), body: '', runs: [] }, run: null };
     const { calls, router, user } = renderTasks({
-      'GET /api/tasks?status=open': page([summary('k1', 'Add a README')]),
+      'GET /api/tasks?status=open&limit=100': page([summary('k1', 'Add a README')]),
       'POST /api/tasks': answer(201, created),
       'GET /api/tasks/k8': failure(404, 'not_found', 'Task not found'),
     });
@@ -280,7 +441,7 @@ describe('New task', () => {
   it("starts in the project's main repository, offers its others, and keeps what was typed", async () => {
     const checkout = projectOf('p2', 'Checkout', agents, ['https://github.com/acme/checkout']);
     const { user } = renderTasks({
-      'GET /api/tasks?status=open': page([summary('k1', 'Add a README')]),
+      'GET /api/tasks?status=open&limit=100': page([summary('k1', 'Add a README')]),
       'GET /api/projects': { projects: [payments, checkout] },
       'GET /api/projects/p2': checkout,
     });
@@ -313,7 +474,7 @@ describe('New task', () => {
   it("offers only the project's agents, and says how to put one on it", async () => {
     const checkout = projectOf('p2', 'Checkout', []);
     const { user } = renderTasks({
-      'GET /api/tasks?status=open': page([]),
+      'GET /api/tasks?status=open&limit=100': page([]),
       'GET /api/projects': { projects: [payments, checkout] },
       'GET /api/projects/p2': checkout,
     });
@@ -329,7 +490,7 @@ describe('New task', () => {
 
   it('sends the person to make a project first when there is none', async () => {
     const { user } = renderTasks({
-      'GET /api/tasks?status=open': page([]),
+      'GET /api/tasks?status=open&limit=100': page([]),
       'GET /api/projects': { projects: [] },
     });
     await user.click(await screen.findByRole('button', { name: 'New task' }));
@@ -357,7 +518,7 @@ describe('New task', () => {
     });
     const created = { task: { ...summary('k7', 'Ship refunds'), body: '', runs: [] }, run: null };
     const { calls, user } = renderTasks({
-      'GET /api/tasks?status=open': page([]),
+      'GET /api/tasks?status=open&limit=100': page([]),
       'GET /api/teams': { teams: [delivery] },
       'GET /api/projects': { projects: [teamed] },
       'GET /api/projects/p1': teamed,
@@ -390,7 +551,7 @@ describe('New task', () => {
 
   it('asks for a title and a repository the computer can use before it sends anything', async () => {
     const { calls, user } = renderTasks({
-      'GET /api/tasks?status=open': page([]),
+      'GET /api/tasks?status=open&limit=100': page([]),
       'POST /api/tasks': failure(409, 'agent_archived', 'This agent is archived.'),
     });
     const { dialog, agent } = await openNewTask(user);
@@ -436,7 +597,7 @@ describe('New task', () => {
   it('says when the agents could not be loaded, and tries again', async () => {
     let fail = true;
     const { user } = renderTasks({
-      'GET /api/tasks?status=open': page([]),
+      'GET /api/tasks?status=open&limit=100': page([]),
       'GET /api/agents': () =>
         fail
           ? { status: 500, json: { error: { code: 'internal', message: 'Internal error' } } }
@@ -453,7 +614,7 @@ describe('New task', () => {
   it('sends the person to make an agent first when they have none', async () => {
     const { user } = renderTasks({
       'GET /api/agents': { agents: [] },
-      'GET /api/tasks?status=open': page([]),
+      'GET /api/tasks?status=open&limit=100': page([]),
     });
     await user.click(await screen.findByRole('button', { name: 'New task' }));
     const dialog = screen.getByRole('dialog', { name: 'New task' });

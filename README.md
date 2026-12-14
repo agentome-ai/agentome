@@ -78,14 +78,14 @@ company owns.
 
 ### How it compares
 
-|                                    | Claude Code / Codex on a laptop | Agentome                                    |
-| ---------------------------------- | ------------------------------- | ------------------------------------------- |
-| Where the agent's setup lives      | One person's machine            | Your server, shared and versioned           |
-| Integration tokens                 | In the agent's environment      | On the server; agents get a one-run token   |
-| Risky actions                      | Up to whoever is watching       | Allow / ask / deny per tool, with approvals |
-| Several agents on one task         | Manual                          | Teams: a lead splits the work               |
-| Record and cost of each run        | Local logs                      | Every run, with its plan, transcript, cost  |
-| When the person leaves             | The agent leaves too            | Handed to someone else with its tasks       |
+|                               | Claude Code / Codex on a laptop | Agentome                                    |
+| ----------------------------- | ------------------------------- | ------------------------------------------- |
+| Where the agent's setup lives | One person's machine            | Your server, shared and versioned           |
+| Integration tokens            | In the agent's environment      | On the server; agents get a one-run token   |
+| Risky actions                 | Up to whoever is watching       | Allow / ask / deny per tool, with approvals |
+| Several agents on one task    | Manual                          | Teams: a lead splits the work               |
+| Record and cost of each run   | Local logs                      | Every run, with its plan, transcript, cost  |
+| When the person leaves        | The agent leaves too            | Handed to someone else with its tasks       |
 
 Unlike hosted agent platforms, the whole of Agentome runs in your network. Only the traffic to
 the model leaves it, and the server never reports home.
@@ -220,8 +220,10 @@ need, and it is checked offline.
 | Agent quality                                   |         | yes                 |
 | Sign-in with Keycloak                           |         | yes                 |
 
-For a key or a 30-day trial key, write to [hello@agentome.ai](mailto:hello@agentome.ai) with the
-installation ID from Admin → License.
+To try Enterprise for 30 days, leave **Email me a 30-day trial key** ticked at the setup, or
+select **Email me a trial key** in Admin → License: the key comes by email, with a button that puts
+it in. To buy a key, write to [hello@agentome.ai](mailto:hello@agentome.ai) with the installation ID
+from Admin → License.
 
 ## FAQ
 

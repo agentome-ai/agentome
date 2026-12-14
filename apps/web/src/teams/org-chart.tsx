@@ -25,7 +25,8 @@ export function OrgChart(props: { teams: TeamSummary[]; onChanged: () => Promise
   const { agents } = useAgents();
   const [dragged, setDragged] = useState<Dragged>();
   const [over, setOver] = useState<string>();
-  const [folded, setFolded] = useState<Set<string>>(new Set());
+  // Folded on arrival: the leads read as a list of teams, each opened when it is wanted.
+  const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
   const [moving, setMoving] = useState<ChartNode>();
 
   const roots = chartOf(props.teams);
@@ -95,12 +96,12 @@ export function OrgChart(props: { teams: TeamSummary[]; onChanged: () => Promise
 
   function row(node: ChartNode) {
     const editable = mine.has(node.agent.id);
-    const isFolded = folded.has(node.key);
+    const isFolded = !unfolded.has(node.key);
     const toggle = () =>
-      setFolded((was) => {
+      setUnfolded((was) => {
         const next = new Set(was);
-        if (isFolded) next.delete(node.key);
-        else next.add(node.key);
+        if (isFolded) next.add(node.key);
+        else next.delete(node.key);
         return next;
       });
     return (
@@ -146,7 +147,8 @@ export function OrgChart(props: { teams: TeamSummary[]; onChanged: () => Promise
               {node.agent.roleTitle}
             </span>
           )}
-          {node.team && (
+          {/* Only a top team is named: one a member leads is its people under it, not a team. */}
+          {node.team && !node.within && (
             <Link
               to={`/teams/${node.team.id}`}
               className="ml-1 inline-flex shrink-0 items-center gap-1.5 text-small text-ink-2 hover:text-ink"
@@ -155,6 +157,9 @@ export function OrgChart(props: { teams: TeamSummary[]; onChanged: () => Promise
               {node.team.name}
               {isFolded && `, ${node.children.length}`}
             </Link>
+          )}
+          {node.team && node.within && isFolded && (
+            <span className="ml-1 shrink-0 text-small text-ink-3">{node.children.length}</span>
           )}
           {editable && (
             <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-lg:opacity-100">
@@ -195,7 +200,11 @@ export function OrgChart(props: { teams: TeamSummary[]; onChanged: () => Promise
                     <>
                       <M.DropdownMenuSeparator />
                       <M.DropdownMenuItem variant="danger" onSelect={() => void remove(node)}>
-                        Remove from {node.within.name}
+                        {props.teams.some((team) =>
+                          team.members.some((member) => member.id === node.within?.lead.id),
+                        )
+                          ? `Take out from under ${node.within.lead.name}`
+                          : `Remove from ${node.within.name}`}
                       </M.DropdownMenuItem>
                     </>
                   )}

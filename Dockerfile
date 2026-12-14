@@ -106,7 +106,9 @@ ENV AGENTOME_WORKER_SERVER=1 \
     AGENTOME_WORKER_HOME=/seat \
     HOME=/home/node
 # The volume takes the folder's owner when it is first mounted: the worker's.
-RUN mkdir /seat && chown node:node /seat
+# /agent: where a run's containers mount their agent's volume. Docker gives a new volume
+# this folder's owner the first time it is mounted, so the node user writes it.
+RUN mkdir /seat /agent && chown node:node /seat /agent && chmod 0700 /agent
 LABEL org.opencontainers.image.source=https://github.com/agentome-ai/agentome
 USER node
 ENTRYPOINT ["agentome-seat"]

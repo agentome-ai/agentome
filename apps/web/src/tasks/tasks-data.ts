@@ -56,6 +56,13 @@ export type TaskComment = {
   runId: string | null;
   createdAt: string;
   author: { kind: 'person' | 'agent'; id: string; name: string };
+  /** In a team's thread: the agent it is written to. */
+  to: { id: string; name: string } | null;
+  /**
+   * A person's comment made while a run went: waiting until the run's agents read it, then
+   * delivered. Null for every other comment.
+   */
+  delivery: 'waiting' | 'delivered' | null;
 };
 
 /** An agent's question to the person in one of the task's runs, and what became of it. */

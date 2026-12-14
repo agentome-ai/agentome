@@ -42,7 +42,7 @@ import {
   placesKey,
   egressProxyKey,
 } from '../src/places/keys.js';
-import { VENDOR_HOSTS } from '../src/places/egress.js';
+import { DEVELOPMENT_HOSTS, VENDOR_HOSTS } from '../src/places/egress.js';
 import { servicesHash } from '../src/projects/environment.js';
 import { licenseEnterprise, secondStepForAdmins, setupCodeIn } from './app.js';
 
@@ -307,6 +307,30 @@ describe('server seats', () => {
     expect(onLaptop.workspace.profile.settings.allowedTools).toContain('Bash');
   });
 
+  it('take one run of an agent at a time, since its runs share its volume', async () => {
+    await db
+      .update(runs)
+      .set({ status: 'cancelled', endedAt: new Date() })
+      .where(eq(runs.status, 'queued'));
+    const first = (await pair(adminCookie, 'api-server')).json<{ token: string }>();
+    const second = (await pair(adminCookie, 'api-server')).json<{ token: string }>();
+    const { agent, run } = await agentWithRun(memberId, {
+      runsOn: 'server',
+      modelConnectionId: connectionId,
+      modelPref: 'anthropic/claude-sonnet-4.5',
+    });
+    const [task] = await db
+      .insert(tasks)
+      .values({ agentId: agent.id, title: 'And another', source: 'manual', createdBy: memberId })
+      .returning();
+    const next = await enqueueRun(db, task?.id ?? '', memberId);
+    expect(LaunchPackage.parse((await claim(first.token)).json()).run.id).toBe(run.id);
+    // The second waits for the first, on any seat.
+    expect((await claim(second.token)).statusCode).toBe(204);
+    await db.update(runs).set({ status: 'done', endedAt: new Date() }).where(eq(runs.id, run.id));
+    expect(LaunchPackage.parse((await claim(second.token)).json()).run.id).toBe(next.id);
+  });
+
   it('let an owner set an agent to the server with a Claude model; the shell is an admin’s', async () => {
     const { agent } = await agentWithRun(memberId);
     const patch = (cookie: string, payload: object) =>
@@ -338,19 +362,26 @@ describe('server seats', () => {
     const back = await patch(memberCookie, { runsOn: 'server', modelConnectionId: connectionId });
     expect(back.json().serverShell).toBe(false);
 
-    // Every person sees the connections' names and models, never an address or a key.
+    // Every person sees the connections' names, kinds and models, never an address or a key.
     const models = await app.inject({ url: '/api/models', headers: { cookie: memberCookie } });
     expect(models.json()).toEqual({
       connections: [
         {
           id: connectionId,
           name: 'OpenRouter',
+          kind: 'gateway',
           models: [
-            { id: 'anthropic/claude-sonnet-4.5', engine: 'claude-code' },
-            { id: 'openai/gpt-5', engine: 'codex' },
+            // A gateway's models run on either engine.
+            {
+              id: 'anthropic/claude-sonnet-4.5',
+              engine: 'claude-code',
+              engines: ['claude-code', 'codex'],
+            },
+            { id: 'openai/gpt-5', engine: 'codex', engines: ['claude-code', 'codex'] },
           ],
         },
       ],
+      serverSeat: expect.any(Boolean),
     });
   });
 });
@@ -425,7 +456,9 @@ describe('the model relay', () => {
       const answer = await claim(seat.token);
       if (answer.statusCode !== 200) break;
       const launch = LaunchPackage.parse(answer.json());
-      if (launch.run.id === run.id) return { token: launch.run.token, runId: run.id };
+      if (launch.run.id === run.id) {
+        return { token: launch.run.token, runId: run.id, seatToken: seat.token };
+      }
     }
     throw new Error('the seat never took the run');
   }
@@ -489,7 +522,7 @@ describe('the model relay', () => {
   });
 
   it("counts what the provider says each call used, and prices the run by it, not by its seat's word", async () => {
-    const { token, runId } = await serverRun('gateway');
+    const { token, runId, seatToken } = await serverRun('gateway');
     const call = () =>
       relayApp.inject({
         method: 'POST',
@@ -515,13 +548,16 @@ describe('the model relay', () => {
       });
     });
     // The seat says it used nothing: the relay's count is what the run costs.
-    const finished = await relayApp.inject({
-      method: 'POST',
-      url: `/api/runs/${runId}/finish`,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      payload: { status: 'done', artifacts: [], usage: [] },
-    });
-    expect(finished.statusCode).toBe(200);
+    const finish = (by: string) =>
+      relayApp.inject({
+        method: 'POST',
+        url: `/api/runs/${runId}/finish`,
+        headers: { authorization: `Bearer ${by}`, 'content-type': 'application/json' },
+        payload: { status: 'done', artifacts: [], usage: [] },
+      });
+    // The run's token is the agent's, the model's key: it ends no run on a server seat.
+    expect((await finish(token)).statusCode).toBe(401);
+    expect((await finish(seatToken)).statusCode).toBe(200);
     const costs = await db
       .select({ model: costEvents.model, tokensIn: costEvents.tokensIn, source: costEvents.source })
       .from(costEvents)
@@ -598,6 +634,42 @@ describe('the model relay', () => {
     expect(refused.statusCode).toBe(402);
     expect(refused.json<{ error: { message: string } }>().error.message).toContain('this month');
     expect(heard).toEqual([]);
+  });
+
+  it("takes a server run's transcript and heartbeat from its seat, not from the agent's token", async () => {
+    const { token, runId, seatToken } = await serverRun('gateway');
+    const report = (action: 'events' | 'heartbeat', by: string) =>
+      relayApp.inject({
+        method: 'POST',
+        url: `/api/runs/${runId}/${action}`,
+        headers: {
+          authorization: `Bearer ${by}`,
+          ...(action === 'events' && { 'content-type': 'application/json' }),
+        },
+        payload:
+          action === 'events'
+            ? [
+                {
+                  seq: 0,
+                  type: 'status',
+                  at: new Date().toISOString(),
+                  payload: { status: 'running' },
+                },
+              ]
+            : undefined,
+      });
+    const byToken = await report('events', token);
+    expect(byToken.statusCode).toBe(401);
+    expect((await report('heartbeat', token)).statusCode).toBe(401);
+    // The run goes on: the answer says who reports it, not that it has ended.
+    const said = byToken.json<{ error: { message: string } }>().error.message;
+    expect(said).toContain('its seat');
+    expect(said).not.toContain('ended');
+    expect((await report('heartbeat', seatToken)).statusCode).toBe(200);
+    expect((await report('events', seatToken)).statusCode).toBe(200);
+    // Another server seat's token opens no run of this seat's.
+    const other = (await pair(adminCookie, 'api-server')).json<{ token: string }>();
+    expect((await report('heartbeat', other.token)).statusCode).toBe(401);
   });
 
   it('counts a call whose caller hung up, and prices it once the server closes the run', async () => {
@@ -765,7 +837,11 @@ describe("a person's place, made from Computers", () => {
   const startedRuns: {
     id: string;
     runId: string;
-    run: { folder?: string; shape?: { services: { name: string }[] } };
+    run: {
+      folder?: string;
+      agent?: { id: string; folder: string };
+      shape?: { services: { name: string }[] };
+    };
   }[] = [];
   const orders: string[] = [];
   let lastCode = '';
@@ -815,6 +891,13 @@ describe("a person's place, made from Computers", () => {
     },
     endRun: async (id, runId) => {
       orders.push(`end run ${runId} of ${id}`);
+    },
+    startFolder: async (id, runId, agent) => {
+      orders.push(`folder of run ${runId} of ${id} with agent ${agent}`);
+      return { host: '10.0.0.4', port: 7420, key: 'f'.repeat(43) };
+    },
+    endFolder: async (id, runId) => {
+      orders.push(`end folder of run ${runId} of ${id}`);
     },
     // A shell that says back what it is sent, counted while it is open as the launcher does.
     terminal: async (id) => {
@@ -1368,6 +1451,43 @@ describe("a person's place, made from Computers", () => {
       run: { folder: `folders/${agent.id}/0123456789abcdef` },
     });
 
+    // An agent's own volume: the worker names the repository's folder, the server the
+    // agent, by the run.
+    const inVolume = (payload: object) =>
+      placesApp.inject({
+        method: 'PUT',
+        url: `/api/runs/${run.id}/container`,
+        headers: byPlace,
+        payload,
+      });
+    expect((await inVolume({ agentFolder: '../../seat' })).statusCode).toBe(400);
+    expect((await inVolume({ agentFolder: '0123456789abcdef' })).statusCode).toBe(200);
+    expect(startedRuns.at(-1)?.run.agent).toEqual({ id: agent.id, folder: '0123456789abcdef' });
+    const step = (method: 'PUT' | 'DELETE', headers: Record<string, string>) =>
+      placesApp.inject({
+        method,
+        url: `/api/runs/${run.id}/folder-step`,
+        headers: method === 'PUT' ? headers : { authorization: headers.authorization ?? '' },
+        ...(method === 'PUT' && { payload: {} }),
+      });
+    expect((await step('PUT', byRun)).statusCode).toBe(401);
+    // The agent is the run's, whatever the body says.
+    const named = await placesApp.inject({
+      method: 'PUT',
+      url: `/api/runs/${run.id}/folder-step`,
+      headers: byPlace,
+      payload: { agent: randomUUID() },
+    });
+    expect(named.statusCode).toBe(400);
+    const folder = await step('PUT', byPlace);
+    expect(folder.statusCode).toBe(200);
+    expect(folder.json()).toEqual({
+      sandbox: { host: '10.0.0.4', port: 7420, key: 'f'.repeat(43) },
+    });
+    expect(orders.at(-1)).toBe(`folder of run ${run.id} of ${adminId} with agent ${agent.id}`);
+    expect((await step('DELETE', byPlace)).statusCode).toBe(204);
+    expect(orders.at(-1)).toBe(`end folder of run ${run.id} of ${adminId}`);
+
     // The transcript and the end are the place's to report: the run's token, which the agent
     // holds in its container, writes neither.
     const event = {
@@ -1694,6 +1814,56 @@ describe("the places' egress", () => {
       headers: { cookie: memberCookie },
     });
     expect(asMember.statusCode).toBe(403);
+    // The project's network mode adds to its hosts: an admin's, in the browser, as they are.
+    const mode = (cookie: string, networkMode: string) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/projects/${project.id}`,
+        headers: { cookie },
+        payload: { networkMode },
+      });
+    expect((await mode(memberCookie, 'open')).statusCode).toBe(403);
+    expect((await mode(adminCookie, 'everything')).statusCode).toBe(400);
+    const development = await mode(adminCookie, 'development');
+    expect(development.json<{ networkMode: string }>().networkMode).toBe('development');
+    const listed = set.json<{ allowedHosts: string[] }>().allowedHosts;
+    expect((await hostsFor({ kind: 'run', token })).json<{ hosts: string[] }>().hosts).toEqual([
+      'agentome.example.com:443',
+      ...listed,
+      ...DEVELOPMENT_HOSTS,
+    ]);
+    expect(
+      (await hostsFor({ kind: 'docker', id: run.id, token: pulls })).json<{ hosts: string[] }>()
+        .hosts,
+    ).toEqual([...listed, ...DEVELOPMENT_HOSTS]);
+    // npm is open now: no longer a refusal to allow.
+    const refusedNow = await app.inject({
+      method: 'GET',
+      url: `/api/projects/${project.id}/refused-hosts`,
+      headers: { cookie: adminCookie },
+    });
+    expect(refusedNow.json<{ hosts: unknown[] }>().hosts).toEqual([]);
+    await mode(adminCookie, 'open');
+    expect((await hostsFor({ kind: 'run', token })).json<{ hosts: string[] }>().hosts).toEqual([
+      'agentome.example.com:443',
+      ...listed,
+      '*',
+    ]);
+    // A host refused for its address stays to allow by its exact name: the mode let it out, its
+    // address, the company's, needs the list.
+    await db.insert(logEntries).values({
+      ...refusal('wiki.corp.example', 1),
+      context: { host: 'wiki.corp.example', port: 443, count: 1, reason: 'address' },
+    });
+    const byAddress = await app.inject({
+      method: 'GET',
+      url: `/api/projects/${project.id}/refused-hosts`,
+      headers: { cookie: adminCookie },
+    });
+    expect(byAddress.json<{ hosts: unknown[] }>().hosts).toEqual([
+      expect.objectContaining({ host: 'wiki.corp.example' }),
+    ]);
+    await mode(adminCookie, 'closed');
     // A stopped run opens nothing.
     await db.update(runs).set({ cancelRequestedAt: new Date() }).where(eq(runs.id, run.id));
     expect((await hostsFor({ kind: 'run', token })).statusCode).toBe(401);

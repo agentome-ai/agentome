@@ -58,6 +58,20 @@ const Repository = z
   .transform((value) => value || null)
   .nullable();
 
+/**
+ * A comment in a task's thread, a person's or an agent's, with the run it wrote it in. An agent's
+ * in a team may be to one agent; a person's made while a run went says whether the agents read it.
+ */
+const TaskComment = z.object({
+  id: z.uuid(),
+  body: z.string(),
+  runId: z.uuid().nullable(),
+  createdAt: Iso,
+  author: z.object({ kind: z.enum(['person', 'agent']), id: z.uuid(), name: z.string() }),
+  to: Ref.nullable(),
+  delivery: z.enum(['waiting', 'delivered']).nullable(),
+});
+
 const TaskSummary = z.object({
   id: z.uuid(),
   title: z.string(),
@@ -117,15 +131,7 @@ const TaskView = TaskSummary.extend({
     ChangeRequestStatus.extend({ url: z.string(), runId: z.string(), createdAt: Iso }),
   ),
   // The thread, oldest first: a person's or an agent's, with the run it wrote it in.
-  comments: z.array(
-    z.object({
-      id: z.uuid(),
-      body: z.string(),
-      runId: z.uuid().nullable(),
-      createdAt: Iso,
-      author: z.object({ kind: z.enum(['person', 'agent']), id: z.uuid(), name: z.string() }),
-    }),
-  ),
+  comments: z.array(TaskComment),
   // The agents' questions to the person in the task's runs, oldest first.
   questions: z.array(
     z.object({
@@ -295,10 +301,12 @@ export const taskRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
     {
       schema: {
         summary:
-          "Comments on a task, in markdown; with run true, also queues a run, which reads the comment (refused while one is going). The task's agent reads the thread in its next run",
+          "Comments on a task, in markdown; with run true, also queues a run, which reads the comment. While a run is queued or going the comment waits instead (waiting true): that run's agents read it with thread_read, or the next run starts with it",
         params: IdParams,
         body: z.object({ body: CommentBody, run: z.boolean().default(false) }),
-        response: { 201: z.object({ id: z.uuid(), run: QueuedRun.nullable() }) },
+        response: {
+          201: z.object({ id: z.uuid(), run: QueuedRun.nullable(), waiting: z.boolean() }),
+        },
       },
     },
     async (request, reply) =>

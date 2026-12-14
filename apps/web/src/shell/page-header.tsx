@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { ChevronLeft } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -157,7 +158,7 @@ export function PageHeader({
           </div>
           {crumbs.length > 0 && (
             <nav
-              aria-label="Breadcrumb"
+              aria-label={t('shell.breadcrumb')}
               className="flex min-w-0 items-center gap-2 text-ui max-md:hidden"
             >
               {crumbs.map((crumb) => (

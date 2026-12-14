@@ -38,6 +38,10 @@ const Connection = z.object({
   lastTestedAt: Iso.nullable(),
   syncedAt: Iso.nullable(),
   syncError: z.string().nullable(),
+  // OAuth to Jira: the person who signs in, the owner of the agent the issues go to.
+  signIn: z
+    .object({ user: z.object({ id: z.uuid(), name: z.string() }), signedIn: z.boolean() })
+    .nullable(),
   createdAt: Iso,
 });
 

@@ -138,7 +138,7 @@ export function RunPlan(props: {
   const now = doing(props.events, steps);
   const news = now !== steps.find((one) => one.status === 'in_progress')?.active;
   return (
-    <section aria-labelledby="plan" className="mb-8 grid max-w-205 grid-cols-[minmax(0,1fr)] gap-2">
+    <section aria-labelledby="plan" className="mb-8 grid grid-cols-[minmax(0,1fr)] gap-2">
       {steps.length > 0 && (
         <>
           <div className="flex items-baseline gap-3">

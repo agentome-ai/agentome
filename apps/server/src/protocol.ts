@@ -1,5 +1,11 @@
 import { engineEnum } from '@agentome/db';
-import { ArtifactKind, ModelConnectionKind, RunStatus, SeatKind } from '@agentome/shared';
+import {
+  ArtifactKind,
+  CODING_PLANS,
+  ModelConnectionKind,
+  RunStatus,
+  SeatKind,
+} from '@agentome/shared';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
@@ -7,6 +13,8 @@ import { z } from 'zod';
 // it shares no code with the server.
 
 const Engine = z.enum(engineEnum.enumValues);
+/** What names a plan at a claim: an engine's CLI, or a coding plan signed in in a place. */
+const PlanHolder = z.enum([...engineEnum.enumValues, ...CODING_PLANS.map((plan) => plan.id)]);
 // Token counts and seq numbers land in integer columns.
 const Count = z.int().min(0).max(2_147_483_647);
 export const Name = z.string().trim().min(1).max(100);
@@ -52,6 +60,25 @@ export const ClaimQuery = z.object({
    * the runs wait in the queue instead of failing one after another.
    */
   signedOut: engineList(0),
+  /**
+   * The plan each signed-in engine names, `claude-code:max,codex:chatgpt`, and the coding plans
+   * signed in in a place, `glm:key`, for its owner's page.
+   * Absent from a worker older than that, or one whose engines name none.
+   */
+  plans: z
+    .string()
+    .max(200)
+    .transform((list) =>
+      list
+        .split(',')
+        .filter((pair) => pair !== '')
+        .map((pair) => pair.split(':')),
+    )
+    .pipe(z.array(z.tuple([PlanHolder, z.string().regex(/^[a-z0-9_-]{1,32}$/)])).max(12))
+    .transform(
+      (pairs) => Object.fromEntries(pairs) as Partial<Record<z.infer<typeof PlanHolder>, string>>,
+    )
+    .optional(),
   /**
    * Which build the worker is: the SHA-256 of its file, as `/connect` names the bundle.
    * Absent from a worker older than that.

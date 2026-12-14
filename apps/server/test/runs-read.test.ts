@@ -11,6 +11,7 @@ import {
   migrate,
   runEvents,
   runs,
+  seats,
   sessions,
   sql,
   tasks,
@@ -387,6 +388,30 @@ describe('GET /api/runs/:id', () => {
     const admin = await get(`/api/runs/${run.id}?all=true`, adminCookie);
     expect(admin.json()).toMatchObject({ id: run.id, status: 'queued', cost: { rows: [] } });
     expect((await get(`/api/runs/${run.id}?all=true`, stranger.cookie)).statusCode).toBe(403);
+  });
+});
+
+describe('a queued run of an agent that works by itself', () => {
+  it('says it waits for the server seat while none is taking runs', async () => {
+    const owner = await person();
+    const { agent, task } = await agentWithTask(owner.id);
+    const run = await enqueueRun(db, task.id, owner.id);
+    const waits = async () =>
+      (await get(`/api/runs/${run.id}`, owner.cookie)).json<{ waitsFor: string | null }>().waitsFor;
+    // With its owner, it waits for them: nothing the server can tell.
+    expect(await waits()).toBeNull();
+    await db.update(agents).set({ runsOn: 'server' }).where(eq(agents.id, agent.id));
+    expect(await waits()).toBe('server-seat');
+    // A server seat asked a moment ago: it is there, the run waits its turn.
+    await db.insert(seats).values({
+      ownerUserId: owner.id,
+      name: 'Server seat',
+      kind: 'api-server',
+      engines: ['claude-code'],
+      tokenHash: `test-${run.id}`,
+      lastSeenAt: new Date(),
+    });
+    expect(await waits()).toBeNull();
   });
 });
 

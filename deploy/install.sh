@@ -17,7 +17,7 @@
 set -eu
 
 # The release this script installs; the release commit sets it with compose.yaml's.
-RELEASE=0.4.9
+RELEASE=0.5.0
 
 usage() {
   cat <<'EOF'

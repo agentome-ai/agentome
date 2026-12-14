@@ -1,5 +1,5 @@
 import { tagLog } from '../logs/context.js';
-import { and, type Db, eq, seats } from '@agentome/db';
+import { and, type Db, eq, inArray, seats } from '@agentome/db';
 import { RunStatus } from '@agentome/shared';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -38,6 +38,8 @@ import {
   recordEvents,
   type RunReporter,
   runSkills,
+  SEAT_REPORTED,
+  reportedBySeat,
 } from './service.js';
 import { skillFilesOf } from '../library/skills.js';
 import type { Jobs } from '../jobs.js';
@@ -50,6 +52,15 @@ const EVENTS_BODY_LIMIT = 8 * 1024 * 1024;
 
 const ended = () =>
   new AppError('unauthorized', 'This run token is not valid any more: the run has ended.');
+
+/** Why the reporter's token opens nothing here: the run has ended, or its seat reports it. */
+const refused = async (db: Db, runId: string, by: RunReporter) =>
+  (await reportedBySeat(db, runId, by))
+    ? new AppError(
+        'unauthorized',
+        "This run is reported by its seat: the run's token opens the gateway, the model's relay and the way out only.",
+      )
+    : ended();
 
 export const runRoutes: FastifyPluginAsyncZod<{
   db: Db;
@@ -71,7 +82,7 @@ export const runRoutes: FastifyPluginAsyncZod<{
     async (request) => {
       const by = await requireRun(db, request);
       const result = await recordEvents(db, request.params.id, by, request.body);
-      if (!result) throw ended();
+      if (!result) throw await refused(db, request.params.id, by);
       // Only once the run's token opened it: a wrong token files nothing under the run.
       tagLog({ runId: request.params.id });
       return result;
@@ -92,7 +103,7 @@ export const runRoutes: FastifyPluginAsyncZod<{
     async (request) => {
       const by = await requireRun(db, request);
       const allowed = await runSkills(db, request.params.id, by);
-      if (!allowed) throw ended();
+      if (!allowed) throw await refused(db, request.params.id, by);
       tagLog({ runId: request.params.id });
       // Not found either way: a run learns nothing of a skill it was not given.
       if (!allowed.has(request.params.skillId))
@@ -114,8 +125,9 @@ export const runRoutes: FastifyPluginAsyncZod<{
       },
     },
     async (request) => {
-      const result = await heartbeat(db, request.params.id, await requireRun(db, request));
-      if (!result) throw ended();
+      const by = await requireRun(db, request);
+      const result = await heartbeat(db, request.params.id, by);
+      if (!result) throw await refused(db, request.params.id, by);
       tagLog({ runId: request.params.id });
       return result;
     },
@@ -134,7 +146,7 @@ export const runRoutes: FastifyPluginAsyncZod<{
     async (request) => {
       const by = await requireRun(db, request);
       const run = await finishRun(db, request.params.id, by, request.body);
-      if (!run) throw ended();
+      if (!run) throw await refused(db, request.params.id, by);
       tagLog({ runId: request.params.id });
       await notifyRunEnded(db, request.params.id)
         .then(async (ids) => [...ids, ...(await notifyBudget(db, request.params.id))])
@@ -261,22 +273,22 @@ export const runRoutes: FastifyPluginAsyncZod<{
  * that acts on the run (service.ts, `live`), so the check and the change cannot drift apart.
  */
 /**
- * Who reports the run: a person's place by its seat's token, anything else by the
- * run's own token.
+ * Who reports the run: a person's place and a server seat by their seat's token, a person's
+ * computer by the run's own token.
  */
 async function requireRun(db: Db, request: FastifyRequest): Promise<RunReporter> {
   const token = bearerToken(request);
   if (!token) throw ended();
   const tokenHash = hashSecret(token);
-  const [place] = await db
+  const [seat] = await db
     .select({ id: seats.id })
     .from(seats)
     .where(
       and(
         eq(seats.tokenHash, tokenHash),
-        eq(seats.kind, 'subscription-server'),
+        inArray(seats.kind, [...SEAT_REPORTED]),
         eq(seats.status, 'active'),
       ),
     );
-  return place ? { seatId: place.id } : { tokenHash };
+  return seat ? { seatId: seat.id } : { tokenHash };
 }

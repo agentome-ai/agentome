@@ -229,6 +229,7 @@ describe('creating an agent', () => {
       ['Code host', 'code_host_get_pipeline_failures', 'allow'],
       ['Code host', 'code_host_reply_to_review', 'ask'],
       ['Task', 'task_comment', 'allow'],
+      ['Task', 'thread_read', 'allow'],
       ['Memory', 'memory_read', 'allow'],
       ['Memory', 'memory_write', 'allow'],
       ['Agent', 'agent_propose_instructions', 'ask'],

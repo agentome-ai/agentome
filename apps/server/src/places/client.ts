@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream';
 import { launcherKey, placesKey } from './keys.js';
 import { AppError } from '../errors.js';
 import type { ServiceSpec } from '../projects/devcontainer.js';
-import { RunAddresses } from './launcher.js';
+import { RunAddresses, RunServerAddress } from './launcher.js';
 import {
   newNonce,
   NONCE_HEADER,
@@ -98,6 +98,7 @@ export function placeLauncher(url: string, secretKey: string, fetchImpl: typeof 
       runId: string,
       run: {
         folder?: string;
+        agent?: { id: string; folder: string };
         shape?: { project: string; hash: string; services: ServiceSpec[] };
         engine?: 'claude-code' | 'codex';
       },
@@ -113,6 +114,21 @@ export function placeLauncher(url: string, secretKey: string, fetchImpl: typeof 
     /** Deletes a run's container, with everything still running in it. */
     endRun: async (id: string, runId: string) =>
       void (await order('DELETE', `/places/${id}/runs/${runId}`)),
+    /** The container of a run's folder steps, with its agent's volume. */
+    startFolder: async (id: string, runId: string, agent: string) => {
+      const said = RunServerAddress.safeParse(
+        await order('PUT', `/places/${id}/runs/${runId}/folder`, { agent }, 5 * 60_000),
+      );
+      if (!said.success) {
+        throw new AppError(
+          'place_unavailable',
+          'The place launcher did not say where the folder is',
+        );
+      }
+      return said.data;
+    },
+    endFolder: async (id: string, runId: string) =>
+      void (await order('DELETE', `/places/${id}/runs/${runId}/folder`)),
     resize: async (id: string, cols: number, rows: number) =>
       void (await order('POST', `/places/${id}/resize`, { cols, rows })),
     /** A terminal in the person's place: the launcher's stream, both ways. */

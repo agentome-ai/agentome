@@ -13,6 +13,8 @@ export type LicensePayload = {
   agents: number | null;
   /** The installation it is made out to; without one the key works anywhere. */
   installation?: string;
+  /** A trial key, signed by agentome.ai's trial pair rather than the owner's. */
+  trial?: boolean;
 };
 
 /** A license key for the payload, signed with the owner's private key: `agentome license sign`. */

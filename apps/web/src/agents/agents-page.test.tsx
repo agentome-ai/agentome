@@ -1,3 +1,4 @@
+import { codingPlanOf } from '@agentome/shared';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, screen, within } from '@testing-library/react';
@@ -235,10 +236,12 @@ describe('Agents', () => {
 });
 
 describe('the model picker', () => {
-  it('offers only models the price table knows', () => {
+  it('offers only models the price table knows, but a coding plan’s, which its plan pays', () => {
     // Tests run in apps/web.
     const file = join(process.cwd(), '../../packages/costs/prices.json');
     const prices = JSON.parse(readFileSync(file, 'utf8')) as { models: Record<string, unknown> };
-    for (const model of models) expect(Object.keys(prices.models)).toContain(model.id);
+    for (const model of models.filter((offered) => !codingPlanOf(offered.id))) {
+      expect(Object.keys(prices.models)).toContain(model.id);
+    }
   });
 });

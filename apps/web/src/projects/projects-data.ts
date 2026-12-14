@@ -42,6 +42,8 @@ export type ProjectAgent = {
   name: string;
   roleTitle: string;
   status: 'active' | 'archived';
+  /** The project's team's lead, or under it: not one assigned by hand or left from a team before. */
+  inTeam: boolean;
 };
 
 /** A connection as a project shows it: where it reaches, and whose account answered. */
@@ -76,6 +78,8 @@ export type ProjectEnvironment = {
   approved: boolean;
 };
 
+export type NetworkMode = 'closed' | 'development' | 'open';
+
 export type ProjectView = ProjectSummary & {
   /** The team that takes the project's tasks, and whether its lead starts at once. */
   team: { id: string; name: string; lead: { id: string; name: string } } | null;
@@ -94,6 +98,8 @@ export type ProjectView = ProjectSummary & {
   repositories: string[];
   /** What its runs in places may reach besides Agentome and the vendor: an admin's list. */
   allowedHosts: string[];
+  /** What its runs reach besides those hosts: nothing, public registries and code hosts, anything public. */
+  networkMode: NetworkMode;
   /** What the main repository's devcontainer asks to run beside an agent in a place. */
   environment: ProjectEnvironment | null;
   agents: ProjectAgent[];
@@ -109,6 +115,8 @@ export type Connection = Omit<ProjectConnection, 'agentName'> & {
   /** Jira's poll: when the last good one started, and why the last one failed. */
   syncedAt: string | null;
   syncError: string | null;
+  /** OAuth to Jira: who signs in, the owner of the agent the issues go to, and whether they have. */
+  signIn?: { user: { id: string; name: string }; signedIn: boolean } | null;
   createdAt: string;
 };
 

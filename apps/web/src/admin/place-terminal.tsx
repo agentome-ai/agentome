@@ -2,6 +2,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useState } from 'react';
+import { t, tn } from '../i18n';
 import { Button } from '../ui/button';
 import * as D from '../ui/dialog';
 
@@ -19,6 +20,35 @@ function themeOf(element: HTMLElement) {
     cursor: token('--ink', '#111113'),
     selectionBackground: token('--bg-selected', '#ececee'),
   };
+}
+
+const PASTE_START = '\x1b[200~';
+const PASTE_END = '\x1b[201~';
+
+/**
+ * A one-line paste without the bracketed-paste marks. Claude Code's sign-in prompt does not take
+ * a bracketed paste (anthropics/claude-code#47745), so the code from the browser never arrived;
+ * a single line is as safe in a shell without the marks, and a longer paste keeps them.
+ */
+export function unbracketed(data: string): string {
+  if (!data.startsWith(PASTE_START) || !data.endsWith(PASTE_END)) return data;
+  const text = data.slice(PASTE_START.length, -PASTE_END.length);
+  return /[\r\n]/.test(text) ? data : text;
+}
+
+/**
+ * Whether a key is the browser's to copy or paste with, not the shell's: Ctrl+V (and Ctrl+Shift+V)
+ * pastes, and Ctrl+C copies while text is selected. xterm.js sends them to the shell as ^V and ^C
+ * otherwise, so a person on Windows, a Mac keyboard on a Windows desktop among them, could not
+ * paste the sign-in code. Cmd on a Mac is the browser's already.
+ */
+export function clipboardKey(
+  event: Pick<KeyboardEvent, 'type' | 'key' | 'ctrlKey' | 'altKey' | 'metaKey'>,
+  selected: boolean,
+): boolean {
+  if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.metaKey) return false;
+  const key = event.key.toLowerCase();
+  return key === 'v' || (key === 'c' && selected);
 }
 
 export function terminalUrl(location: Pick<Location, 'protocol' | 'host'>) {
@@ -43,6 +73,8 @@ export function PlaceTerminal(props: { open: boolean; onClose: () => void }) {
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
+    // False lets the browser have the key: its paste event reaches xterm.js as a paste.
+    terminal.attachCustomKeyEventHandler((event) => !clipboardKey(event, terminal.hasSelection()));
     terminal.open(element);
     fit.fit();
     setStatus('connecting');
@@ -67,7 +99,7 @@ export function PlaceTerminal(props: { open: boolean; onClose: () => void }) {
       setStatus('closed');
     };
     const typed = terminal.onData((data) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+      if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(unbracketed(data)));
     });
     const resized = new ResizeObserver(() => {
       fit.fit();
@@ -85,28 +117,29 @@ export function PlaceTerminal(props: { open: boolean; onClose: () => void }) {
   return (
     <D.Dialog open={props.open} onOpenChange={(open) => !open && props.onClose()}>
       <D.DialogContent size="wide">
-        <D.DialogTitle>Terminal in your place</D.DialogTitle>
+        <D.DialogTitle>{t('admin.seats.terminal')}</D.DialogTitle>
         <D.DialogDescription>
-          Run <code>claude</code> and sign in with your Claude subscription, or{' '}
-          <code>codex login --device-auth</code> for ChatGPT. Your sign-in stays in your place;
-          Agentome does not keep what you type.
+          {tn('admin.seats.terminalText', {
+            claude: <code>claude</code>,
+            codex: <code>codex login --device-auth</code>,
+          })}
         </D.DialogDescription>
         <div
           ref={setHost}
           className="h-[420px] w-full overflow-hidden rounded-md border border-line bg-desk p-2"
-          aria-label="Terminal"
+          aria-label={t('admin.seats.terminalLabel')}
         />
         {/* Escape belongs to the terminal: a button closes the window. */}
         <div className="flex items-center gap-4">
           <p className="min-w-0 flex-1 text-ink-2" aria-live="polite">
             {status === 'connecting'
-              ? 'Waking your place and opening the terminal…'
+              ? t('admin.seats.waking')
               : status === 'closed'
-                ? `${why ? `${why}. ` : ''}The terminal is closed. Open it again for a new one, or close another tab’s: three can be open at once.`
-                : 'Connected.'}
+                ? `${why ? `${why}. ` : ''}${t('admin.seats.closed')}`
+                : t('admin.seats.connected')}
           </p>
           <D.DialogClose asChild>
-            <Button>Close terminal</Button>
+            <Button>{t('admin.seats.closeTerminal')}</Button>
           </D.DialogClose>
         </div>
       </D.DialogContent>

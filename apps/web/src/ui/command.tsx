@@ -13,8 +13,14 @@ function CommandDialog({
   title,
   description,
   children,
+  shouldFilter,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Root> & { title: string; description: string }) {
+}: ComponentProps<typeof DialogPrimitive.Root> & {
+  title: string;
+  description: string;
+  /** False: the page filters the items itself, as the palette's search does. */
+  shouldFilter?: boolean;
+}) {
   // Opened by a shortcut, not by a trigger: give focus back to where it was on close.
   const returnTo = useRef<Element | null>(null);
   return (
@@ -29,7 +35,7 @@ function CommandDialog({
       >
         <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
         <DialogPrimitive.Description className="sr-only">{description}</DialogPrimitive.Description>
-        <Command>{children}</Command>
+        <Command shouldFilter={shouldFilter}>{children}</Command>
       </DialogContent>
     </DialogPrimitive.Root>
   );

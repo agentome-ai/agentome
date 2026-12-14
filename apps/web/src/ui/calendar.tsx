@@ -1,5 +1,7 @@
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { type ComponentProps, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { monthName } from '../api';
+import { t } from '../i18n';
 import { Button } from './button';
 import { cn } from './cn';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
@@ -11,21 +13,9 @@ import { menuItem, triggerVariants } from './select';
 // arrows move by a day and a week, Home and End to the ends of the week, Page Up and Page Down by
 // a month.
 
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
-const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+// Read when drawn: the person's language can change.
+const MONTHS = () => t('common.calendar.months').split(' ');
+const WEEKDAYS = () => t('common.calendar.weekdays').split(' ');
 
 const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 const addDays = (date: Date, days: number) =>
@@ -41,7 +31,7 @@ const sameDay = (a: Date | undefined, b: Date) => a !== undefined && day(a).getT
 const weekday = (date: Date) => (date.getDay() + 6) % 7;
 /** 24 Nov 2026, as dates read everywhere in the product. */
 const short = (date: Date) =>
-  `${date.getDate()} ${MONTHS[date.getMonth()]?.slice(0, 3)} ${date.getFullYear()}`;
+  `${date.getDate()} ${monthName(date.getMonth())} ${date.getFullYear()}`;
 
 export function Calendar(props: {
   value?: Date;
@@ -104,19 +94,19 @@ export function Calendar(props: {
         <Button
           variant="quiet"
           size="icon-sm"
-          aria-label="Previous month"
+          aria-label={t('common.calendar.previous')}
           disabled={!within(lastOfPrevious)}
           onClick={() => turn(-1)}
         >
           <ChevronLeft aria-hidden="true" className="size-4" />
         </Button>
         <span id={label} aria-live="polite" className="font-medium">
-          {MONTHS[focus.getMonth()]} {focus.getFullYear()}
+          {MONTHS()[focus.getMonth()]} {focus.getFullYear()}
         </span>
         <Button
           variant="quiet"
           size="icon-sm"
-          aria-label="Next month"
+          aria-label={t('common.calendar.next')}
           disabled={!within(firstOfNext)}
           onClick={() => turn(1)}
         >
@@ -126,14 +116,14 @@ export function Calendar(props: {
       <table ref={grid} role="grid" aria-labelledby={label} onKeyDown={onKeyDown}>
         <thead>
           <tr>
-            {WEEKDAYS.map((name) => (
+            {WEEKDAYS().map((name, index) => (
               <th
                 key={name}
                 scope="col"
                 abbr={name}
                 className="size-8 text-small font-normal text-ink-3"
               >
-                {name.slice(0, 2)}
+                {t('common.calendar.weekdaysShort').split(' ')[index]}
               </th>
             ))}
           </tr>
@@ -153,7 +143,7 @@ export function Calendar(props: {
                       type="button"
                       tabIndex={+date === +focus ? 0 : -1}
                       disabled={!within(date)}
-                      aria-label={`${WEEKDAYS[weekday(date)]}, ${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`}
+                      aria-label={`${WEEKDAYS()[weekday(date)]}, ${date.getDate()} ${t('common.calendar.monthsOf').split(' ')[date.getMonth()]} ${date.getFullYear()}`}
                       aria-current={+date === +today ? 'date' : undefined}
                       onClick={() => props.onSelect(date)}
                       onFocus={() => setFocus(date)}

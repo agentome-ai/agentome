@@ -5,6 +5,7 @@ import {
   eq,
   installation,
   isNotNull,
+  jiraAuthorizations,
   mcpAuthorizations,
   modelConnections,
   or,
@@ -143,6 +144,26 @@ export async function rotateKey(
           pendingVerifier: s.verifier && reseal(s.verifier),
         })
         .where(eq(mcpAuthorizations.id, s.id));
+    }
+
+    const jiraSignIns = await tx
+      .select({
+        id: jiraAuthorizations.id,
+        tokens: jiraAuthorizations.tokens,
+        verifier: jiraAuthorizations.pendingVerifier,
+      })
+      .from(jiraAuthorizations)
+      .where(
+        or(isNotNull(jiraAuthorizations.tokens), isNotNull(jiraAuthorizations.pendingVerifier)),
+      );
+    for (const s of jiraSignIns) {
+      await tx
+        .update(jiraAuthorizations)
+        .set({
+          tokens: s.tokens && reseal(s.tokens),
+          pendingVerifier: s.verifier && reseal(s.verifier),
+        })
+        .where(eq(jiraAuthorizations.id, s.id));
     }
 
     // better-auth seals the authenticator app's secret and the backup codes with its own key.

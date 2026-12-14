@@ -193,17 +193,40 @@ describe('the setup page', () => {
   it('creates the company and the administrator, then opens the product', async () => {
     const calls = mockApi({
       'GET /api/setup': { completed: false },
-      'POST /api/setup': answer(201, admin),
+      'POST /api/setup': answer(201, { ...admin, installationId: '3f2a-91c0-7be4-55d1' }),
+      'POST https://agentome.ai/api/trial': { ok: true },
     });
     const user = renderAt('/setup');
     await fill(user);
     await user.click(screen.getByRole('button', { name: 'Create the administrator account' }));
     expect(await where()).toBe('/');
-    expect(calls.at(-1)?.body).toEqual({
+    expect(calls.find((call) => call.route === 'POST /api/setup')?.body).toEqual({
       code: '1a2b-3c4d-5e6f-7a8b',
       orgName: 'Acme',
       admin: { name: 'Ann Admin', email: 'ann@acme.com', password: 'correct horse battery' },
     });
+    // The trial key is asked for by default, news only when the box is ticked.
+    expect(calls.find((call) => call.route.endsWith('agentome.ai/api/trial'))?.body).toEqual({
+      email: 'ann@acme.com',
+      company: 'Acme',
+      installation: '3f2a-91c0-7be4-55d1',
+      consent: false,
+      url: window.location.origin,
+    });
+  });
+
+  it('asks for no trial key when its box is cleared', async () => {
+    const calls = mockApi({
+      'GET /api/setup': { completed: false },
+      'POST /api/setup': answer(201, { ...admin, installationId: '3f2a-91c0-7be4-55d1' }),
+    });
+    const user = renderAt('/setup');
+    await fill(user);
+    await user.click(screen.getByLabelText('Email me a 30-day trial key of Enterprise'));
+    expect(screen.queryByLabelText('Email me news about Agentome')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Create the administrator account' }));
+    expect(await where()).toBe('/');
+    expect(calls.some((call) => call.route.includes('agentome.ai'))).toBe(false);
   });
 
   it('checks the password length and the confirmation before sending', async () => {

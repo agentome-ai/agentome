@@ -23,14 +23,22 @@ export { signLicense } from './sign.js';
 // it Enterprise until the key's end and 14 days of grace after. An installation over Free
 // without a key that holds is read-only: viewing and history work, nothing new runs and nothing
 // changes, until a new key or until it is cut back to Free. The key's agent limit is soft: the
-// peak is kept and shown, never enforced.
+// peak is kept and shown, never enforced. A trial key comes from agentome.ai, signed by a pair of
+// its own: a month for one installation, without grace.
 
 /** The owner's public key; the private half never leaves the owner's machine. */
 // A public key, so the release's secret scan is told to pass it.
 const OWNER_KEY = 'MCowBQYDK2VwAyEAO77iJmyvCRlUWW7VjFDt+LAQeNEdUvScVt5k0YUh6rs='; // gitleaks:allow
+/**
+ * The public half of the pair agentome.ai signs trial keys with. Its private half is a secret of
+ * the site's Worker, so it signs nothing but a trial: one installation, at most TRIAL_DAYS.
+ */
+const TRIAL_KEY = 'MCowBQYDK2VwAyEAV93DCHKGzeHXmV8IShWhpElcy4/GJiz72tQHQDzyqWg='; // gitleaks:allow
 
 const DAY_MS = 86_400_000;
 const GRACE_DAYS = 14;
+/** The longest a trial key may run, from its issue: 30 days and a day of clocks apart. */
+const TRIAL_DAYS = 31;
 /** How long the state is read from memory: the guard runs on every write. */
 const CACHE_MS = 60_000;
 /** How far the clock may go before the latest time seen is written down again. */
@@ -47,20 +55,23 @@ const Payload = z.object({
   agents: z.number().int().positive().nullable(),
   // The installation the key is for; a key without one works anywhere.
   installation: z.string().min(1).optional(),
+  trial: z.boolean().optional(),
 });
 
 export const publicKeyOf = (base64Der: string) =>
   createPublicKey({ key: Buffer.from(base64Der, 'base64'), format: 'der', type: 'spki' });
 
 let ownerKey = publicKeyOf(OWNER_KEY);
+let trialKey = publicKeyOf(TRIAL_KEY);
 let installationId = '';
 
 /**
  * The key licenses are checked against. Tests sign with a pair of their own and pass it to
  * buildApp; never the environment, which would be a way around the license for anyone.
  */
-export function useLicenseKey(key: KeyObject): void {
+export function useLicenseKey(key: KeyObject, trial?: KeyObject): void {
   ownerKey = key;
+  if (trial) trialKey = trial;
   forgetLicense();
 }
 
@@ -77,6 +88,9 @@ export function useInstallation(id: string): void {
   forgetLicense();
 }
 
+/** The id keys are made out to here, which a trial key is asked for with. */
+export const currentInstallation = () => installationId;
+
 const invalid = (message: string) => new AppError('invalid_license', message);
 
 /** What a key licenses, or invalid_license saying what is wrong with it. */
@@ -86,19 +100,22 @@ export function readLicense(key: string): LicensePayload {
     throw invalid('This is not an Agentome license key. Paste the whole key you were given.');
   }
   // A signature of the wrong length throws rather than failing: both are a key that is not ours.
-  const signed = (() => {
+  const signedBy = (key: KeyObject) => {
     try {
       return verify(
         null,
         Buffer.from(`${PREFIX}.${body}`),
-        ownerKey,
+        key,
         Buffer.from(signature, 'base64url'),
       );
     } catch {
       return false;
     }
-  })();
-  if (!signed) throw invalid('This license key was not issued for Agentome, or it was changed.');
+  };
+  const byOwner = signedBy(ownerKey);
+  if (!byOwner && !signedBy(trialKey)) {
+    throw invalid('This license key was not issued for Agentome, or it was changed.');
+  }
   let json: unknown;
   try {
     json = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
@@ -108,6 +125,14 @@ export function readLicense(key: string): LicensePayload {
   const parsed = Payload.safeParse(json);
   if (!parsed.success)
     throw invalid('This license key is damaged. Paste the whole key you were given.');
+  // The trial pair lives on a server, not with the owner: what it signs is held to a trial.
+  if (!byOwner) {
+    const { trial, installation, issuedAt, expiresAt } = parsed.data;
+    const days = (Date.parse(expiresAt) - Date.parse(issuedAt)) / DAY_MS;
+    if (!trial || !installation || !(days <= TRIAL_DAYS)) {
+      throw invalid('This license key was not issued for Agentome, or it was changed.');
+    }
+  }
   return parsed.data;
 }
 
@@ -119,6 +144,8 @@ export type OverFree = 'agents' | 'teams' | 'server_agents' | 'budgets';
 export type LicenseState = {
   /** free: no key and within Free; valid, grace: a key; read_only: over Free without one. */
   status: LicenseStatus;
+  /** The key is a trial from agentome.ai, which ends without grace. */
+  trial: boolean;
   /** Enterprise works: a key in its term or its grace. */
   enterprise: boolean;
   installationId: string;
@@ -211,7 +238,7 @@ async function readState(db: Store, clock: number): Promise<LicenseState> {
   // installation, licenses nothing: the installation is Free.
   const license = keyOf(row?.license ?? null);
   const ends = license ? Date.parse(license.expiresAt) : null;
-  const graceEnds = ends === null ? null : ends + GRACE_DAYS * DAY_MS;
+  const graceEnds = ends === null ? null : ends + (license?.trial ? 0 : GRACE_DAYS) * DAY_MS;
   let peak = row?.peak ?? 0;
   if (row && active > peak) {
     peak = active;
@@ -229,11 +256,12 @@ async function readState(db: Store, clock: number): Promise<LicenseState> {
   return {
     status,
     enterprise: status === 'valid' || status === 'grace',
+    trial: license?.trial === true,
     installationId,
     id: license?.id ?? null,
     company: license?.company ?? null,
     expiresAt: ends === null ? null : new Date(ends).toISOString(),
-    graceEndsAt: graceEnds === null ? null : new Date(graceEnds).toISOString(),
+    graceEndsAt: graceEnds === null || license?.trial ? null : new Date(graceEnds).toISOString(),
     agents: { limit: license?.agents ?? null, active, peak },
     over,
   };

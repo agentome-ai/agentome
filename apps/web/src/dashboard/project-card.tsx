@@ -30,7 +30,7 @@ export function StatePill({ status }: { status: RunStatus | 'idle' }) {
       )}
     >
       {status !== 'idle' && <StatusMarker status={status} className="size-3" />}
-      {status === 'idle' ? 'Idle' : statusLabel[status]}
+      {status === 'idle' ? 'Idle' : statusLabel(status)}
     </span>
   );
 }
@@ -192,7 +192,7 @@ export function ProjectCard(props: {
             <Link to={`/runs/${last.id}`} className="hover:text-ink hover:underline">
               {last.task.title}
             </Link>
-            , {statusLabel[last.status].toLowerCase()} {timeAgo(last.at)}
+            , {statusLabel(last.status).toLowerCase()} {timeAgo(last.at)}
           </p>
         ) : (
           <p className="text-ink-3">No runs yet</p>

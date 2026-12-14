@@ -13,7 +13,7 @@ backlog. Its role comes from its instructions, its skills and its tools.
 - [The agent editor](#the-agent-editor)
 - [Instructions](#instructions)
 - [Skills](#skills)
-- [Team](#team)
+- [Teams](#teams)
 - [Tools and policies](#tools-and-policies)
 - [Memory](#memory)
 - [Schedules](#schedules)
@@ -96,8 +96,8 @@ The editor is one page. On a wide screen it has three columns:
 
 - On the left, the list of sections. Click one to jump to it. A section with unsaved edits has a bar
   beside its name.
-- In the middle, the sections themselves: **Identity**, **Instructions**, **Skills**, **Team**,
-  **Tools & policies**, **Memory**, **Schedules**, **Access**, **Budget**, **Engine & model** and
+- In the middle, the sections themselves: **Identity**, **Instructions**, **Skills**, **Teams**,
+  **Tools & policies**, **Memory**, **Schedules**, **Access**, **Budget**, **Model** and
   **Quality**.
 - On the right, the agent sheet: the agent as it stands, updated as you type.
 
@@ -152,10 +152,10 @@ you save.
 
 The sections save in two ways.
 
-- **Identity**, **Instructions**, **Budget** and **Engine & model** are a draft. The page header
+- **Identity**, **Instructions**, **Budget** and **Model** are a draft. The page header
   counts your edits, for example **2 unsaved changes**. Click **Save changes**, or press ⌘S (Ctrl S
   on Windows and Linux) from any field. Click **Discard** to drop the edits.
-- **Skills**, MCP servers, policies, **Memory**, **Schedules** and **Team** save the moment you
+- **Skills**, MCP servers, policies, **Memory**, **Schedules** and **Teams** save the moment you
   change them, and apply to the agent's next run.
 
 If you try to leave the page with unsaved edits, Agentome asks **Leave without saving?**. Click
@@ -225,14 +225,14 @@ Agentome is. When **Skills** has a newer version, the editor shows **Move to ver
 number next to the skill's chip. Click it when you are ready for the agent to use the new text. The
 skill's page lists which of your agents have it, under **Used by**.
 
-## Team
+## Teams
 
-The **Team** section says which team the agent leads and which teams it is a member of, each as a
+The **Teams** section says which team the agent leads and which teams it is a member of, each as a
 link to the team's page. If the agent leads no team, you can click **Create a team it leads**. You
 add members on the team's page. An agent on the Codex engine cannot lead a team. Teams, nested teams
 and how a lead splits a task are in [Teams](teams.md).
 
-![The Team section: Payments backend leads a team with Checkout QA as a member](img/agent-team.jpg)
+![The Teams section: Payments backend leads a team with Checkout QA as a member](img/agent-team.jpg)
 
 ## Tools and policies
 
@@ -408,47 +408,41 @@ month ends. To give it more room for good, raise the limit.
 Project budgets and run limits across agents are in
 [Approvals and control](approvals-and-control.md).
 
-## Engine and model
+## Model
 
-The **Engine & model** section decides what runs the agent, where, and on which model. Save after
-editing.
+The **Model** section decides what pays for the agent's runs, and so where they happen and which
+models it has. Save after editing.
 
-### Engine
+### Runs on
 
-- **Claude Code**: Anthropic's Claude Code. On the owner's computer it runs under the owner's Claude
-  subscription; on the server, on a Claude model of a model connection.
-- **Codex**: OpenAI's Codex. On the owner's computer it runs under the owner's ChatGPT sign-in; on
-  the server, on a GPT or company model of a model connection. A Codex agent leads no team.
-
-Changing the engine clears the model, since each engine has models of its own.
-
-### Where it works
-
-- **With its owner**: the agent runs under its owner's own subscription, while they are at work: in
+- **Claude subscription**: the owner's own Claude plan, in Claude Code, while they are at work: in
   their place on the company's server, or on a computer they connected. No API key is needed. How to
   make a place or connect a computer is in [Where agents run](computers.md).
-- **By itself**: the agent works by itself on the company's server, with a model connection's key.
-  Nobody needs to be at work, and actions still wait for a person where the tool policies say so.
+- **ChatGPT subscription**: the owner's own ChatGPT plan, in Codex, the same way. A Codex agent leads
+  no team.
+- **API key or LiteLLM**: a model connection from Admin → Models: an Anthropic or OpenAI key, or the
+  company's LiteLLM (or another gateway) with any model it serves, Qwen and GLM among them. The agent
+  works by itself on the server seat: nobody needs to be at work, and actions still wait for a person
+  where the tool policies say so. Needs a license key and a model connection; until both are there
+  the option is unavailable, and the line under it says what is missing. An admin adds model
+  connections in Admin → Models (see [Administration](administration.md)) and starts the server seat
+  once (see [Where agents run](computers.md#the-server-seat)).
 
-### On the server
-
-Needs a license key.
-
-**By itself** also needs a model connection. Until both are there, the option is unavailable, and the
-line under it says what is missing. An admin adds model connections in Admin → Models; see
-[Administration](administration.md).
+When the agent runs on its owner's subscription and its owner has a place, **Working folders** is
+here too: the folder per repository it keeps between runs. **Start fresh** deletes them, after
+asking; its next run clones the repository again, and its memory and history stay.
 
 ### Model
 
-On the owner's computer, **Model** offers **Default**, which lets the engine choose, and the
-engine's models, such as Claude Opus 5.5 or Claude Sonnet 5.5 for Claude Code, and GPT-5 Codex or
-GPT-5 for Codex.
+On a subscription, **Model** offers **Default**, which lets the CLI choose within the plan, and the
+plan's models, such as Claude Opus 5.5 or Claude Sonnet 5.5, and GPT-5 Codex or GPT-5.
 
-On the server, first pick a **Model connection**, then a **Model** from that connection. Claude Code
-runs Claude models only; Codex runs the rest.
+On an API key or LiteLLM, first pick a **Model connection**, then a **Model** from it, grouped by
+vendor. Anthropic's API runs in Claude Code and OpenAI's in Codex. A gateway's models run in either:
+**Coding agent** picks the program, **Claude Code** at first; only Claude Code leads a team.
 
-An admin also sees **Allow a shell on the server** for a server agent. With a shell the agent could
-read the connection's key, so turn it on only for an agent that has to run commands, such as tests.
+An admin also sees **Allow a shell on the server** for an agent on an API key. With a shell the agent
+could read the run's token, so turn it on only for an agent that has to run commands, such as tests.
 
 ## Quality
 

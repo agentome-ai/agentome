@@ -131,15 +131,35 @@ of every run, is in both.
 
 Admin → License shows:
 
-- **State**: **Free**, **Active**, in its grace, or read-only;
-- **Valid until** and, after the end, **Grace ends**;
+- **State**: **Free**, **Trial**, **Active**, in its grace, or read-only;
+- **Valid until**, or **Trial ends**, and after a bought key's end, **Grace ends**;
 - **Agents**: how many are active, against the plan;
 - **Installation ID**: the ID a key can be made out to.
 
+### Try Enterprise for 30 days
+
+A trial key unlocks everything in Enterprise on this installation for 30 days. It is free, one per
+company.
+
+1. At the setup, leave **Email me a 30-day trial key of Enterprise** ticked. Or later, in Admin →
+   License, check the **Email** and select **Email me a trial key**.
+2. Open the email from Agentome and select **Activate the trial**. It opens Admin → License here
+   with the key in; sign in if asked. If the link does not open, paste the key from the email in
+   **New license key** and select **Apply key**.
+
+Your browser, not the server, asks agentome.ai for the key, so the server needs no way out to the
+internet; your computer does. Without one, write to hello@agentome.ai with the installation ID.
+
+agentome.ai keeps the email, the company and the installation ID, to give each company one trial.
+It writes to the address about Agentome only if you ticked **Email me news about Agentome**.
+
+The trial has no grace: on its last day Agentome goes back to Free, or turns read-only if it is
+over Free (see [When a key ends](#when-a-key-ends)). A line at the top of every page says when. A
+bought key takes over at once.
+
 ### Add a key
 
-1. Copy the **Installation ID** and send it to hello@agentome.ai to get a key, or a 30-day trial
-   key.
+1. Copy the **Installation ID** and send it to hello@agentome.ai to get a key.
 2. Paste the key in **New license key**.
 3. Select **Apply key**.
 

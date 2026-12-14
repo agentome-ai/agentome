@@ -30,20 +30,47 @@ describe('app shell', () => {
   it('renders the sidebar and the empty state of the page', async () => {
     renderAt('/');
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    for (const name of [
-      'Dashboard',
-      'Approvals',
-      'Agents',
+    // Seven places in the menu; the rest (Agents, Runs, Dashboard, Teams chart) stay in ⌘K.
+    const links = within(nav)
+      .getAllByRole('link')
+      .map((link) => link.textContent);
+    expect(links).toEqual([
+      'Teams',
       'Tasks',
+      'Approvals',
+      'Team chat Beta',
       'Projects',
       'Skills',
-      'MCP servers',
-    ]) {
-      expect(within(nav).getByRole('link', { name })).toBeTruthy();
-    }
+      'Tools',
+    ]);
+    // Team chat's Beta is a badge in the link, and part of its name as it reads (WCAG 2.5.3).
+    const chat = within(nav).getByRole('link', { name: 'Team chat Beta' });
+    expect(within(chat).getByText('Beta').className).toContain('bg-accent-subtle');
     expect(screen.getByRole('link', { name: 'Admin' })).toBeTruthy();
-    expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teams' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'No agents yet' })).toBeTruthy();
+  });
+
+  it('keeps the dashboard at its own address', async () => {
+    renderAt('/dashboard');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
     expect(await screen.findByText('No agent at work, nothing waits for you.')).toBeTruthy();
+  });
+
+  it('counts the approvals that wait on the person next to Approvals', async () => {
+    mockApi({
+      'GET /api/me': admin,
+      ...dashboard,
+      'GET /api/approvals': { approvals: [{ id: 'ap1' }, { id: 'ap2' }] },
+    });
+    renderAt('/help');
+    const nav = await screen.findByRole('navigation', { name: 'Main' });
+    const approvals = within(nav).getByRole('link', { name: /^Approvals/ });
+    const count = await within(approvals).findByText('2');
+    expect(approvals.textContent).toBe('Approvals2 waiting');
+    expect(count.className).toContain('text-waiting');
+    // Teams is not counted twice: its page shows the same steps, team by team.
+    expect(within(nav).getByRole('link', { name: /^Teams/ }).textContent).toBe('Teams');
   });
 
   it('counts the tasks in work next to Tasks, quietly', async () => {
@@ -64,7 +91,7 @@ describe('app shell', () => {
         nextBefore: null,
       },
     });
-    renderAt('/');
+    renderAt('/help');
     const nav = await screen.findByRole('navigation', { name: 'Main' });
     const tasks = within(nav).getByRole('link', { name: /^Tasks/ });
     const count = await within(tasks).findByText('2');
@@ -90,7 +117,8 @@ describe('app shell', () => {
       'GET /api/agents': {
         agents: [
           agent('a', { id: 'r1', taskId: 't1', status: 'running', at }),
-          agent('b', { id: 'r2', taskId: null, status: 'failed', at }),
+          // A failed run shows for a day after it ended (sidebar-status.ts), so this one ended now.
+          agent('b', { id: 'r2', taskId: null, status: 'failed', at: new Date().toISOString() }),
           agent('c', { id: 'r3', taskId: 't3', status: 'done', at }),
         ],
       },
@@ -110,10 +138,11 @@ describe('app shell', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     await user.keyboard('{Meta>}k{/Meta}');
     const palette = screen.getByRole('dialog', { name: 'Go to a page' });
+    // Tools are found by their old name too.
     await user.type(within(palette).getByRole('combobox'), 'mcp');
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: 'MCP servers' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tools' })).toBeTruthy();
   });
 
   it("opens the rest of the app from More in the tab bar, as an app's own screen", async () => {
@@ -147,7 +176,10 @@ describe('app shell', () => {
     expect(logo().getAttribute('viewBox')).toBe('0 0 1065 200');
     await user.keyboard('[['); // [[ types a literal [
     expect(logo().getAttribute('viewBox')).toBe('0 0 270 200');
-    expect(screen.getByRole('link', { name: 'Agents' }).textContent).toBe('');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Tasks' })
+        .textContent,
+    ).toBe('');
   });
 
   it('switches the theme from the account menu and remembers it', async () => {
@@ -269,8 +301,8 @@ describe('a member', () => {
     '/admin/license',
     '/admin/logs',
     '/admin/logs/traces/t1',
-  ])('lands on the dashboard from %s', async (path) => {
+  ])('lands on Team from %s', async (path) => {
     renderAt(path);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teams' })).toBeTruthy();
   });
 });

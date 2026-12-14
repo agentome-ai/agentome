@@ -1,17 +1,20 @@
 import { useId, type ReactNode } from 'react';
+import { type Key, t } from '../i18n';
 import { cn } from './cn';
 
 // The values of RunStatus in @agentome/shared, as the API sends them.
 export type RunStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'failed' | 'cancelled';
 
-export const statusLabel: Record<RunStatus, string> = {
-  queued: 'Queued',
-  running: 'Running',
-  waiting_approval: 'Waiting approval',
-  done: 'Done',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
+const statusKey: Record<RunStatus, Key> = {
+  queued: 'common.status.queued',
+  running: 'common.status.running',
+  waiting_approval: 'common.status.waitingApproval',
+  done: 'common.status.done',
+  failed: 'common.status.failed',
+  cancelled: 'common.status.cancelled',
 };
+/** The status in words, in the person's language. */
+export const statusLabel = (status: RunStatus) => t(statusKey[status]);
 
 // Shape first, color second: every marker reads without color, and each color has one meaning:
 // working is amber, waiting for a person orange, done violet, broken red.
@@ -86,7 +89,7 @@ export function Status(props: { status: RunStatus; children?: ReactNode; classNa
       className={cn('inline-flex items-center gap-2', wordColor[status] ?? 'text-ink-2', className)}
     >
       <StatusMarker status={status} />
-      {children ?? statusLabel[status]}
+      {children ?? statusLabel(status)}
     </span>
   );
 }

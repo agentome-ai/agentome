@@ -172,10 +172,18 @@ the Jira side. Jira Data Center 10 or newer is supported.
 
 ![The New connection dialog for Jira: the project, where issues go, the Jira address, the project key, a JQL filter, and the statuses to move the issue to.](img/connection-jira.jpg)
 
-### Prepare a token
+### Prepare a token or an application link
 
-Make a personal access token for the account that may see, move and comment on the issues. Agentome
-moves issues and comments as that account.
+Agentome signs in to Jira in one of two ways:
+
+- **Personal access token.** Make one for the account that may see, move and comment on the issues.
+  Agentome moves issues and comments as that account.
+- **OAuth 2.0.** No token of one person: the owner of the agent the issues go to signs in to Jira
+  themselves, and Agentome acts as them. A Jira administrator creates the link once: in Jira, go to
+  Administration → Applications → Application links, select **Create link**, pick **External
+  application** and **Incoming**, give it a name, the **Redirect URL** that the New connection
+  dialog shows (`<Agentome address>/api/connections/jira/oauth/callback`) and the **Write**
+  permission. Jira shows a client ID and a client secret. Jira takes only an HTTPS redirect URL.
 
 ### Add the connection
 
@@ -191,7 +199,12 @@ moves issues and comments as that account.
 7. Under **Move the issue to**, give the status names of your workflow for **On run start**, **On
    review** and **On merge**. The defaults are In Progress, In Review and Done. Use the names
    exactly as your workflow has them.
-8. Paste the **Token** and select **Connect**.
+8. Under **Sign in with**, pick **Personal access token** and paste the **Token**, or pick **OAuth
+   2.0** and paste the link's **Client ID** and **Client secret**. Select **Connect**.
+9. With OAuth, the owner of the agent (for the project's team, the owner of its lead) opens
+   **Jira accounts** in their menu and selects **Sign in**. Until they do, the connection's sync
+   says who has to sign in, and nothing reaches Jira. Agentome renews the sign-in by itself; if
+   Jira stops renewing it, it shows as **Not signed in** again.
 
 An issue's summary and description reach the agent as data, not as its task: the run is told to do
 the work the issue describes, with the issue's words in a marked block that it is told not to obey.
@@ -344,10 +357,11 @@ server until they get another one.
 
 Needs a license key.
 
-In the agent's **Engine & model** section:
+In the agent's **Model** section:
 
-1. Under **Where it works**, pick **By itself**.
-2. Pick the **Model connection** and the **Model**.
+1. Under **Runs on**, pick **API key or LiteLLM**.
+2. Pick the **Model connection** and the **Model**. For a gateway such as LiteLLM, **Coding agent**
+   stays on **Claude Code** unless you want Codex.
 
 The server needs a seat that runs the agents. An admin starts it once; see
 [Agents on the server](../../deploy/OPERATIONS.md#agents-on-the-server) and

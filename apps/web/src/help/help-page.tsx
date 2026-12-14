@@ -1,3 +1,4 @@
+import { type Key, t } from '../i18n';
 import { frame, PageHeader } from '../shell/page-header';
 import { cn } from '../ui/cn';
 
@@ -5,26 +6,26 @@ const mac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 const mod = mac ? '⌘' : 'Ctrl';
 
 // Every key the app answers to, where it works. A new shortcut gets its line here.
-const groups: { title: string; keys: [string[], string][] }[] = [
+const groups: { title: Key; keys: [string[], Key][] }[] = [
   {
-    title: 'Anywhere',
+    title: 'help.anywhere',
     keys: [
-      [[mod, 'K'], 'Search and jump to a page'],
-      [['['], 'Collapse or expand the sidebar'],
-      [['Esc'], 'Close a dialog, a menu or search'],
+      [[mod, 'K'], 'help.search'],
+      [['['], 'help.sidebar'],
+      [['Esc'], 'help.close'],
     ],
   },
   {
-    title: 'Search, menus and pickers',
+    title: 'help.pickers',
     keys: [
-      [['↑', '↓'], 'Move through the options'],
-      [['Enter'], 'Open or pick the option'],
-      [['A–Z'], 'Type to narrow a picker to what matches'],
+      [['↑', '↓'], 'help.move'],
+      [['Enter'], 'help.pick'],
+      [['A–Z'], 'help.narrow'],
     ],
   },
   {
-    title: 'Agent editor',
-    keys: [[[mod, 'S'], 'Save changes']],
+    title: 'help.editor',
+    keys: [[[mod, 'S'], 'settings.saveChanges']],
   },
 ];
 
@@ -32,14 +33,14 @@ const groups: { title: string; keys: [string[], string][] }[] = [
 export function HelpPage() {
   return (
     <>
-      <PageHeader title="Help" />
+      <PageHeader title={t('section.help')} />
       <div className={cn(frame.wide, 'grid gap-8 pt-4 pb-24')}>
-        <h2 className="text-section">Keyboard shortcuts</h2>
+        <h2 className="text-section">{t('section.help.empty.title')}</h2>
         <div className="grid max-w-248 gap-8 lg:grid-cols-2">
           {groups.map((group, index) => (
             <section key={group.title} aria-labelledby={`keys-${index}`} className="grid gap-2">
               <h3 id={`keys-${index}`} className="text-small font-medium text-ink-3">
-                {group.title}
+                {t(group.title)}
               </h3>
               <dl className="grid">
                 {group.keys.map(([keys, action]) => (
@@ -47,7 +48,7 @@ export function HelpPage() {
                     key={action}
                     className="flex h-10 items-center justify-between gap-4 border-b border-line"
                   >
-                    <dt className="text-ink-2">{action}</dt>
+                    <dt className="text-ink-2">{t(action)}</dt>
                     <dd className="flex shrink-0 gap-1">
                       {keys.map((key) => (
                         <kbd

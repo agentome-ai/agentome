@@ -101,7 +101,7 @@ type View = {
   id: string;
   name: string;
   baseUrl: string;
-  models: { id: string; engine: string }[];
+  models: { id: string; engine: string; engines: string[] }[];
   checkedAt: string | null;
 };
 
@@ -143,12 +143,13 @@ describe('model connections', () => {
     });
     expect(made.statusCode).toBe(201);
     const view = made.json<View>();
-    // The address is kept in front of /v1, and each model goes to the engine that runs it.
+    // The address is kept in front of /v1, and a gateway's every model runs on either engine.
     expect(view.baseUrl).toBe(modelsUrl);
+    const both = ['claude-code', 'codex'];
     expect(view.models).toEqual([
-      { id: 'claude-sonnet-4-5', engine: 'claude-code' },
-      { id: 'gpt-5-codex', engine: 'codex' },
-      { id: 'qwen3-coder', engine: 'codex' },
+      { id: 'claude-sonnet-4-5', engine: 'claude-code', engines: both },
+      { id: 'gpt-5-codex', engine: 'codex', engines: both },
+      { id: 'qwen3-coder', engine: 'codex', engines: both },
     ]);
     expect(seen.at(-1)).toMatchObject({
       url: '/v1/models?limit=1000',

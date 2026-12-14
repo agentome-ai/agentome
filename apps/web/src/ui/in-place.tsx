@@ -1,5 +1,6 @@
 import { Pencil } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { t } from '../i18n';
 import { cn } from './cn';
 import { Textarea } from './input';
 
@@ -144,7 +145,7 @@ export function InPlace(props: {
       <button
         ref={button}
         type="button"
-        aria-label={`Edit ${props.label.toLowerCase()}`}
+        aria-label={t('common.editThing', { thing: props.label.toLowerCase() })}
         className="absolute top-1 right-1 inline-flex size-7 items-center justify-center rounded-md bg-raised text-ink-2 opacity-0 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 max-md:hidden"
         onClick={open}
       >

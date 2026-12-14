@@ -17,10 +17,13 @@ import { foldRunStatus, RunEvent } from '@agentome/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { main } from '../src/cli.js';
+import type { LaunchPackage } from '../src/client.js';
 import type { Connection, Log } from '../src/config.js';
 import { DISCONNECTED, runWorker } from '../src/loop.js';
 import type { WorkerOptions } from '../src/loop.js';
 import { cliProjectDir } from '../src/workspace.js';
+import { runServer } from '../src/remote.js';
+import type { SeatContainers } from '../src/seat-runs.js';
 import { launchPackage, startFakeServer } from './fake-server.js';
 import type { FakeRun, FakeServer } from './fake-server.js';
 
@@ -107,6 +110,24 @@ function start(
     ...options,
   });
   return { done, logs, stop: () => stop.abort() };
+}
+
+/** A server agent without a shell, as an admin leaves it by default. */
+function shellless(launch: LaunchPackage): LaunchPackage {
+  const { settings } = launch.workspace.profile;
+  return {
+    ...launch,
+    workspace: {
+      ...launch.workspace,
+      profile: {
+        ...launch.workspace.profile,
+        settings: {
+          ...settings,
+          allowedTools: settings.allowedTools.filter((tool) => tool !== 'Bash'),
+        },
+      },
+    },
+  };
 }
 
 async function waitFor(condition: () => boolean, ms = 10_000): Promise<void> {
@@ -424,7 +445,7 @@ describe('the seat', () => {
   });
 
   it('on a server seat, runs with the connection the server sent and exits after one run', async () => {
-    const base = launchPackage();
+    const base = shellless(launchPackage());
     const launch = {
       ...base,
       agent: { ...base.agent, modelPref: 'anthropic/claude-sonnet-4.5' },
@@ -460,7 +481,7 @@ describe('the seat', () => {
     // As if the agent had read the key out of its environment and said it.
     const key = 'already runs the linter';
     const run = fake.enqueue({
-      ...launchPackage(),
+      ...shellless(launchPackage()),
       model: { kind: 'gateway' as const, baseUrl: 'https://openrouter.ai/api', key },
     });
     const worker = start(
@@ -474,7 +495,7 @@ describe('the seat', () => {
   });
 
   it('on a server seat, fails a run that came without a model connection', async () => {
-    const run = fake.enqueue(launchPackage());
+    const run = fake.enqueue(shellless(launchPackage()));
     const worker = start(
       { CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl') },
       { settings: { home, idleMinutes: 15, keepWorkspaces: false, server: true, place: false } },
@@ -507,7 +528,7 @@ describe('the seat', () => {
     const launch = launchPackage({ repository: origin });
     // On a server seat: on a computer Codex is refused (next test).
     const run = fake.enqueue({
-      ...launch,
+      ...shellless(launch),
       agent: { ...launch.agent, engine: 'codex' },
       model: { kind: 'openai' as const, baseUrl: 'https://api.openai.com/v1', key: 'sk-agents' },
     });
@@ -593,6 +614,156 @@ describe('the seat', () => {
     expect(await worker.done).toBe('disconnected');
     expect(worker.logs).toContain(`error ${DISCONNECTED}`);
   });
+});
+
+describe("a server seat's runs in containers of their own", () => {
+  /** The seat's guard's containers, in this process: each run's CLI and sandbox on a port of its own. */
+  function containers(gvisor = true) {
+    const calls: string[] = [];
+    const open = new Map<string, { close: () => void }[]>();
+    const made: SeatContainers = {
+      async start(runId) {
+        calls.push(`start ${runId}`);
+        const cli = await runServer('c'.repeat(43), () => {}, 0, false, undefined, '127.0.0.1');
+        const sandbox = await runServer('s'.repeat(43), () => {}, 0, false, undefined, '127.0.0.1');
+        open.set(runId, [cli, sandbox]);
+        return {
+          cli: { host: '127.0.0.1', port: cli.port, key: 'c'.repeat(43) },
+          sandbox: { host: '127.0.0.1', port: sandbox.port, key: 's'.repeat(43) },
+          docker: false,
+          gvisor,
+        };
+      },
+      async end(runId) {
+        calls.push(`end ${runId}`);
+        for (const each of open.get(runId) ?? []) each.close();
+      },
+    };
+    return { calls, made };
+  }
+
+  const seat = { home: '', idleMinutes: 15, keepWorkspaces: false, server: true, place: false };
+
+  it("runs the CLI in the run's containers, reports by the seat's token and deletes them after", async () => {
+    await fake.close();
+    fake = await startFakeServer({ serverSeat: true });
+    connection = { serverUrl: fake.url, seatId: 'seat', token: fake.seatToken };
+    const launch = launchPackage();
+    const run = fake.enqueue({
+      ...launch,
+      model: { kind: 'gateway' as const, baseUrl: 'https://openrouter.ai/api', key: 'sk-or' },
+    });
+    const { calls, made } = containers();
+    const worker = start(
+      {
+        CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl'),
+        AGENTOME_PLACE_EGRESS: 'place-egress:3128',
+      },
+      {
+        settings: { ...seat, home },
+        run: {
+          cliPath: FAKE,
+          codexPath: join(dir, 'no-codex-here'),
+          env: {
+            PATH: process.env.PATH,
+            HOME: dir,
+            CLAUDE_FAKE_RECORD: record,
+            CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl'),
+            AGENTOME_PLACE_EGRESS: 'place-egress:3128',
+          },
+          timing: { flushMs: 20, heartbeatMs: 50, endMs: 2_000, backoff: () => 10 },
+          containers: made,
+        },
+      },
+    );
+    expect(await worker.done).toBe('stopped');
+    expect(run.finish?.status, worker.logs.join('\n')).toBe('done');
+    expect(calls).toEqual([`start ${run.launch.run.id}`, `end ${run.launch.run.id}`]);
+    expect([...run.events.values()].some((event) => event.type === 'result')).toBe(true);
+    const { env } = JSON.parse(readFileSync(record, 'utf8')) as { env: Record<string, string> };
+    // The seat's token is nowhere in the CLI's reach.
+    expect(JSON.stringify(env)).not.toContain(fake.seatToken);
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBe('sk-or');
+    // Under gVisor, nothing to warn of.
+    const codes = [...run.events.values()].map(
+      (event) => (event as { payload?: { code?: string } }).payload?.code,
+    );
+    expect(codes).not.toContain('weaker_isolation');
+  }, 20_000);
+
+  it('says in the transcript when its containers run without gVisor, and still runs', async () => {
+    await fake.close();
+    fake = await startFakeServer({ serverSeat: true });
+    connection = { serverUrl: fake.url, seatId: 'seat', token: fake.seatToken };
+    const run = fake.enqueue({
+      ...launchPackage(),
+      model: { kind: 'gateway' as const, baseUrl: 'https://openrouter.ai/api', key: 'sk-or' },
+    });
+    const { made } = containers(false);
+    const worker = start(
+      { CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl') },
+      {
+        settings: { ...seat, home },
+        run: {
+          cliPath: FAKE,
+          codexPath: join(dir, 'no-codex-here'),
+          env: {
+            PATH: process.env.PATH,
+            HOME: dir,
+            CLAUDE_FAKE_RECORD: record,
+            CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl'),
+          },
+          timing: { flushMs: 20, heartbeatMs: 50, endMs: 2_000, backoff: () => 10 },
+          containers: made,
+        },
+      },
+    );
+    expect(await worker.done).toBe('stopped');
+    expect(run.finish?.status).toBe('done');
+    const codes = [...run.events.values()].map(
+      (event) => (event as { payload?: { code?: string } }).payload?.code,
+    );
+    expect(codes).toContain('weaker_isolation');
+    expect(worker.logs.join('\n')).toContain('without gVisor');
+  }, 20_000);
+
+  it('fails an agent with a shell when the seat has no guard to run it apart', async () => {
+    await fake.close();
+    fake = await startFakeServer({ serverSeat: true });
+    connection = { serverUrl: fake.url, seatId: 'seat', token: fake.seatToken };
+    const run = fake.enqueue({
+      ...launchPackage(),
+      model: { kind: 'gateway' as const, baseUrl: 'https://openrouter.ai/api', key: 'sk-or' },
+    });
+    const worker = start(
+      { CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl') },
+      { settings: { ...seat, home } },
+    );
+    expect(await worker.done).toBe('stopped');
+    expect(run.finish?.status).toBe('failed');
+    const errors = [...run.events.values()].filter((event) => event.type === 'error');
+    expect(
+      errors.map((event) => (event as { payload?: { code?: string } }).payload?.code),
+    ).toContain('sandbox_unavailable');
+    // The CLI never started.
+    expect(existsSync(record)).toBe(false);
+  }, 20_000);
+
+  it('still runs an agent without a shell beside the seat, reported by its token', async () => {
+    await fake.close();
+    fake = await startFakeServer({ serverSeat: true });
+    connection = { serverUrl: fake.url, seatId: 'seat', token: fake.seatToken };
+    const run = fake.enqueue({
+      ...shellless(launchPackage()),
+      model: { kind: 'gateway' as const, baseUrl: 'https://openrouter.ai/api', key: 'sk-or' },
+    });
+    const worker = start(
+      { CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl') },
+      { settings: { ...seat, home } },
+    );
+    expect(await worker.done).toBe('stopped');
+    expect(run.finish?.status).toBe('done');
+  }, 20_000);
 });
 
 describe("a person's place", () => {

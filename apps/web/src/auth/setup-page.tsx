@@ -1,6 +1,8 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
+import { askTrial, CheckField } from '../admin/trial';
 import { api, asApiError, fieldErrors } from '../api';
+import { t } from '../i18n';
 import { Button } from '../ui/button';
 import { Field, FormError, PasswordInput } from '../ui/field';
 import { Input } from '../ui/input';
@@ -12,7 +14,7 @@ type Errors = Partial<
 
 /** Also used by the invitation page: the rule the server applies to every password. */
 export const passwordError = (password: string) =>
-  password.length < 12 ? 'Use at least 12 characters.' : undefined;
+  password.length < 12 ? t('auth.password.short') : undefined;
 
 export function SetupPage() {
   const navigate = useNavigate();
@@ -20,6 +22,8 @@ export function SetupPage() {
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const [trial, setTrial] = useState(true);
+  const [news, setNews] = useState(false);
   const formRef = useFocusFirstError(errors);
 
   // The form shows at once; an installation that is already set up goes on to the app.
@@ -41,23 +45,31 @@ export function SetupPage() {
       password: value('password'),
     };
     const invalid: Errors = {
-      code: value('code').trim() ? undefined : 'Enter the setup code.',
-      orgName: value('orgName').trim() ? undefined : 'Enter the name of your company.',
-      name: admin.name ? undefined : 'Enter your name.',
-      email: looksLikeEmail(admin.email)
-        ? undefined
-        : 'Enter an email address like ann@example.com.',
+      code: value('code').trim() ? undefined : t('auth.setup.codeMissing'),
+      orgName: value('orgName').trim() ? undefined : t('auth.setup.orgMissing'),
+      name: admin.name ? undefined : t('auth.field.nameMissing'),
+      email: looksLikeEmail(admin.email) ? undefined : t('auth.field.emailInvalid'),
       password: passwordError(admin.password),
-      confirm: value('confirm') === admin.password ? undefined : "The passwords don't match.",
+      confirm: value('confirm') === admin.password ? undefined : t('auth.password.mismatch'),
     };
     setErrors(invalid);
     setFormError(undefined);
     if (Object.values(invalid).some(Boolean)) return;
     setPending(true);
     try {
-      await api('/api/setup', {
-        body: { code: value('code').trim(), orgName: value('orgName').trim(), admin },
+      const orgName = value('orgName').trim();
+      const done = await api<{ installationId: string }>('/api/setup', {
+        body: { code: value('code').trim(), orgName, admin },
       });
+      if (trial) {
+        // Not reaching agentome.ai does not hold the setup up: Admin → License asks again.
+        await askTrial({
+          email: admin.email,
+          company: orgName,
+          installation: done.installationId,
+          consent: news,
+        }).catch(() => undefined);
+      }
       navigate('/', { replace: true });
     } catch (caught) {
       const error = asApiError(caught);
@@ -71,44 +83,57 @@ export function SetupPage() {
   // The app's root sends a person who is not signed in on to sign-in, and keeps one who is.
   if (completed) return <Navigate to="/" replace />;
   return (
-    <AuthPage
-      title="Set up Agentome"
-      description="Name your company and create the first administrator account. You'll invite everyone else after this."
-    >
+    <AuthPage title={t('auth.setup.title')} description={t('auth.setup.description')}>
       <form ref={formRef} noValidate onSubmit={submit} className="grid gap-8">
         {/* Whoever reaches the server first must not become its admin: the code is in its log. */}
-        <Field
-          label="Setup code"
-          hint="The installer printed it. It is also in the server's log: docker compose logs app."
-          error={errors.code}
-        >
+        <Field label={t('auth.setup.code')} hint={t('auth.setup.codeHint')} error={errors.code}>
           {(control) => <Input {...control} name="code" autoComplete="off" spellCheck={false} />}
         </Field>
         {/* One field needs no heading of its own: "Company" over "Company name" says it twice. */}
-        <Field label="Company name" error={errors.orgName}>
+        <Field label={t('auth.setup.org')} error={errors.orgName}>
           {(control) => <Input {...control} name="orgName" autoComplete="organization" />}
         </Field>
         <fieldset className="grid gap-4">
-          <legend className="mb-4 text-section">Administrator</legend>
-          <Field label="Your name" error={errors.name}>
+          <legend className="mb-4 text-section">{t('auth.setup.admin')}</legend>
+          <Field label={t('auth.field.yourName')} error={errors.name}>
             {(control) => <Input {...control} name="name" autoComplete="name" />}
           </Field>
-          <Field label="Email" error={errors.email}>
+          <Field label={t('auth.field.email')} error={errors.email}>
             {(control) => <Input {...control} name="email" type="email" autoComplete="email" />}
           </Field>
-          <Field label="Password" hint="At least 12 characters." error={errors.password}>
+          <Field
+            label={t('auth.field.password')}
+            hint={t('auth.password.hint')}
+            error={errors.password}
+          >
             {(control) => (
               <PasswordInput {...control} name="password" autoComplete="new-password" />
             )}
           </Field>
-          <Field label="Confirm password" error={errors.confirm}>
+          <Field label={t('auth.field.confirm')} error={errors.confirm}>
             {(control) => <PasswordInput {...control} name="confirm" autoComplete="new-password" />}
           </Field>
         </fieldset>
+        <div className="grid gap-3">
+          <CheckField
+            label={t('auth.setup.trial')}
+            hint={t('auth.setup.trialHint')}
+            checked={trial}
+            onChange={setTrial}
+          />
+          {trial && (
+            <CheckField
+              label={t('admin.trial.news')}
+              hint={t('admin.trial.newsHint')}
+              checked={news}
+              onChange={setNews}
+            />
+          )}
+        </div>
         <div className="grid gap-4">
           {formError && <FormError>{formError}</FormError>}
           <Button type="submit" variant="primary" disabled={pending} className="w-full">
-            {pending ? 'Creating the account…' : 'Create the administrator account'}
+            {t(pending ? 'auth.setup.creating' : 'auth.setup.create')}
           </Button>
         </div>
       </form>

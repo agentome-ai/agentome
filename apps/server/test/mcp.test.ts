@@ -296,6 +296,7 @@ describe('the gateway', () => {
       'memory_read',
       'memory_write',
       'task_comment',
+      'thread_read',
     ]);
     // The tools name no repository: the run's own is the only one they reach.
     for (const tool of tools)

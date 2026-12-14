@@ -9,7 +9,7 @@ import {
   type HostsOf,
   serverNameOf,
 } from './egress-proxy.js';
-import { hostAllowed, ownHost, withinBudget } from './egress.js';
+import { DEVELOPMENT_HOSTS, hostAllowed, ownHost, projectHosts, withinBudget } from './egress.js';
 
 // The egress proxy between a place and the world, against targets on this machine. Names stand
 // for hosts: `opened.test` is one a run's project opens, `closed.test` one it does not; both
@@ -141,6 +141,36 @@ describe('the egress rules', () => {
     expect(hostAllowed('x.cdn.example.io', 443, ['public:cdn.example.io'])).toBeUndefined();
     expect(ownHost('https://agentome.example.com')).toBe('agentome.example.com:443');
     expect(ownHost('http://localhost:4440')).toBe('localhost:4440');
+  });
+
+  it("add to a project's hosts what its network mode opens, never a company address by a name it did not list", () => {
+    const own = ['gitlab.corp', '*.jira.corp'];
+    expect(projectHosts('closed', own)).toEqual(own);
+    expect(projectHosts(null, null)).toEqual([]);
+    const development = projectHosts('development', own);
+    expect(development.slice(0, 2)).toEqual(own);
+    for (const [host, port] of [
+      ['pypi.org', 443],
+      ['files.pythonhosted.org', 443],
+      ['registry.npmjs.org', 443],
+      ['github.com', 443],
+      ['codeload.github.com', 443],
+      ['objects.githubusercontent.com', 443],
+      ['ghcr.io', 443],
+      ['registry-1.docker.io', 443],
+    ] as const) {
+      // Public addresses only: a name resolved to the company's network is not what it opens.
+      expect(hostAllowed(host, port, development), host).toMatchObject({ exact: false });
+    }
+    expect(hostAllowed('example.com', 443, development)).toBeUndefined();
+    expect(hostAllowed('github.com', 22, development)).toBeUndefined();
+    expect(DEVELOPMENT_HOSTS.every((host) => /^(public:|\*\.)/.test(host))).toBe(true);
+    // Open: any host on any port, public addresses only; the project's exact hosts still first.
+    const open = projectHosts('open', own);
+    expect(hostAllowed('example.com', 8080, open)).toEqual({ pattern: '*', exact: false });
+    expect(hostAllowed('gitlab.corp', 443, open)).toEqual({ pattern: 'gitlab.corp', exact: true });
+    expect(addressAllowed('10.0.0.5', { pattern: '*', exact: false })).toBe(false);
+    expect(addressAllowed('169.254.169.254', { pattern: '*', exact: false })).toBe(false);
   });
 
   it("reach no loopback, link-local or metadata address, and a company's only for an exact host", () => {

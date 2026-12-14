@@ -2,6 +2,7 @@ import {
   ArtifactKind,
   ConnectionKind,
   GrantLevel,
+  Locale,
   ModelConnectionKind,
   ToolDecision,
   RunStatus,
@@ -32,6 +33,7 @@ import {
 // Enums that the worker also needs come from @agentome/shared; the others exist only in the
 // database.
 export const runStatusEnum = pgEnum('run_status', RunStatus.enum);
+export const localeEnum = pgEnum('locale', Locale.enum);
 export const seatKindEnum = pgEnum('seat_kind', SeatKind.enum);
 export const grantLevelEnum = pgEnum('grant_level', GrantLevel.enum);
 export const artifactKindEnum = pgEnum('artifact_kind', ArtifactKind.enum);
@@ -50,6 +52,12 @@ export const apiTokenScopeEnum = pgEnum('api_token_scope', ['read', 'write']);
 export const taskStatusEnum = pgEnum('task_status', ['open', 'review', 'done']);
 export const teamModeEnum = pgEnum('team_mode', ['auto', 'manual']);
 export const projectIntakeEnum = pgEnum('project_intake', ['manual', 'auto']);
+// What a project's runs in places on the server may reach besides its hosts.
+export const projectNetworkModeEnum = pgEnum('project_network_mode', [
+  'closed',
+  'development',
+  'open',
+]);
 export const runStartedByEnum = pgEnum('run_started_by', ['user', 'cron', 'webhook', 'agent']);
 export const catalogKindEnum = pgEnum('catalog_kind', ['skill', 'mcp', 'connector', 'template']);
 export const catalogVisibilityEnum = pgEnum('catalog_visibility', ['org', 'private']);
@@ -100,6 +108,8 @@ export const users = pgTable(
     // secret is in two_factors.
     twoFactorEnabled: boolean('two_factor_enabled').notNull().default(false),
     image: text('image'),
+    // The language the person picked for the web app; null follows their browser.
+    locale: localeEnum('locale'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -306,6 +316,8 @@ export const teams = pgTable('teams', {
   mode: teamModeEnum('mode').notNull().default('auto'),
   // Manual's order: [{ agents: member ids, note }].
   steps: jsonb('steps').$type<unknown[]>().notNull().default([]),
+  // Team chat (beta): people write to the team, and its lead reads every message (chat_messages).
+  chatEnabled: boolean('chat_enabled').notNull().default(false),
   createdBy: fk('created_by', () => users.id).notNull(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -355,6 +367,9 @@ export const seats = pgTable(
         sandbox?: boolean;
         worker?: string;
         signedOut?: (typeof engineEnum.enumValues)[number][];
+        // `plans`: the plan each signed-in engine named at that claim, `max` or `chatgpt`.
+        // And the coding plans signed in in a place: `glm: 'key'`.
+        plans?: Record<string, string>;
         // `platform`: the system the worker named at its last claim, Node's name for it.
         platform?: string;
       }>()
@@ -421,6 +436,9 @@ export const projects = pgTable('projects', {
     .array()
     .notNull()
     .default(sql`'{}'::text[]`),
+  // Closed: those hosts only; development: also the public registries and code hosts; open: any
+  // public host. The company's own addresses open by an exact entry of the hosts in each.
+  networkMode: projectNetworkModeEnum('network_mode').notNull().default('closed'),
   // What its main repository's devcontainer asks to run next to the agent in a place, as last
   // read (ProjectEnvironment in the server), and the fingerprint of the services an admin let
   // run. A place runs them only while the two agree.
@@ -601,9 +619,53 @@ export const taskComments = pgTable(
     authorAgentId: fk('author_agent_id', () => agents.id),
     runId: fk('run_id', (): AnyPgColumn => runs.id),
     body: text('body').notNull(),
+    // Whom an agent wrote to in its team; empty for the whole thread.
+    toAgentId: fk('to_agent_id', () => agents.id),
+    // A person's comment made while a run was going: it waits for that run's agents to read it
+    // (thread_read), or for the next run when they do not.
+    waiting: boolean('waiting').notNull().default(false),
+    // The run that read it: by thread_read while it went, or in its CLAUDE.md as it was claimed.
+    deliveredRunId: fk('delivered_run_id', (): AnyPgColumn => runs.id),
     createdAt: createdAt(),
   },
-  (t) => [index('task_comments_task_id_idx').on(t.taskId)],
+  (t) => [
+    index('task_comments_task_id_idx').on(t.taskId),
+    // The wake job's minute scan: the few comments still waiting for a run to read them.
+    index('task_comments_waiting_idx')
+      .on(t.createdAt)
+      .where(sql`${t.waiting} and ${t.deliveredRunId} is null`),
+  ],
+);
+
+// A team's chat (beta): what people and the team's agents wrote there, only ever added. A
+// person's message waits for a run of the lead to read it; an agent's carries the run that
+// wrote it, and the lead may write as one of its members.
+export const chatMessages = pgTable(
+  'chat_messages',
+  {
+    id: id(),
+    teamId: uuid('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'cascade' }),
+    authorUserId: fk('author_user_id', () => users.id),
+    authorAgentId: fk('author_agent_id', () => agents.id),
+    body: text('body').notNull(),
+    // The agent a message is for: one a person picked with @, or a member the lead spoke to.
+    toAgentId: fk('to_agent_id', () => agents.id),
+    // The task a message started or is about.
+    taskId: fk('task_id', () => tasks.id),
+    runId: fk('run_id', (): AnyPgColumn => runs.id),
+    // A person's message: the lead's run that read it, in its CLAUDE.md or with chat_read.
+    deliveredRunId: fk('delivered_run_id', (): AnyPgColumn => runs.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('chat_messages_team_id_created_at_idx').on(t.teamId, t.createdAt),
+    // The wake job's minute scan: people's messages no run has read yet.
+    index('chat_messages_waiting_idx')
+      .on(t.createdAt)
+      .where(sql`${t.authorUserId} is not null and ${t.deliveredRunId} is null`),
+  ],
 );
 
 /** A model's tokens in one server run, as the relay counted them. */
@@ -879,6 +941,33 @@ export const mcpAuthorizations = pgTable(
   (t) => [
     uniqueIndex('mcp_authorizations_server_user_idx').on(t.serverId, t.userId),
     uniqueIndex('mcp_authorizations_pending_state_idx').on(t.pendingState),
+  ],
+);
+
+// A person's sign-in to a Jira connection that uses OAuth: the connection asks the
+// owner of its agent, and acts in Jira with their token. Shaped as mcp_authorizations.
+export const jiraAuthorizations = pgTable(
+  'jira_authorizations',
+  {
+    id: id(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => projectConnections.id, { onDelete: 'cascade' }),
+    userId: userFk(),
+    // { access_token, refresh_token } as Jira gave them, encrypted.
+    tokens: text('tokens'),
+    expiresAt: at('expires_at'),
+    // The Jira account the token is for, as `myself` named it at sign-in.
+    accountLogin: text('account_login'),
+    pendingState: text('pending_state'),
+    pendingVerifier: text('pending_verifier'),
+    pendingUntil: at('pending_until'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('jira_authorizations_connection_user_idx').on(t.connectionId, t.userId),
+    uniqueIndex('jira_authorizations_pending_state_idx').on(t.pendingState),
   ],
 );
 

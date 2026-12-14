@@ -1,10 +1,12 @@
+import { folderMain } from './folder-step.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { banner, SERVER_NAME } from '@agentome/shared';
 
 import { teamHookMain } from './claude/team-hook.js';
+import { planMain } from './coding-plans.js';
 import { pair, ServerError } from './client.js';
 import {
   alive,
@@ -33,6 +35,8 @@ const USAGE = `Usage: agentome-worker <command>
   install-service                Take runs in the background while you are logged in
   uninstall-service              Stop and remove the background service
   status                         Show the connection, the last claim and the current run
+  sign-in <plan> [--china]       In a place: sign in to a coding plan (glm, kimi, minimax, qwen)
+  sign-out <plan>                In a place: sign out of it
 
 Settings: AGENTOME_WORKER_HOME, AGENTOME_WORKER_IDLE_MINUTES, AGENTOME_WORKER_KEEP_WORKSPACES.`;
 
@@ -51,6 +55,15 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv = pro
   // The CLI container's /bin/bash in a run in a place; not a command for people.
   if (command === 'sandbox') return sandboxMain(rest, env);
   if (command === 'codex-canary') return canaryMain(rest, env);
+  // An agent's folder readied, or its commits read, in a container of its run (folder-step.ts).
+  if (command === 'folder') {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+    const out = (text: string) => process.stdout.write(text);
+    return folderMain(rest[0], Buffer.concat(chunks).toString('utf8'), out);
+  }
+  // A person's coding plan, in the terminal of their place: on its volume, by its worker's home.
+  if (command === 'sign-in' || command === 'sign-out') return planMain(command, rest, homedir());
   try {
     const settings = readSettings(env);
     if (command === 'connect') return await connect(rest, settings);

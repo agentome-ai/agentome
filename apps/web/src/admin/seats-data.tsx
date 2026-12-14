@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 
 /** A seat as GET /api/seats describes it. */
@@ -46,15 +47,14 @@ export const toApiError = (error: unknown) =>
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = init.body ? { 'content-type': 'application/json' } : undefined;
   const response = await fetch(path, { ...init, headers }).catch(() => {
-    throw new ApiError("The server didn't answer. Check your connection, then retry.", 'network');
+    throw new ApiError(t('common.error.network'), 'network');
   });
   if (response.status === 204) return undefined as T;
   const body: unknown = await response.json().catch(() => null);
   if (response.ok && body !== null) return body as T;
   const error = (body as { error?: { code: string; message: string } } | null)?.error;
   throw new ApiError(
-    error?.message ??
-      `The server answered ${response.status}. Retry, or tell your admin if it keeps failing.`,
+    error?.message ?? t('common.error.status', { status: String(response.status) }),
     error?.code ?? 'internal',
   );
 }
@@ -76,7 +76,9 @@ const ENGINES = { 'claude-code': 'Claude Code', codex: 'Codex' };
 export function signedOutNote(seat: Pick<Seat, 'status' | 'lastSeenAt' | 'signedOut'>) {
   if (!isOnline(seat) || seat.signedOut.length === 0) return null;
   const names = seat.signedOut.map((engine) => ENGINES[engine]);
-  return `${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} not signed in`;
+  return names.length > 1
+    ? t('admin.seats.bothSignedOut', { a: names[0] ?? '', b: names[1] ?? '' })
+    : t('admin.seats.signedOut', { a: names[0] ?? '' });
 }
 
 type SeatsState = { seats: Seat[] | null; error: ApiError | null; reload: () => Promise<void> };
@@ -104,15 +106,17 @@ export function SeatsProvider({ children }: { children: ReactNode }) {
 }
 
 /** The person's computer as the New task dialog names it: the first active seat. */
-export type OwnSeat = { name: string; activity: string; busy: boolean } | null;
+export type OwnSeat = { name: string; activity: string; busy: boolean; online: boolean } | null;
 export function sidebarSeat(seats: Seat[] | null): OwnSeat {
   const seat = seats?.find((candidate) => candidate.status === 'active');
   if (!seat) return null;
   if (seat.activeRun) {
-    return { name: seat.name, activity: `Running ${seat.activeRun.agentName}`, busy: true };
+    const activity = t('admin.runningAgent', { agent: seat.activeRun.agentName });
+    return { name: seat.name, activity, busy: true, online: true };
   }
-  const activity = signedOutNote(seat) ?? (isOnline(seat) ? 'Ready for runs' : 'Offline');
-  return { name: seat.name, activity, busy: false };
+  const online = isOnline(seat);
+  const activity = signedOutNote(seat) ?? t(online ? 'admin.seats.ready' : 'admin.offline');
+  return { name: seat.name, activity, busy: false, online };
 }
 
 export function useSeats(): SeatsState {

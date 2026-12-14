@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { RUN_CANCELLED_CODE, type RunEvent, type RunEventDraft } from '@agentome/shared';
 
 import { OWNER_WAIT_MS } from '../claude/launcher.js';
-import type { ClaudeRunError, ClaudeRunOutcome, RunEventSink } from '../claude/launcher.js';
+import type { ClaudeRunError, ClaudeRunOutcome, RunEventSink, SignIn } from '../claude/launcher.js';
 import { childOptions, cliCommand, inheritedVar, stopTree } from '../platform.js';
 
 // Starts `codex exec --json` for one run and turns its JSONL into run events, as the
@@ -197,32 +197,37 @@ export function codexArgs(options: CodexRunOptions): string[] {
   // they come with the model); this setting takes those away as well.
   set('agents.enabled', 'false');
   if (!options.shell) args.push('--disable', 'shell_tool', '--disable', 'unified_exec');
+  // The run token is the gateway's, not the commands': with it a command could write the
+  // run's own transcript. And git stops at a ~/.gitconfig it may not read, and warns at each
+  // command about the ignore file beside it, so it is given neither.
+  const gitVars: [string, string][] = [
+    ['GIT_CONFIG_GLOBAL', toml('/dev/null')],
+    ['GIT_CONFIG_COUNT', toml('1')],
+    ['GIT_CONFIG_KEY_0', toml('core.excludesFile')],
+    ['GIT_CONFIG_VALUE_0', toml('/dev/null')],
+  ];
+  // A run in containers of its own: its commands get the sandbox's environment, not the CLI's.
+  const sandboxed = options.commandEnv
+    ? `{ inherit = "none", set = ${table([
+        ...Object.entries(options.commandEnv).map(([name, value]): [string, string] => [
+          name,
+          toml(value),
+        ]),
+        ...gitVars,
+      ])} }`
+    : undefined;
   if (options.server) {
     // The container is the sandbox: read-only but for the run, its own network (compose.yaml).
     set('sandbox_mode', toml(options.shell ? 'danger-full-access' : 'workspace-write'));
+    if (sandboxed) set('shell_environment_policy', sandboxed);
   } else {
     if (options.unsandboxed) set('sandbox_mode', toml('danger-full-access'));
     // Not `sandbox_mode`: Codex takes one or the other, and the older one reads the whole disk.
     else for (const [key, value] of sandboxConfig(options.sandbox ?? NOTHING_OPEN)) set(key, value);
-    // The run token is the gateway's, not the commands': with it a command could write the
-    // run's own transcript. And git stops at a ~/.gitconfig it may not read, and warns at each
-    // command about the ignore file beside it, so it is given neither.
-    const gitVars: [string, string][] = [
-      ['GIT_CONFIG_GLOBAL', toml('/dev/null')],
-      ['GIT_CONFIG_COUNT', toml('1')],
-      ['GIT_CONFIG_KEY_0', toml('core.excludesFile')],
-      ['GIT_CONFIG_VALUE_0', toml('/dev/null')],
-    ];
-    const policy = options.commandEnv
-      ? `{ inherit = "none", set = ${table([
-          ...Object.entries(options.commandEnv).map(([name, value]): [string, string] => [
-            name,
-            toml(value),
-          ]),
-          ...gitVars,
-        ])} }`
-      : `{ inherit = "all", exclude = ["AGENTOME_*"], set = ${table(gitVars)} }`;
-    set('shell_environment_policy', policy);
+    set(
+      'shell_environment_policy',
+      sandboxed ?? `{ inherit = "all", exclude = ["AGENTOME_*"], set = ${table(gitVars)} }`,
+    );
   }
   if (options.mcp !== undefined) {
     set('mcp_servers.agentome.url', toml(options.mcp.url));
@@ -350,8 +355,13 @@ export async function probeCodex(options: { cliPath?: string; env?: NodeJS.Proce
     : { installed: true as const, version: /\b\d+\.\d+\.\d+\b/.exec(output)?.[0] };
 }
 
-/** Whether Codex says it is signed out on this computer; only that "no" is believed. */
-export async function codexSignedOut(options: { cliPath?: string; env?: NodeJS.ProcessEnv } = {}) {
+/**
+ * Whether Codex says it is signed out on this computer, only that "no" believed, and with what it
+ * is signed in.
+ */
+export async function codexSignIn(
+  options: { cliPath?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<SignIn> {
   const env = options.env ?? process.env;
   const settings = {
     timeout: PROBE_TIMEOUT_MS,
@@ -372,7 +382,11 @@ export async function codexSignedOut(options: { cliPath?: string; env?: NodeJS.P
       resolve('');
     }
   });
-  return /\bnot logged in\b/i.test(output);
+  if (/\bnot logged in\b/i.test(output)) return { signedOut: true };
+  // "Logged in using ChatGPT" or "… using an API key": which, never the key it may show.
+  if (/\busing ChatGPT\b/i.test(output)) return { signedOut: false, plan: 'chatgpt' };
+  if (/\busing an API key\b/i.test(output)) return { signedOut: false, plan: 'api-key' };
+  return { signedOut: false };
 }
 
 type Item = { id?: string; type?: string; [field: string]: unknown };

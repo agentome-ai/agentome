@@ -1,0 +1,2 @@
+CREATE TYPE "public"."project_network_mode" AS ENUM('closed', 'development', 'open');--> statement-breakpoint
+ALTER TABLE "projects" ADD COLUMN "network_mode" "project_network_mode" DEFAULT 'closed' NOT NULL;

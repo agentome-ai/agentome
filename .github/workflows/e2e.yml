@@ -1,7 +1,8 @@
 name: e2e
 
 # Playwright for the web app: the smoke runs when a pull request changes apps/web or carries
-# the e2e label. Not a required check yet.
+# the e2e label. Not a required check yet. The pictures a UI pull request needs are taken by
+# screenshots.yml.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
