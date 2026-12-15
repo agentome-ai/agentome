@@ -924,7 +924,6 @@ describe('the policy matrix', () => {
       'GET /api/license': {
         status: 'free',
         enterprise: false,
-        trial: false,
         installationId: '3f2a-91c0-7be4-55d1',
         id: null,
         company: null,

@@ -121,14 +121,6 @@ export const auth = {
   'auth.field.confirm': ['Confirm password', 'Повторите пароль'],
   'auth.setup.creating': ['Creating the account…', 'Создаём аккаунт…'],
   'auth.setup.create': ['Create the administrator account', 'Создать аккаунт администратора'],
-  'auth.setup.trial': [
-    'Email me a 30-day trial key of Enterprise',
-    'Прислать пробный ключ Enterprise на 30 дней',
-  ],
-  'auth.setup.trialHint': [
-    'Agents on the server, monthly budgets, Keycloak and more than 5 agents. Without it Agentome is Free.',
-    'Агенты на сервере, месячные бюджеты, Keycloak и больше 5 агентов. Без него Agentome работает на Free.',
-  ],
   'auth.password.length': ['Use from 12 to 128 characters.', 'От 12 до 128 символов.'],
   'auth.reset.spent': ["This link doesn't work any more", 'Эта ссылка больше не работает'],
   'auth.reset.spentText': [

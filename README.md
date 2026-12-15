@@ -220,10 +220,8 @@ need, and it is checked offline.
 | Agent quality                                   |         | yes                 |
 | Sign-in with Keycloak                           |         | yes                 |
 
-To try Enterprise for 30 days, leave **Email me a 30-day trial key** ticked at the setup, or
-select **Email me a trial key** in Admin → License: the key comes by email, with a button that puts
-it in. To buy a key, write to [hello@agentome.ai](mailto:hello@agentome.ai) with the installation ID
-from Admin → License.
+For a key or a 30-day trial key, write to [hello@agentome.ai](mailto:hello@agentome.ai) with the
+installation ID from Admin → License.
 
 ## FAQ
 

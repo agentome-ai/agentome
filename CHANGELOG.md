@@ -9,9 +9,9 @@ What changed in each release of Agentome. The format follows
 ## [0.5.0] - 2026-12-14
 
 Teams get a home page and a chat, each agent keeps its folders in a volume of its own, a project
-picks how much of the internet its runs reach, Jira Data Center signs in with OAuth 2.0, a trial
-comes by email, and the interface speaks Russian. The server seat runs each run in containers of its
-own. **Take a backup first**: the database has four forward migrations,
+picks how much of the internet its runs reach, Jira Data Center signs in with OAuth 2.0, and the
+interface speaks Russian. The server seat runs each run in containers of its own. **Take a backup
+first**: the database has four forward migrations,
 and the server seat needs the new `seat-guard` service (see Upgrading from 0.4.9 below).
 
 ### Upgrading from 0.4.9
@@ -33,7 +33,6 @@ and the server seat needs the new `seat-guard` service (see Upgrading from 0.4.9
 - **Each agent keeps its working folders in a Docker volume of its own**, in a person's place and on the server seat: it goes with the agent when the agent is given to someone else, a copy starts empty, and **Start fresh** on the agent's page deletes it. Each run still has containers of its own, deleted at its end. The volume holds no token, sign-in or key; `AGENTOME_AGENT_DISK_GB` (default 20) bounds it, dropping the repositories a run does not use, oldest first.
 - **The interface in Russian**, first part: each person picks their language under **Account → Language** (the browser's, English or Russian), kept on their account and used on every device. Translated so far: navigation and ⌘K, sign-in and setup, Account, Help, and all of Admin. The rest follows in the next releases.
 - **Jira Data Center with OAuth 2.0.** A Jira connection signs in with a personal access token, as before, or through an incoming application link of Jira: its client ID and secret, and the redirect URL to copy into Jira. The owner of the connection's agent (for a project's team, the lead's owner) signs in under **Settings → Jira accounts**, and the poll, the steps back to Jira and the agent's `jira_*` tools act as that person. A connection nobody signed in to says so, with who signs in and where. The guide's Integrations has the application link and the sign-in.
-- **A 30-day Enterprise trial by email**, from the product: the setup asks for one by default, and Admin → License without a key has **Try Enterprise for 30 days**, with a separate unticked box for news. The admin's browser asks agentome.ai, which mails a key with an **Activate the trial** link; one trial an installation and a company. A line over every page says when the trial ends.
 - **Coding plans of other vendors** in a person's place: GLM (Z.ai), Kimi, MiniMax and Qwen. `agentome-seat sign-in <plan> [--china]` in the place's terminal keeps the plan's key on the place's volume; an agent on Claude Code with the plan's model (`glm-5.4 · GLM Coding Plan` under **Model**) runs on it in its owner's place, straight to the vendor, never through the server. **Subscriptions** lists the plans signed in. The guide's _Coding plans of other vendors_ has the addresses and models.
 - A place on the server says what each CLI there is signed in with: **Subscriptions** lists Claude Code (Claude Pro, Max, Team, Enterprise, or a long-lived token) and Codex (a ChatGPT account or an OpenAI API key), or that it is not signed in. The worker reads the plan from `claude auth status` and `codex login status`, never from the sign-in itself.
 - A place and the server seat are told apart: **Admin → Computers** names each row's kind, **Place on the server** or **Server seat**, and while no server seat is connected an admin sees what it is and **Connect the server seat**. An agent set to **By itself** says its runs will wait while no seat is running.

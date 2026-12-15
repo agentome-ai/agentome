@@ -1,6 +1,5 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
-import { askTrial, CheckField } from '../admin/trial';
 import { api, asApiError, fieldErrors } from '../api';
 import { t } from '../i18n';
 import { Button } from '../ui/button';
@@ -22,8 +21,6 @@ export function SetupPage() {
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string>();
   const [pending, setPending] = useState(false);
-  const [trial, setTrial] = useState(true);
-  const [news, setNews] = useState(false);
   const formRef = useFocusFirstError(errors);
 
   // The form shows at once; an installation that is already set up goes on to the app.
@@ -57,19 +54,9 @@ export function SetupPage() {
     if (Object.values(invalid).some(Boolean)) return;
     setPending(true);
     try {
-      const orgName = value('orgName').trim();
-      const done = await api<{ installationId: string }>('/api/setup', {
-        body: { code: value('code').trim(), orgName, admin },
+      await api('/api/setup', {
+        body: { code: value('code').trim(), orgName: value('orgName').trim(), admin },
       });
-      if (trial) {
-        // Not reaching agentome.ai does not hold the setup up: Admin → License asks again.
-        await askTrial({
-          email: admin.email,
-          company: orgName,
-          installation: done.installationId,
-          consent: news,
-        }).catch(() => undefined);
-      }
       navigate('/', { replace: true });
     } catch (caught) {
       const error = asApiError(caught);
@@ -114,22 +101,6 @@ export function SetupPage() {
             {(control) => <PasswordInput {...control} name="confirm" autoComplete="new-password" />}
           </Field>
         </fieldset>
-        <div className="grid gap-3">
-          <CheckField
-            label={t('auth.setup.trial')}
-            hint={t('auth.setup.trialHint')}
-            checked={trial}
-            onChange={setTrial}
-          />
-          {trial && (
-            <CheckField
-              label={t('admin.trial.news')}
-              hint={t('admin.trial.newsHint')}
-              checked={news}
-              onChange={setNews}
-            />
-          )}
-        </div>
         <div className="grid gap-4">
           {formError && <FormError>{formError}</FormError>}
           <Button type="submit" variant="primary" disabled={pending} className="w-full">
