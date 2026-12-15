@@ -76,6 +76,16 @@ describe('the skills', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('never shows an empty SKILL.md box: it says when there is only a header', async () => {
+    const mine = skill('s1', 'payments-fixtures', admin.id, 'private');
+    renderLibrary({
+      'GET /api/library/skills': { skills: [mine] },
+      'GET /api/library/skills/s1': { ...mine, content: '---\nname: payments-fixtures\n---\n' },
+    });
+    const shown = await pane('payments-fixtures');
+    expect(await shown.findByText('This SKILL.md has its name and description only.')).toBeTruthy();
+  });
+
   it("edits the author's skill into a new version, and offers no Edit on someone else's", async () => {
     const mine = skill('s1', 'payments-fixtures', admin.id, 'private');
     const theirs = skill('s2', 'release-notes', 'u9', 'org');

@@ -60,9 +60,11 @@ export type AgentSheetProps = {
 };
 
 const policies = ['allow', 'ask', 'deny'] as const;
-const policyWord = { allow: 'can', ask: 'ask owner', deny: 'never' };
-// Normal is quiet: "can" is the control gray, the human gate is Sign-off, "never" the ink stop.
-const policyColor = { allow: 'bg-line-control', ask: 'bg-accent', deny: 'bg-ink' };
+// The same words as the editor's policies, so a count here reads as the choice made there.
+const policyWord = { allow: 'allow', ask: 'ask', deny: 'deny' };
+// Normal is quiet: "allow" is the control gray, the human gate is Sign-off, "deny" the red of
+// the editor's Deny.
+const policyColor = { allow: 'bg-line-control', ask: 'bg-accent', deny: 'bg-failed' };
 // The weight of the ring follows the weight of the access.
 const levelRing = {
   owner: 'bg-ink text-ink-inverse',

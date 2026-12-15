@@ -461,7 +461,7 @@ export async function listTemplates(db: Db) {
     .where(and(eq(catalogItems.kind, 'template'), isNull(catalogItems.ownerUserId)))
     .orderBy(asc(catalogItems.name));
   return rows.map(({ id, name, version, spec }) => {
-    const { description, roleTitle, modelPref } = TemplateSpec.parse(spec);
+    const { description, roleTitle, modelPref, instructions } = TemplateSpec.parse(spec);
     return {
       id,
       name,
@@ -469,6 +469,7 @@ export async function listTemplates(db: Db) {
       description,
       roleTitle,
       modelPref: modelPref ?? null,
+      instructions,
     };
   });
 }
