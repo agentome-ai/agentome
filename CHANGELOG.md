@@ -25,6 +25,7 @@ and the server seat needs the new `seat-guard` service (see Upgrading from 0.4.9
 
 - **The server seat runs each run's CLI and the agent's commands in containers of their own.** An agent with a shell on the server seat ran its commands beside the seat's connection, whose token takes the server agents of everyone: it could read the token and take another person's agent's run. Now the seat makes two containers for each run through its own docker guard, the new `seat-guard` service, as a person's place does: they mount only the run's folders and the CLI, never the seat's connection, and run under gVisor where Docker has it. Where it has not they run under runc, apart from the seat but on the host's kernel, and the run says so in its transcript (`weaker_isolation`). `AGENTOME_SEAT_RUNTIME` names the runtime instead (deploy/OPERATIONS.md, The seat's runs in containers of their own).
 - A server seat's runs are reported by the seat's token only: the run's token, which the agent holds as its model key, no longer writes the run's transcript or ends it.
+- The seat image's npm is 11, which has no cross-spawn, in place of the base image's npm 10 with cross-spawn 7.0.6 (CVE-2026-137199, exploitable on Windows alone).
 
 ### Added
 

@@ -87,7 +87,11 @@ ENV PATH=/usr/local/go/bin:$PATH \
     DOTNET_NOLOGO=1
 ARG CLAUDE_CODE_VERSION=2.1.280
 ARG CODEX_VERSION=0.163.0
-RUN npm install -g @openai/codex@${CODEX_VERSION} \
+# npm 11 in place of the base image's npm 10, which bundles cross-spawn 7.0.6 (CVE-2026-137199,
+# Windows alone, but critical with a fix, so it stops the release's gate); npm 11 bundles none.
+ARG NPM_VERSION=11.21.3
+RUN npm install -g npm@${NPM_VERSION} \
+ && npm install -g @openai/codex@${CODEX_VERSION} \
  && mkdir -p /usr/local/lib/agentome/claude-code \
  && cd /usr/local/lib/agentome/claude-code \
  && printf '{ "name": "agentome-seat-claude-code", "private": true }\n' > package.json \
