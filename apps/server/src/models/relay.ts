@@ -238,7 +238,7 @@ export const relayRoutes: FastifyPluginAsync<{
       };
       reply.raw.once('close', release);
       // The run's own month, before its call costs anything more: a spent budget refuses the
-      // call, as it refuses a new run (budgets/service.ts).
+      // call, as it refuses a new run (budgets/service.ts, src/ee/budgets.ts).
       if (
         upstream.taskId &&
         Date.now() - (budgetSeen.get(upstream.runId) ?? 0) > BUDGET_CHECKED_MS

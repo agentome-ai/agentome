@@ -81,4 +81,4 @@ that read. For Claude Desktop, put the command in `claude_desktop_config.json`:
 
 How Agentome works, how to set it up and run it: [agentome.ai](https://agentome.ai) and
 [github.com/agentome-ai/agentome](https://github.com/agentome-ai/agentome). Licensed under the
-[Elastic License 2.0](https://github.com/agentome-ai/agentome/blob/main/LICENSE).
+[Apache License 2.0](https://github.com/agentome-ai/agentome/blob/main/LICENSE).

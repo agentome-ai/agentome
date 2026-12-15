@@ -1,4 +1,3 @@
-import { createPublicKey, type KeyObject, verify } from 'node:crypto';
 import {
   agents,
   and,
@@ -11,23 +10,24 @@ import {
   teams,
 } from '@agentome/db';
 import type { FastifyRequest } from 'fastify';
-import { z } from 'zod';
 import { deriveKey } from '../auth.js';
 import { AppError } from '../errors.js';
-import { type LicensePayload, PREFIX } from './sign.js';
-
-export { signLicense } from './sign.js';
+import {
+  edition,
+  type EnterpriseFeature,
+  FREE,
+  type LicenseTerms,
+  licenseRequired,
+  onEditionChange,
+} from './edition.js';
 
 // The license. Without a key Agentome is Free, with no end: up to five
 // active agents and one team, on computers, without monthly budgets. A key the owner signs makes
-// it Enterprise until the key's end and 14 days of grace after. An installation over Free
-// without a key that holds is read-only: viewing and history work, nothing new runs and nothing
-// changes, until a new key or until it is cut back to Free. The key's agent limit is soft: the
-// peak is kept and shown, never enforced.
-
-/** The owner's public key; the private half never leaves the owner's machine. */
-// A public key, so the release's secret scan is told to pass it.
-const OWNER_KEY = 'MCowBQYDK2VwAyEAO77iJmyvCRlUWW7VjFDt+LAQeNEdUvScVt5k0YUh6rs='; // gitleaks:allow
+// it Enterprise until the key's end and 14 days of grace after. Reading a key is the
+// Enterprise edition's (edition.ts); the Community edition reads none, so it is always Free. An
+// installation over Free without a key that holds is read-only: viewing and history work,
+// nothing new runs and nothing changes, until a new key or until it is cut back to Free. The
+// key's agent limit is soft: the peak is kept and shown, never enforced.
 
 const DAY_MS = 86_400_000;
 const GRACE_DAYS = 14;
@@ -36,33 +36,9 @@ const CACHE_MS = 60_000;
 /** How far the clock may go before the latest time seen is written down again. */
 const SEEN_STEP_MS = 3_600_000;
 
-/** What Free allows. */
-export const FREE = { agents: 5, teams: 1 } as const;
+export { FREE, type EnterpriseFeature, licenseRequired } from './edition.js';
 
-const Payload = z.object({
-  id: z.string().min(1),
-  company: z.string().min(1),
-  issuedAt: z.iso.datetime(),
-  expiresAt: z.iso.datetime(),
-  agents: z.number().int().positive().nullable(),
-  // The installation the key is for; a key without one works anywhere.
-  installation: z.string().min(1).optional(),
-});
-
-export const publicKeyOf = (base64Der: string) =>
-  createPublicKey({ key: Buffer.from(base64Der, 'base64'), format: 'der', type: 'spki' });
-
-let ownerKey = publicKeyOf(OWNER_KEY);
 let installationId = '';
-
-/**
- * The key licenses are checked against. Tests sign with a pair of their own and pass it to
- * buildApp; never the environment, which would be a way around the license for anyone.
- */
-export function useLicenseKey(key: KeyObject): void {
-  ownerKey = key;
-  forgetLicense();
-}
 
 /**
  * This installation's id, which a key may be bound to: drawn from the secret key, so it stays
@@ -79,37 +55,8 @@ export function useInstallation(id: string): void {
 
 const invalid = (message: string) => new AppError('invalid_license', message);
 
-/** What a key licenses, or invalid_license saying what is wrong with it. */
-export function readLicense(key: string): LicensePayload {
-  const [prefix, body = '', signature = '', ...rest] = key.trim().split('.');
-  if (prefix !== PREFIX || rest.length > 0) {
-    throw invalid('This is not an Agentome license key. Paste the whole key you were given.');
-  }
-  // A signature of the wrong length throws rather than failing: both are a key that is not ours.
-  const signed = (() => {
-    try {
-      return verify(
-        null,
-        Buffer.from(`${PREFIX}.${body}`),
-        ownerKey,
-        Buffer.from(signature, 'base64url'),
-      );
-    } catch {
-      return false;
-    }
-  })();
-  if (!signed) throw invalid('This license key was not issued for Agentome, or it was changed.');
-  let json: unknown;
-  try {
-    json = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-  } catch {
-    throw invalid('This license key is damaged. Paste the whole key you were given.');
-  }
-  const parsed = Payload.safeParse(json);
-  if (!parsed.success)
-    throw invalid('This license key is damaged. Paste the whole key you were given.');
-  return parsed.data;
-}
+/** What a key licenses, by the edition, or invalid_license saying what is wrong with it. */
+export const readLicense = (key: string): LicenseTerms => edition().readLicense(key);
 
 export type LicenseStatus = 'free' | 'valid' | 'grace' | 'read_only';
 
@@ -139,6 +86,8 @@ export function forgetLicense(): void {
   cache = undefined;
 }
 
+onEditionChange(forgetLicense);
+
 /** What the license reads and writes: the installation row and the agents, in or out of a transaction. */
 type Store = Pick<Db, 'select' | 'update'>;
 
@@ -150,7 +99,7 @@ export async function licenseState(db: Store, now = Date.now()): Promise<License
 }
 
 /** The key's terms, or null when there is none or it is not good for this installation. */
-function keyOf(stored: string | null): LicensePayload | null {
+function keyOf(stored: string | null): LicenseTerms | null {
   if (!stored) return null;
   try {
     const license = readLicense(stored);
@@ -251,25 +200,6 @@ export async function applyLicense(db: Db, key: string): Promise<LicenseState> {
   forgetLicense();
   return licenseState(db);
 }
-
-/** What Enterprise adds, as a refusal names it. */
-export type EnterpriseFeature =
-  'agents' | 'teams' | 'server_agents' | 'budgets' | 'analytics' | 'keycloak';
-
-const featureWords: Record<EnterpriseFeature, string> = {
-  agents: `More than ${FREE.agents} active agents need a license key.`,
-  teams: 'More than one team needs a license key.',
-  server_agents: 'Agents on the server need a license key.',
-  budgets: 'Monthly budgets need a license key.',
-  analytics: "An agent's quality needs a license key.",
-  keycloak: 'Sign-in with Keycloak needs a license key.',
-};
-
-export const licenseRequired = (feature: EnterpriseFeature) =>
-  new AppError(
-    'license_required',
-    `${featureWords[feature]} Without one Agentome is Free; an admin adds a key in Admin → License.`,
-  );
 
 /**
  * Whether people may sign in with Keycloak: while a key holds and in its grace. After

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-Agentome-Enterprise
+// Copyright 2026 Vasilii Matveev. Agentome Enterprise, under src/ee/LICENSE, not Apache 2.0.
+
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,9 +20,9 @@ import {
 import { eq } from '@agentome/db';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildApp } from '../src/app.js';
-import { loadConfig } from '../src/config.js';
-import { licenseEnterprise, secondStepForAdmins, setupCodeIn } from './app.js';
+import { buildApp } from '../../app.js';
+import { loadConfig } from '../../config.js';
+import { licenseEnterprise, secondStepForAdmins, setupCodeIn } from '../../../test/app.js';
 
 // An agent's quality: four tasks this month and one older. One merged at the
 // first go, one merged after a person and a failed pipeline sent it back, one a person closed

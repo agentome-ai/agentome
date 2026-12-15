@@ -4,7 +4,7 @@
 // opens with any tar. The data directory holds the secret key and what is derived from it, and
 // stays out: with the key beside it, one backup that leaked would open every token in it.
 import { spawn, type StdioOptions } from 'node:child_process';
-import { createPrivateKey, randomUUID } from 'node:crypto';
+import { createPrivateKey, type KeyObject, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,8 +12,6 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import postgres from 'postgres';
 import { loadConfig, loadStorageConfig } from './config.js';
-// The signing alone: the CLI runs without the workspace packages' build (license/sign.ts).
-import { signLicense } from './license/sign.js';
 import { setupCode } from './setup-code.js';
 
 type Storage = ReturnType<typeof loadStorageConfig>;
@@ -154,6 +152,25 @@ async function inStaging(work: (dir: string) => Promise<void>) {
   }
 }
 
+// The signing alone, from the Enterprise edition (src/ee/license/sign.ts), which imports nothing
+// of the workspace packages: the CLI runs without their build. A variable, not a literal, so the
+// core builds without src/ee/.
+const SIGNING = './ee/license/sign.js';
+
+type Signing = {
+  signLicense(privateKey: KeyObject, payload: Record<string, unknown>): string;
+};
+
+async function signing(): Promise<Signing> {
+  try {
+    return (await import(SIGNING)) as Signing;
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code !== 'ERR_MODULE_NOT_FOUND') throw error;
+    throw new CliError('this build is the Community edition, which has no license keys');
+  }
+}
+
 /** `agentome license sign`: a license key signed with the owner's private key. */
 async function signCommand(args: string[]): Promise<string> {
   const { values } = parseArgs({
@@ -178,6 +195,7 @@ async function signCommand(args: string[]): Promise<string> {
     throw new CliError('--agents takes a whole number of at least 1');
   }
   const privateKey = createPrivateKey(await readFile(values.key, 'utf8'));
+  const { signLicense } = await signing();
   return signLicense(privateKey, {
     id: randomUUID(),
     company: values.company.trim(),

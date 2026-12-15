@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -13,7 +13,8 @@ import {
 } from '@agentome/db';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { forgetLicense, signLicense, useLicenseKey } from '../src/license/service.js';
+import type { LicenseTerms } from '../src/license/edition.js';
+import { forgetLicense } from '../src/license/service.js';
 import { setupCode } from '../src/setup-code.js';
 
 /** Refuses connections at once: nothing listens on port 1 of localhost. */
@@ -47,12 +48,33 @@ export const setupCodeIn = (dataDir: string) =>
 /** The tests' own license pair: no test signs with the owner's key, which only the owner has. */
 const licensePair = generateKeyPairSync('ed25519');
 
+/** The Enterprise edition's license keys (src/ee/license/key.ts). */
+export type LicenseKeys = {
+  signLicense(privateKey: KeyObject, payload: LicenseTerms): string;
+  useLicenseKey(key: KeyObject): void;
+};
+
+// A variable, not a literal: the core's tests compile with src/ee/ deleted.
+const KEYS = '../src/ee/license/key.js';
+
+/** License keys, for a suite that needs Enterprise: there are none in the Community edition. */
+export async function licenseKeys(): Promise<LicenseKeys> {
+  try {
+    return (await import(KEYS)) as LicenseKeys;
+  } catch (error) {
+    throw new Error('This suite goes past Free and needs the Enterprise edition, src/ee/', {
+      cause: error,
+    });
+  }
+}
+
 /**
  * Makes an installation that has been set up Enterprise, for a suite that goes past
  * Free: more than five agents or one team, agents on the server, monthly budgets. A key that
  * ended `-days` ago, with a negative `days`.
  */
 export async function licenseEnterprise(db: Pick<Db, 'update'>, days = 3650): Promise<void> {
+  const { signLicense, useLicenseKey } = await licenseKeys();
   useLicenseKey(licensePair.publicKey);
   const key = signLicense(licensePair.privateKey, {
     id: 'tests',

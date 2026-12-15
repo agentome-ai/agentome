@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-Agentome-Enterprise
+// Copyright 2026 Vasilii Matveev. Agentome Enterprise, under src/ee/LICENSE, not Apache 2.0.
+
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,11 +9,12 @@ import { createDb, type Db, installation, migrate, tasks, users } from '@agentom
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildApp } from '../src/app.js';
-import { loadConfig } from '../src/config.js';
-import { forgetLicense, installationIdOf, signLicense } from '../src/license/service.js';
-import { enqueueRun } from '../src/runs/service.js';
-import { secondStepForAdmins, setupCodeIn } from './app.js';
+import { buildApp } from '../../app.js';
+import { loadConfig } from '../../config.js';
+import { forgetLicense, installationIdOf } from '../../license/service.js';
+import { enqueueRun } from '../../runs/service.js';
+import { secondStepForAdmins, setupCodeIn } from '../../../test/app.js';
+import { signLicense, useLicenseKey } from '../license/key.js';
 
 // The license, signed with a pair of the test's own: Free without a key, a key,
 // grace, back to Free or read-only over it, cutting back, the installation a key is made out to,
@@ -62,10 +66,8 @@ beforeAll(async () => {
     AGENTOME_DATA_DIR: dataDir,
     AGENTOME_LOG_LEVEL: 'silent',
   });
-  app = await buildApp(config, {
-    workerBundle: join(dataDir, 'no-bundle.mjs'),
-    licenseKey: owner.publicKey,
-  });
+  app = await buildApp(config, { workerBundle: join(dataDir, 'no-bundle.mjs') });
+  useLicenseKey(owner.publicKey);
   db = createDb(container.getConnectionUri(), () => {});
   const setup = await app.inject({
     method: 'POST',
