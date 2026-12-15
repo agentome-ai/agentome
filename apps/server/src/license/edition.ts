@@ -41,8 +41,6 @@ export type LicenseTerms = {
   agents: number | null;
   /** The installation it is made out to; without one the key works anywhere. */
   installation?: string;
-  /** A trial key, signed by agentome.ai's trial pair rather than the owner's. */
-  trial?: boolean;
 };
 
 /** The database, or a transaction in it. */

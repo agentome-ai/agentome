@@ -23,7 +23,6 @@ import { signLicense, useLicenseKey } from '../license/key.js';
 const DAY = 86_400_000;
 const owner = generateKeyPairSync('ed25519');
 const stranger = generateKeyPairSync('ed25519');
-const trialPair = generateKeyPairSync('ed25519');
 
 let container: StartedPostgreSqlContainer;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -68,7 +67,7 @@ beforeAll(async () => {
     AGENTOME_LOG_LEVEL: 'silent',
   });
   app = await buildApp(config, { workerBundle: join(dataDir, 'no-bundle.mjs') });
-  useLicenseKey(owner.publicKey, trialPair.publicKey);
+  useLicenseKey(owner.publicKey);
   db = createDb(container.getConnectionUri(), () => {});
   const setup = await app.inject({
     method: 'POST',
@@ -273,67 +272,5 @@ describe('the license', () => {
         })
       ).statusCode,
     ).toBe(200);
-  });
-});
-
-describe('a trial key', () => {
-  // As agentome.ai signs one: the trial pair, a trial, one installation, a month.
-  const trialKey = (
-    fields: { days?: number; trial?: boolean; installation?: string | null } = {},
-    privateKey = trialPair.privateKey,
-  ) => {
-    const { days = 30, trial = true, installation = thisInstallation() } = fields;
-    return signLicense(privateKey, {
-      id: 'trial-1',
-      company: 'Acme',
-      issuedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + days * DAY).toISOString(),
-      agents: null,
-      ...(trial && { trial }),
-      ...(installation && { installation }),
-    });
-  };
-
-  it('makes the installation Enterprise for its month, as a trial without grace', async () => {
-    const response = await call('PUT', '/api/admin/license', { key: trialKey() });
-    expect(response.statusCode).toBe(200);
-    const state = response.json();
-    expect(state).toMatchObject({
-      status: 'valid',
-      enterprise: true,
-      trial: true,
-      graceEndsAt: null,
-    });
-    expect((await call('POST', '/api/agents', { name: 'On trial' })).statusCode).toBe(201);
-  });
-
-  it('ends at its end, without grace', async () => {
-    const ended = await call('PUT', '/api/admin/license', { key: trialKey({ days: 0.001 }) });
-    expect(ended.statusCode).toBe(200);
-    await db.update(installation).set({ licenseSeenAt: new Date(Date.now() + DAY) });
-    forgetLicense();
-    const state = await license();
-    expect(state).toMatchObject({ enterprise: false, trial: true });
-    expect(['free', 'read_only']).toContain(state.status);
-    await db.update(installation).set({ licenseSeenAt: new Date() });
-  });
-
-  it('is refused when the trial pair signs more than a trial', async () => {
-    for (const key of [
-      trialKey({ days: 365 }),
-      trialKey({ trial: false }),
-      trialKey({ installation: null }),
-      trialKey({ installation: '0000-0000-0000-0000' }),
-      trialKey({}, stranger.privateKey),
-    ]) {
-      const response = await call('PUT', '/api/admin/license', { key });
-      expect(response.statusCode).toBe(400);
-      expect(response.json()).toMatchObject({ error: { code: 'invalid_license' } });
-    }
-  });
-
-  it("gives way to the owner's key", async () => {
-    const keyed = await call('PUT', '/api/admin/license', { key: keyFor(365) });
-    expect(keyed.json()).toMatchObject({ status: 'valid', trial: false });
   });
 });

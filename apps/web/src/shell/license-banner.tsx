@@ -4,24 +4,16 @@ import { t, tn } from '../i18n';
 import { textLink } from '../ui/properties';
 
 /**
- * A line over every page when the license needs someone: on a trial or in a key's grace,
- * when it ends and what happens then; over Free without a key, that Agentome is read-only.
- * Nothing on Free or while a bought key holds.
+ * A line over every page when the license needs someone: in a key's grace,
+ * what happens when it ends; over Free without a key, that Agentome is read-only. Nothing on
+ * Free or while a key holds.
  */
 export function LicenseBanner({ admin }: { admin: boolean }) {
   const { license } = useLicense();
-  if (!license) return null;
-  const onTrial = license.trial && license.status === 'valid';
-  if (!onTrial && license.status !== 'grace' && license.status !== 'read_only') return null;
+  if (!license || (license.status !== 'grace' && license.status !== 'read_only')) return null;
   const fix = admin ? (
     <Link to="/admin/license" className={textLink}>
-      {t(
-        license.status === 'read_only'
-          ? 'shell.license.addOrCut'
-          : onTrial
-            ? 'shell.license.add'
-            : 'shell.license.addNew',
-      )}
+      {t(license.status === 'read_only' ? 'shell.license.addOrCut' : 'shell.license.addNew')}
     </Link>
   ) : (
     t('shell.license.askAdmin')
@@ -40,14 +32,7 @@ export function LicenseBanner({ admin }: { admin: boolean }) {
         aria-hidden="true"
         className={`mr-2 inline-block size-1.5 -translate-y-px rounded-full ${readOnly ? 'bg-failed' : 'bg-waiting'}`}
       />
-      {onTrial ? (
-        <>
-          {tn(license.over.length > 0 ? 'shell.license.trialOver' : 'shell.license.trial', {
-            ends: licenseDay(license.expiresAt ?? ''),
-          })}{' '}
-          {fix}
-        </>
-      ) : readOnly ? (
+      {readOnly ? (
         <>
           <b className="font-medium">{t('shell.license.readOnly')}</b>{' '}
           {t('shell.license.readOnlyText')} {fix}
