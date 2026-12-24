@@ -378,18 +378,25 @@ async function runtimeOf(
 }
 
 /**
- * What a seat left behind when it stopped mid-run, and what seats gone left: a seat takes one run
- * at a time, so as it asks for its next, whatever carries its own name is no run of its now.
+ * What a seat left behind when it stopped mid-run, and what seats gone left. A seat names the runs
+ * it has `going` as it asks for its next, a task and an answer in a chat at most: whatever else
+ * carries its name is no run of its now.
  */
-export async function sweepSeatRuns(docker: string, owner: string, seats: Set<string>) {
+export async function sweepSeatRuns(
+  docker: string,
+  owner: string,
+  seats: Set<string>,
+  going: ReadonlySet<string> = new Set(),
+) {
   const made = (
     await call(docker, 'GET', `/containers/json?all=true&filters=${filter([SEAT_RUN_LABEL])}`)
   ).body as Listed[] | undefined;
   for (const left of made ?? []) {
     const by = (left.Labels?.[SEAT_OWNER_LABEL] ?? '').slice(0, 12);
     const name = (left.Names?.[0] ?? '').replace(/^\//, '');
-    if (!SEAT_RUN_NAME.test(name)) continue;
-    if (by === owner.slice(0, 12) || !seats.has(by)) {
+    const run = SEAT_RUN_NAME.exec(name)?.[1];
+    if (run === undefined) continue;
+    if ((by === owner.slice(0, 12) && !going.has(run)) || !seats.has(by)) {
       await call(docker, 'DELETE', `/containers/${encodeURIComponent(name)}?force=true`);
     }
   }
@@ -450,10 +457,11 @@ export function seatGuard(
       if (route === SEAT_RUN_PLACE_PATH) {
         const owner = String(body?.owner ?? '');
         if (!SEAT_OWNER.test(owner)) return refuse(send, `the seat ${owner}`);
+        const going = new Set(Array.isArray(body?.going) ? body.going.map(String) : []);
         try {
           const { seats, ...place } = await seatRunPlace(dockerSocket, settings);
           if (!seats.has(owner.slice(0, 12))) return refuse(send, `the seat ${owner}, not running`);
-          await sweepSeatRuns(dockerSocket, owner, seats);
+          await sweepSeatRuns(dockerSocket, owner, seats, going);
           if (!place.gvisor) {
             log(
               "seat-guard: Docker has no gVisor here, so the seat's runs run under runc: apart from the seat and its token, but on the host's kernel",

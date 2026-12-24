@@ -134,7 +134,8 @@ flowchart LR
 - **Projects, tasks and runs:** each project has its agents, repositories, Jira connection and
   knowledge. Runs stream their plan and transcript live. Comments on a task go to its next run.
 - **Teams:** a lead splits a task among members who work in parallel on the same branch. Teams can
-  be nested and arranged by dragging on a chart.
+  be nested and arranged by dragging on a chart. In a team's chat (beta) you talk to the lead or to
+  one agent, and work it finds becomes a task.
 - **Approvals and limits:** approvals with full context on the web and as phone push notifications,
   limits per run (time, turns, tokens), monthly budgets, and 30-day agent quality.
 - **Schedules and handovers:** recurring tasks, and handing an agent to another person for good or
@@ -173,7 +174,7 @@ In n8n, the community node [n8n-nodes-agentome](https://github.com/agentome-ai/n
 gives agents tasks, waits for results and decides approvals from a workflow.
 
 <p align="center">
-  <img src="docs/img/dashboard-dark.jpg" alt="The dashboard: agents at work, steps that wait for a person, projects with their week of runs and cost, work ready for review and runs that failed." width="900">
+  <img src="docs/img/dashboard-dark.jpg" alt="The dashboard: agents at work, steps that wait for a person, work ready for review and runs that failed." width="900">
 </p>
 
 ## Install options

@@ -200,10 +200,63 @@ describe('server seats', () => {
         headers: { cookie: memberCookie },
         payload,
       });
-    expect(
-      (await patch({ modelPref: 'anthropic/claude-sonnet-4.5' })).json().error.message,
-    ).toContain('Codex runs the others');
-    expect((await patch({ modelPref: 'openai/gpt-5' })).statusCode).toBe(200);
+    // Either engine runs any model a gateway lists, as the editor offers them.
+    for (const engine of ['codex', 'claude-code']) {
+      for (const modelPref of ['openai/gpt-5', 'anthropic/claude-sonnet-4.5']) {
+        expect((await patch({ engine, modelPref })).statusCode, `${engine}, ${modelPref}`).toBe(
+          200,
+        );
+      }
+    }
+    const unlisted = await patch({ modelPref: 'openai/gpt-9' });
+    expect(unlisted.statusCode).toBe(400);
+    expect(unlisted.json().error.message).toContain('Pick a model of');
+  });
+
+  it("keep a vendor's own models to the engine of their format", async () => {
+    const connect = async (kind: 'anthropic' | 'openai', model: string) => {
+      const [made] = await db
+        .insert(modelConnections)
+        .values({
+          name: `${kind} direct`,
+          kind,
+          baseUrl: `https://api.${kind}.com`,
+          keyCiphertext: 'unused',
+          models: [model],
+          createdBy: memberId,
+        })
+        .returning({ id: modelConnections.id });
+      return { modelConnectionId: made?.id, modelPref: model };
+    };
+    // Of no run: one left in the queue would be the next tests' to claim.
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/agents',
+      headers: { cookie: memberCookie },
+      payload: { name: 'On a vendor' },
+    });
+    const patch = (payload: object) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/agents/${created.json<{ id: string }>().id}`,
+        headers: { cookie: memberCookie },
+        payload: { runsOn: 'server', ...payload },
+      });
+    const claude = await connect('anthropic', 'claude-opus-4-1');
+    const gpt = await connect('openai', 'gpt-5');
+    expect((await patch({ engine: 'claude-code', ...claude })).statusCode).toBe(200);
+    expect((await patch({ engine: 'codex', ...gpt })).statusCode).toBe(200);
+    expect((await patch({ engine: 'codex', ...claude })).json().error.message).toContain(
+      'Codex does not run claude-opus-4-1',
+    );
+    expect((await patch({ engine: 'claude-code', ...gpt })).json().error.message).toContain(
+      'Claude Code does not run gpt-5',
+    );
+    // Gone again: a later test reads every connection there is.
+    expect((await patch({ runsOn: 'laptop', modelConnectionId: null })).statusCode).toBe(200);
+    for (const { modelConnectionId } of [claude, gpt]) {
+      await db.delete(modelConnections).where(eq(modelConnections.id, modelConnectionId ?? ''));
+    }
   });
 
   it('are places only by a code the server made for a place, and a place code makes nothing else', async () => {
@@ -245,7 +298,7 @@ describe('server seats', () => {
   it('are revoked by any admin, also when whoever connected one is an admin no longer', async () => {
     const pairedBy = async (cookie: string, kind: string) =>
       (await pair(cookie, kind)).json<{ seatId: string; token: string }>();
-    const ask = (method: 'DELETE' | 'POST', url: string, cookie: string) =>
+    const ask = (method: 'DELETE', url: string, cookie: string) =>
       app.inject({ method, url, headers: { cookie } });
     // Connected by the member while they were an admin.
     const theirs = await pairedBy(adminCookie, 'api-server');
@@ -255,14 +308,12 @@ describe('server seats', () => {
     // A member, also one who connected seats once, has no say over the company's others.
     const url = (seat: { seatId: string }) => `/api/seats/${seat.seatId}`;
     expect((await ask('DELETE', url(company), memberCookie)).statusCode).toBe(404);
-    expect((await ask('POST', `${url(company)}/remove`, memberCookie)).statusCode).toBe(404);
     // A person's own computer stays theirs.
     expect((await ask('DELETE', url(computer), adminCookie)).statusCode).toBe(404);
 
     expect((await claim(theirs.token)).statusCode).not.toBe(401);
     expect((await ask('DELETE', url(theirs), adminCookie)).statusCode).toBe(204);
     expect((await claim(theirs.token)).statusCode).toBe(401);
-    expect((await ask('POST', `${url(theirs)}/remove`, adminCookie)).statusCode).toBe(204);
     for (const [seat, cookie] of [
       [company, adminCookie],
       [computer, memberCookie],
@@ -336,12 +387,12 @@ describe('server seats', () => {
     const patch = (cookie: string, payload: object) =>
       app.inject({ method: 'PATCH', url: `/api/agents/${agent.id}`, headers: { cookie }, payload });
     expect((await patch(memberCookie, { runsOn: 'server' })).statusCode).toBe(400);
-    const gpt = await patch(memberCookie, {
+    const unlisted = await patch(memberCookie, {
       runsOn: 'server',
       modelConnectionId: connectionId,
-      modelPref: 'openai/gpt-5',
+      modelPref: 'openai/gpt-9',
     });
-    expect(gpt.json().error.message).toContain('Claude models only');
+    expect(unlisted.json().error.message).toContain('Pick a model of');
     const set = await patch(memberCookie, {
       runsOn: 'server',
       modelConnectionId: connectionId,
@@ -1392,6 +1443,38 @@ describe("a person's place, made from Computers", () => {
     const revoked = await call('DELETE', `/api/seats/${seat?.id}`, { cookie: memberCookie });
     expect(revoked.statusCode).toBe(204);
     expect(orders).toEqual([`remove ${memberId}`]);
+  });
+
+  it('goes, off the list too, when an admin revokes it in the browser; a newer one stays', async () => {
+    orders.length = 0;
+    const old = (await pair(memberCookie, 'subscription-server')).json<{ seatId: string }>();
+    const url = `/api/seats/${old.seatId}`;
+    const made = await placesApp.inject({
+      method: 'POST',
+      url: '/api/me/tokens',
+      headers: { cookie: adminCookie },
+      payload: { name: 'Script', scope: 'write', expiresInDays: 7 },
+    });
+    const byToken = await placesApp.inject({
+      method: 'DELETE',
+      url,
+      headers: { authorization: `Bearer ${made.json<{ token: string }>().token}` },
+    });
+    expect(byToken.statusCode).toBe(403);
+    expect(orders).toEqual([]);
+
+    // The member's place, not the admin's own.
+    expect((await call('DELETE', url)).statusCode).toBe(204);
+    expect(orders).toEqual([`remove ${memberId}`]);
+
+    // The old seat revoked once more does not take the container of the place made since.
+    const newer = (await pair(memberCookie, 'subscription-server')).json<{ seatId: string }>();
+    expect((await call('DELETE', url)).statusCode).toBe(204);
+    expect(orders).toEqual([`remove ${memberId}`]);
+    const listed = (await call('GET', '/api/seats')).json<{ id: string }[]>();
+    expect(listed.map((seat) => seat.id)).toContain(newer.seatId);
+    expect(listed.map((seat) => seat.id)).not.toContain(old.seatId);
+    await call('DELETE', `/api/seats/${newer.seatId}`);
   });
 
   it('runs each run in a container of its own, which only the place asks for, and reports it by its token', async () => {

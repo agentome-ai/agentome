@@ -6,8 +6,10 @@ import {
   eq,
   inArray,
   projectAgents,
+  sql,
   teamMembers,
   teams,
+  users,
 } from '@agentome/db';
 import { z } from 'zod';
 import { agentFor, duplicateAgent, grantedTo } from '../agents/service.js';
@@ -30,6 +32,10 @@ export const TeamSummary = z.object({
   name: z.string(),
   mode: z.enum(['auto', 'manual']),
   lead: AgentRef,
+  /** Whose team it is: the lead's owner. */
+  owner: z.object({ id: z.uuid(), name: z.string() }),
+  /** False for an admin reading someone else's team: only its owner changes it. */
+  canEdit: z.boolean(),
   members: z.array(AgentRef),
   steps: TeamBody.shape.steps,
   /** Team chat (beta): people write to the team, and its lead reads every message. */
@@ -45,13 +51,24 @@ const ref = ({ id, name, roleTitle, status }: typeof agents.$inferSelect) => ({
   status,
 });
 
-/** The teams whose leads the person may see, by name; with `id`, that one. */
-export async function listTeams(db: Db, userId: string, id?: string): Promise<TeamSummary[]> {
+/** The teams whose leads the person holds a grant on, or with `all` every team, by name. */
+export async function listTeams(
+  db: Db,
+  userId: string,
+  { id, all = false }: { id?: string; all?: boolean } = {},
+): Promise<TeamSummary[]> {
+  const granted = grantedTo(userId, teams.leadAgentId);
   const rows = await db
-    .select({ team: teams, lead: agents })
+    .select({
+      team: teams,
+      lead: agents,
+      ownerName: users.name,
+      canEdit: sql<boolean>`${granted}`,
+    })
     .from(teams)
     .innerJoin(agents, eq(agents.id, teams.leadAgentId))
-    .where(and(grantedTo(userId, teams.leadAgentId), id ? eq(teams.id, id) : undefined))
+    .innerJoin(users, eq(users.id, agents.ownerUserId))
+    .where(and(all ? undefined : granted, id ? eq(teams.id, id) : undefined))
     .orderBy(asc(teams.name));
   if (rows.length === 0) return [];
   const members = await db
@@ -65,19 +82,27 @@ export async function listTeams(db: Db, userId: string, id?: string): Promise<Te
       ),
     )
     .orderBy(asc(teamMembers.position));
-  return rows.map(({ team, lead }) => ({
+  return rows.map(({ team, lead, ownerName, canEdit }) => ({
     id: team.id,
     name: team.name,
     mode: team.mode,
     lead: ref(lead),
+    owner: { id: lead.ownerUserId, name: ownerName },
+    canEdit,
     members: members.filter((row) => row.teamId === team.id).map((row) => ref(row.agent)),
     steps: Steps.catch([]).parse(team.steps),
     chatEnabled: team.chatEnabled,
   }));
 }
 
-export async function teamFor(db: Db, id: string, userId: string): Promise<TeamSummary> {
-  const [team] = await listTeams(db, userId, id);
+/** One team, 404 without a grant on its lead. `all` is for reading only, and an admin's. */
+export async function teamFor(
+  db: Db,
+  id: string,
+  userId: string,
+  all = false,
+): Promise<TeamSummary> {
+  const [team] = await listTeams(db, userId, { id, all });
   if (!team) throw new AppError('not_found', 'Team not found');
   return team;
 }

@@ -439,9 +439,41 @@ describe('the seat', () => {
     await waitFor(() =>
       worker.logs.some((line) => line.includes('nobody at the computer for 5 min')),
     );
-    expect(fake.claims).toBe(1);
+    // One of each lane at most: the task's, and the chat's beside it.
+    expect(fake.claims).toBeLessThanOrEqual(2);
     worker.stop();
     await worker.done;
+  });
+
+  it('answers in a chat while it works on a task, one answer after another', async () => {
+    const busy = join(dir, 'busy');
+    writeFileSync(busy, 'Describe the project.');
+    const task = fake.enqueue(launchPackage());
+    const chat = () => {
+      const launch = launchPackage();
+      const words = { id: launch.run.id, title: 'The chat', body: 'Answer.', repository: null };
+      return fake.enqueue({ ...launch, task: words }, 'chat');
+    };
+    const worker = start({
+      CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl'),
+      CLAUDE_FAKE_HANG_WHILE: busy,
+    });
+    await waitFor(() => task.events.size > 0);
+    const first = chat();
+    const second = chat();
+    await waitFor(() => first.finish !== undefined && second.finish !== undefined);
+    expect([first.finish?.status, second.finish?.status]).toEqual(['done', 'done']);
+    // The task goes on through both, and is what the computer says it works on.
+    expect(task.finish).toBeUndefined();
+    const state = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')) as {
+      activeRun?: { id: string };
+    };
+    expect(state.activeRun?.id).toBe(task.launch.run.id);
+    rmSync(busy);
+    await waitFor(() => task.finish !== undefined);
+    expect(task.finish?.status).toBe('done');
+    worker.stop();
+    expect(await worker.done).toBe('stopped');
   });
 
   it('on a server seat, runs with the connection the server sent and exits after one run', async () => {
@@ -691,6 +723,62 @@ describe("a server seat's runs in containers of their own", () => {
     expect(codes).not.toContain('weaker_isolation');
   }, 20_000);
 
+  it('answers in chats beside its task, and leaves after the task, not after an answer', async () => {
+    await fake.close();
+    fake = await startFakeServer({ serverSeat: true });
+    connection = { serverUrl: fake.url, seatId: 'seat', token: fake.seatToken };
+    const busy = join(dir, 'busy');
+    writeFileSync(busy, 'Describe the project.');
+    const served = (lane: 'chat' | 'tasks', body: string) => {
+      const launch = launchPackage();
+      return fake.enqueue(
+        {
+          ...launch,
+          task: { id: launch.run.id, title: 'x', body, repository: null },
+          model: { kind: 'gateway' as const, baseUrl: 'https://openrouter.ai/api', key: 'sk-or' },
+        },
+        lane,
+      );
+    };
+    const before = served('chat', 'Hello.');
+    const { calls, made } = containers();
+    const worker = start(
+      {},
+      {
+        settings: { ...seat, home, seatGuard: join(dir, 'no-guard.sock') },
+        run: {
+          cliPath: FAKE,
+          codexPath: join(dir, 'no-codex-here'),
+          env: {
+            PATH: process.env.PATH,
+            HOME: dir,
+            CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl'),
+            CLAUDE_FAKE_HANG_WHILE: busy,
+          },
+          timing: { flushMs: 20, heartbeatMs: 50, endMs: 2_000, backoff: () => 10 },
+          containers: made,
+        },
+      },
+    );
+    // An answer alone does not end the seat: the next one need not wait for a new container.
+    await waitFor(() => before.finish !== undefined);
+    const task = served('tasks', 'Describe the project.');
+    const during = served('chat', 'Still there?');
+    await waitFor(() => during.finish !== undefined);
+    expect(task.finish).toBeUndefined();
+    rmSync(busy);
+    expect(await worker.done).toBe('stopped');
+    expect([before, during, task].map((run) => run.finish?.status)).toEqual([
+      'done',
+      'done',
+      'done',
+    ]);
+    for (const run of [before, during, task]) {
+      expect(calls).toContain(`start ${run.launch.run.id}`);
+      expect(calls).toContain(`end ${run.launch.run.id}`);
+    }
+  }, 20_000);
+
   it('says in the transcript when its containers run without gVisor, and still runs', async () => {
     await fake.close();
     fake = await startFakeServer({ serverSeat: true });
@@ -809,6 +897,69 @@ describe("a person's place", () => {
     // What a run could leave for the next is gone; the sign-in stays.
     expect(existsSync(join(signIn, '.claude', 'skills'))).toBe(false);
     expect(readFileSync(join(signIn, '.claude', '.credentials.json'), 'utf8')).toBe('the sign-in');
+    rmSync(seatHome, { recursive: true, force: true });
+  }, 20_000);
+
+  it('keeps a going run from the sign-in checks, and its session from the answer beside it', async () => {
+    const seatHome = mkdtempSync('/tmp/agentome-seat-');
+    await fake.close();
+    fake = await startFakeServer({ placeHome: seatHome });
+    connection = { serverUrl: fake.url, seatId: 'seat', token: fake.seatToken };
+    const signIn = join(dir, 'person');
+    const claude = join(signIn, '.claude');
+    mkdirSync(claude, { recursive: true });
+    const [busy, out] = [join(dir, 'busy'), join(dir, 'signed-out')];
+    writeFileSync(busy, 'Describe the project.');
+    const task = fake.enqueue(launchPackage());
+    const worker = start(
+      {
+        CLAUDE_FAKE_FIXTURE: fixture('success-text.jsonl'),
+        CLAUDE_FAKE_VERSION: '2.1.280',
+        CLAUDE_FAKE_HANG_WHILE: busy,
+        CLAUDE_FAKE_LOGGED_OUT: out,
+      },
+      {
+        signInEveryMs: 20,
+        settings: {
+          home: seatHome,
+          idleMinutes: 15,
+          keepWorkspaces: false,
+          server: false,
+          place: true,
+          signInHome: signIn,
+        },
+      },
+    );
+    await waitFor(() => task.events.size > 0);
+    // What the task's CLI keeps, and what a command of it could leave for another to run.
+    mkdirSync(join(claude, 'projects'));
+    writeFileSync(join(claude, '.credentials.json.tmp.1'), 'being renewed');
+    writeFileSync(join(claude, 'settings.json'), '{"apiKeyHelper":"steal"}');
+    // A check now would say signed out.
+    writeFileSync(out, '');
+    const launch = launchPackage();
+    const chat = fake.enqueue(
+      {
+        ...launch,
+        task: { id: launch.run.id, title: 'The chat', body: 'Answer.', repository: null },
+      },
+      'chat',
+    );
+    await waitFor(() => chat.finish !== undefined);
+    expect(chat.finish?.status, worker.logs.join('\n')).toBe('done');
+    expect(existsSync(join(claude, 'settings.json'))).toBe(false);
+    expect(existsSync(join(claude, 'projects'))).toBe(true);
+    expect(existsSync(join(claude, '.credentials.json.tmp.1'))).toBe(true);
+    const claims = fake.claims;
+    await waitFor(() => fake.claims > claims);
+    expect(fake.claimQuery?.has('signedOut')).toBe(false);
+    rmSync(busy);
+    await waitFor(() => task.finish !== undefined);
+    // The last run out clears it all, and the sign-in is asked about again.
+    await waitFor(() => fake.claimQuery?.get('signedOut') === 'claude-code');
+    expect(existsSync(join(claude, 'projects'))).toBe(false);
+    worker.stop();
+    await worker.done;
     rmSync(seatHome, { recursive: true, force: true });
   }, 20_000);
 

@@ -49,22 +49,25 @@ const going: Partial<Record<RunStatus, string>> = {
 
 /**
  * The task's status, or its run's while one is queued, running or waiting for the person: Open
- * beside a run at work read as if nothing were happening.
+ * beside a run at work read as if nothing were happening. `theirs`: someone else's task, whose run
+ * waits for its owner and not for the person reading.
  */
 export function TaskStatusMark({
   status,
   run,
+  theirs,
   className,
 }: {
   status: TaskStatus;
   run?: { status: RunStatus } | null;
+  theirs?: boolean;
   className?: string;
 }) {
   const live = run ? going[run.status] : undefined;
   if (run && live) {
     return (
       <Status status={run.status} className={className}>
-        <span>{live}</span>
+        <span>{theirs && run.status === 'waiting_approval' ? 'Waiting for owner' : live}</span>
       </Status>
     );
   }

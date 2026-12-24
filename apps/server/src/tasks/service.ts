@@ -8,6 +8,7 @@ import {
   eq,
   inArray,
   isNull,
+  ne,
   projectAgents,
   projects,
   runArtifacts,
@@ -31,7 +32,8 @@ import { treeOf } from './subtasks.js';
 import { commentsOf } from './thread.js';
 
 // Tasks: a person sees and changes the tasks of the agents they hold a
-// grant on, through the same check as the agent routes; someone else's task is not found.
+// grant on, through the same check as the agent routes; someone else's task is not found. An
+// admin reads every task (`all`) and changes only their own.
 
 type TaskStatus = (typeof tasks.$inferSelect)['status'];
 
@@ -50,7 +52,7 @@ export const ChangeRequestStatus = z.object({
 });
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 
-function selectTasks(db: Db, where: SQL | undefined, limit: number) {
+function selectTasks(db: Db, userId: string, where: SQL | undefined, limit: number) {
   const latest = db
     .select({
       id: runs.id,
@@ -92,6 +94,10 @@ function selectTasks(db: Db, where: SQL | undefined, limit: number) {
         createdAt: sql<string>`to_char(${tasks.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
         agentName: agents.name,
         agentStatus: agents.status,
+        ownerId: agents.ownerUserId,
+        // By subquery: users is already joined for who created the task.
+        ownerName: sql<string>`(select ${users.name} from ${users} where ${users.id} = ${agents.ownerUserId})`,
+        canEdit: sql<boolean>`${grantedTo(userId, tasks.agentId)}`,
         creatorName: users.name,
         projectId: tasks.projectId,
         projectName: projects.name,
@@ -123,6 +129,8 @@ const summary = (row: TaskRow) => ({
   id: row.id,
   title: row.title,
   agent: { id: row.agentId, name: row.agentName },
+  owner: { id: row.ownerId, name: row.ownerName },
+  canEdit: row.canEdit,
   status: row.status,
   source: row.source,
   repository: row.repository,
@@ -169,6 +177,7 @@ export async function listTasks(
   const { before } = query;
   const rows = await selectTasks(
     db,
+    userId,
     and(
       query.all ? undefined : grantedTo(userId, tasks.agentId),
       query.agent ? eq(tasks.agentId, query.agent) : undefined,
@@ -195,11 +204,12 @@ function questionState(decision: string) {
   return decision === 'pending' ? ('waiting' as const) : ('unanswered' as const);
 }
 
-/** One task with its description and its runs, newest first; 404 without a grant. */
-export async function taskView(db: Db, taskId: string, userId: string) {
+/** One task with its description and its runs, newest first; 404 without a grant, unless `all`. */
+export async function taskView(db: Db, taskId: string, userId: string, all = false) {
   const [row] = await selectTasks(
     db,
-    and(eq(tasks.id, taskId), grantedTo(userId, tasks.agentId)),
+    userId,
+    and(eq(tasks.id, taskId), all ? undefined : grantedTo(userId, tasks.agentId)),
     1,
   );
   if (!row) throw notFound();
@@ -257,7 +267,14 @@ export async function taskView(db: Db, taskId: string, userId: string) {
       .from(toolCalls)
       .innerJoin(runs, eq(runs.id, toolCalls.runId))
       .leftJoin(users, eq(users.id, toolCalls.decidedBy))
-      .where(and(eq(runs.taskId, taskId), eq(toolCalls.tool, 'ask_owner')))
+      .where(
+        and(
+          eq(runs.taskId, taskId),
+          eq(toolCalls.tool, 'ask_owner'),
+          // One still waiting is a request in its owner's Approvals: not an admin's to read.
+          row.canEdit ? undefined : ne(toolCalls.decision, 'pending'),
+        ),
+      )
       .orderBy(asc(toolCalls.createdAt)),
   ]);
   return {

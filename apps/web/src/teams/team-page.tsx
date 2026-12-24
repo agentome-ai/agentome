@@ -1,8 +1,9 @@
-import { Copy, MessagesSquare, UsersRound } from 'lucide-react';
+import { Copy, Download, MessagesSquare, UsersRound } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { type ApiError, api, asApiError } from '../api';
+import { type ApiError, api, asApiError, download } from '../api';
 import { type Agent, useAgents } from '../agents/agents-data';
+import { t } from '../i18n';
 import { ApiErrorState } from '../session';
 import { frame, PageHeader } from '../shell/page-header';
 import { LoadingState } from '../shell/states';
@@ -16,6 +17,7 @@ import { InPlace } from '../ui/in-place';
 import { Switch } from '../ui/switch';
 import { AgentTile, tintOf } from '../ui/tint';
 import { TeamEditor } from './team-editor';
+import { TeamReading } from './team-reading';
 import { agentLabel, type TeamChanges, type TeamSummary } from './teams-data';
 
 /**
@@ -74,6 +76,15 @@ export function TeamPage() {
     }
   }
 
+  async function exportFile() {
+    setFailed(undefined);
+    try {
+      await download(`/api/teams/${id}/export`);
+    } catch (caught) {
+      setFailed(asApiError(caught).message);
+    }
+  }
+
   const header = (title: string, actions?: React.ReactNode, heading?: React.ReactNode) => (
     <PageHeader
       title={title}
@@ -100,6 +111,8 @@ export function TeamPage() {
       </>
     );
   }
+
+  if (team.canEdit === false) return <TeamReading team={team} />;
 
   // Another lead: one of the same owner's active agents, so the members can stay.
   const leads = agents
@@ -163,6 +176,10 @@ export function TeamPage() {
       {header(
         team.name,
         <>
+          <Button onClick={() => void exportFile()}>
+            <Download aria-hidden="true" className="size-3.5" />
+            Export
+          </Button>
           <Button disabled={busy} onClick={() => void duplicate()}>
             <Copy aria-hidden="true" className="size-3.5" />
             {busy ? 'Copying…' : 'Duplicate'}
@@ -178,7 +195,8 @@ export function TeamPage() {
             {team.lead.name}
           </Link>{' '}
           is split between the members, who work at the same time. Duplicate copies the team with
-          copies of its agents, without their memory.
+          copies of its agents, without their memory. Export saves it as a file to import in another
+          Agentome, with its agents' skills and tool policies.
         </p>
         <TeamChat team={team} onChange={change} />
         <TeamEditor
@@ -211,8 +229,7 @@ function TeamChat(props: {
           Team chat <BetaBadge />
         </span>
         <span id={about} className="text-small text-ink-2">
-          People write to the team in a chat. {team.lead.name} reads every message, answers, talks
-          to the members in the open and starts a task when there is work.
+          {t('chat.switch', { lead: team.lead.name })}
         </span>
         {team.chatEnabled && (
           <Link

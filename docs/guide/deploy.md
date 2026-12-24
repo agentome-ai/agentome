@@ -115,7 +115,8 @@ needs and nothing else:
 | A project's services (a database say) | Nothing outside                                           |
 
 An admin opens hosts per project in its **Network** section: the company's GitLab, Jira, a package
-mirror. **Add public package registries** adds npm, PyPI, Maven, Go, NuGet and Docker Hub at once,
+mirror. The section's **Network mode** is **Closed** unless an admin picks **Development**, for the
+public package and image registries, or **Open**, for any public host. **Add public package registries** adds npm, PyPI, Maven, Go, NuGet and Docker Hub at once,
 for a project without a mirror. A host a run was refused shows there for a week, with **Allow**
 beside it; a host allowed that way reaches public addresses only, since a run chose its name. The
 proxy lets a host through on port 443 unless the list names another, connects only to the address

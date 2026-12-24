@@ -11,6 +11,7 @@ import { ChevronRight } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 import { type ApiError, api, asApiError } from '../api';
 import { ApiErrorState, useMe } from '../session';
+import { ViewOnly } from '../shell/everyone';
 import { frame, PageHeader } from '../shell/page-header';
 import { textLink } from '../ui/properties';
 import { EmptyState, LoadingState } from '../shell/states';
@@ -146,10 +147,11 @@ function RunView({ run, reload }: { run: RunDetail; reload: () => Promise<void> 
                 <Link to={`/admin/logs?run=${run.id}&level=debug`}>Logs</Link>
               </Button>
             )}
-            <CancelRun run={run} onCancelled={reload} />
+            {run.canEdit !== false && <CancelRun run={run} onCancelled={reload} />}
           </>
         }
       />
+      {run.canEdit === false && <ViewOnly owner={run.owner} className={cn(frame.wide, 'pt-2')} />}
       <div
         className={cn(
           // One column for the facts, the result, the team, the plan and the transcript, and the

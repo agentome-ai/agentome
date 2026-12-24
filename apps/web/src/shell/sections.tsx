@@ -51,6 +51,15 @@ export const mainSections: Section[] = [
     },
   },
   {
+    path: '/agents',
+    label: 'section.agents',
+    icon: Icon.IdCard,
+    empty: {
+      title: 'section.agents.empty.title',
+      text: 'section.agents.empty.text',
+    },
+  },
+  {
     path: '/tasks',
     label: 'section.tasks',
     icon: Icon.ListChecks,
@@ -66,6 +75,15 @@ export const mainSections: Section[] = [
     empty: {
       title: 'section.approvals.empty.title',
       text: 'section.approvals.empty.text',
+    },
+  },
+  {
+    path: '/runs',
+    label: 'section.runs',
+    icon: Icon.ScrollText,
+    empty: {
+      title: 'section.runs.empty.title',
+      text: 'section.runs.empty.text',
     },
   },
   {
@@ -116,26 +134,6 @@ export const mainSections: Section[] = [
     empty: {
       title: 'section.dashboard.empty.title',
       text: 'section.dashboard.empty.text',
-    },
-  },
-  {
-    path: '/runs',
-    label: 'section.runs',
-    icon: Icon.ScrollText,
-    offMenu: true,
-    empty: {
-      title: 'section.runs.empty.title',
-      text: 'section.runs.empty.text',
-    },
-  },
-  {
-    path: '/agents',
-    label: 'section.agents',
-    icon: Icon.IdCard,
-    offMenu: true,
-    empty: {
-      title: 'section.agents.empty.title',
-      text: 'section.agents.empty.text',
     },
   },
   {

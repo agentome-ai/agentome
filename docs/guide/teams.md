@@ -9,11 +9,13 @@ to its members, and they work at the same time.
 - [Who sets the order](#who-sets-the-order)
 - [Waiting for you at a step](#waiting-for-you-at-a-step)
 - [Nested teams](#nested-teams)
-- [The Teams page](#the-teams-page)
+- [Teams in the sidebar](#teams-in-the-sidebar)
+- [The teams chart](#the-teams-chart)
 - [A project's team](#a-projects-team)
 - [The team run on the run page](#the-team-run-on-the-run-page)
 - [Team chat (beta)](#team-chat-beta)
 - [Change, duplicate or delete a team](#change-duplicate-or-delete-a-team)
+- [Export and import a team](#export-and-import-a-team)
 
 Free includes one team. Needs a license key for more than one, and so for nested teams.
 
@@ -39,7 +41,7 @@ when members share the branch.
 
 ## Create a team
 
-1. Open **Teams** in the sidebar, click **Teams chart**, then **New team**.
+1. Open **Teams** in the sidebar and click **New team**.
 2. Pick **Your agents**.
 3. Enter a **Name**.
 4. Under **Lead**, pick one of your active agents. Its runs are where the team works.
@@ -56,7 +58,7 @@ The template creates five agents from role templates, and their team:
   **QA engineer** checks every acceptance criterion. These are the team's three steps, in manual
   mode.
 
-1. Open **Teams**, click **Teams chart**, then **New team**.
+1. Open **Teams** and click **New team**.
 2. Pick **Development team**, and change the **Name** if you like.
 3. Click **Create team**. The team's page opens, with its agents and steps.
 
@@ -174,15 +176,15 @@ last level, and how much waits on you.
   opens every team it finds, by an agent's name or role or by the team's name.
 - Click a team's name to see its work on the right: its lead and members, what waits on you, and
   every task of the team, each with whose it is. Click a member to see that agent's work alone.
-- Type in **Give _team_ a task** at the bottom to give the team a task: it goes to the lead, who
-  splits it between the members.
+- To give the team a task, open **Tasks**, click **New task** and choose the team: it goes to the
+  lead, who splits it between the members.
 - **Team settings** opens the team's page; **Teams chart** at the top opens the chart.
 
 ## The teams chart
 
 **Teams chart**, at `/teams/chart`, shows your teams two ways: **Chart** and **List**.
 
-![The Teams chart: Payments backend over Checkout QA in the Refunds delivery team, and agents in no team below.](img/teams.jpg)
+![The Teams chart: Billing reviewer over Payments backend, which leads Checkout QA and Docs site frontend, and an agent in no team below.](img/teams.jpg)
 
 ### Chart
 
@@ -234,19 +236,23 @@ A task a lead assigned to a team below has a run of its own, on that task's page
 
 ## Team chat (beta)
 
-Team chat is one conversation with a whole team. You write to the team as you would to a colleague;
-the lead reads every message and decides what to do with it.
+Team chat is one conversation with a whole team. You write to the team as you would to a colleague:
+the lead answers, or the agent you name.
 
 - **Turn it on** with the **Team chat** switch on the team's page. It is off for every team until
   someone turns it on, and marked **Beta**.
-- **Write** under **Team chat** in the sidebar. Type `@` to address one member; the message then
-  shows → and the member's name, and the lead passes it on.
+- **Write** under **Team chat** in the sidebar. Type `@` to write to one agent; the message
+  then shows → and its name, and that agent answers itself.
+- **No waiting for work.** An agent answers in the chat while it works on a task. It answers where
+  its tasks run, so its computer, place or server seat has to be on. When an answer fails, the chat
+  says so and links the reason.
 - **Talk or work.** A greeting or a question gets a short answer in the chat and no task. Real work
-  becomes a task with a short title the lead writes, in one of the team's projects, with a link in
+  becomes a task with a short title the agent writes, in one of the team's projects, with a link in
   the chat. The task runs as any other, and what the lead and members say about it shows in the
   same timeline.
 - **Keep open on other pages** keeps the chat in a dock while you move around the app.
-- **Cost.** Each message starts a short run of the lead, counted against the lead's budget only.
+- **Cost.** An answer counts against the budget of the agent that gives it. The chat shows what its
+  answers cost this month; **Runs**, the dashboard and the agent's week show tasks only.
 
 While a task's run goes, a comment you write in its thread waits for the run, which reads it as it
 works, or the next run starts with it.
@@ -263,3 +269,22 @@ On the team's page:
   runs. The copy counts as a new team, so it needs a license key.
 - **Delete team**, then **Delete team** in the dialog, removes the team. The lead works alone
   again; the agents stay, with their memory, tasks and runs.
+
+## Export and import a team
+
+**Export** on the team's page downloads the team as a `.team.json` file: its name, who sets the
+order and the steps, with its lead and active members as agent files, each with its role,
+instructions, engine, model, budget, skills and tool policies. It holds no memory, tasks, runs,
+projects or secrets.
+
+To bring a team into another Agentome:
+
+1. Open **Teams** and click **Import**.
+2. Click **Choose a file** and pick the `.team.json` file.
+3. Check the team, its agents and skills, and the tools that will run without asking you. Unlike an
+   agent's import, a team keeps the tool policies of its file, the lead's team step included.
+4. Click **Import team**.
+
+The agents are made as yours, their skills join your skills, and the team opens. MCP servers you
+don't have yet are named: an admin adds them, then you give them to each agent in its Tools &
+policies. On Free, the import needs room for every agent and the team.

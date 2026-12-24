@@ -41,7 +41,8 @@ owner's computer and its owner's subscription. Its sheet shows the owner.
 Who can open and run an agent.
 
 An agent's **Access** section lists its owner, and says "Only its owner can open and run this
-agent." Admins see everything in the admin views. To let someone else work with an agent, you
+agent." An admin can also read every agent, team, task and run, but not change them; see
+[What an admin sees](administration.md#what-an-admin-sees). To let someone else work with an agent, you
 transfer it: **Transfer ownership** on the agent's sheet hands it to a **New owner**, for good or
 until a date (**Comes back**), when it returns by itself. Its memory, history and settings go with
 it, and if it leads a team, the whole team goes too. This is how an agent keeps working while its
@@ -132,7 +133,7 @@ a seat. See [Where agents run](computers.md).
 A worker in a container on the server that runs agents by themselves, with an API key.
 
 An agent set to work on the server runs on a server seat instead of its owner's computer. The seat
-uses the API key of a model connection, needs nobody at a keyboard, and takes one run at a time in a
+uses the API key of a model connection, needs nobody at a keyboard, and works on one task at a time in a
 clean container. Tool calls marked **Ask** still wait for a person. An admin starts it. Needs a
 license key. See [The server seat](computers.md#the-server-seat).
 
@@ -198,11 +199,10 @@ section. Each change to a skill is saved as a new version.
 
 What agents can be given beyond their instructions.
 
-**Skills** and **MCP servers** each have a page in the sidebar. A skill you add is yours alone until
+**Skills** and **Tools**, where the MCP servers are, each have a page in the sidebar. A skill you add is yours alone until
 an admin shares it with everyone; then everyone can give it to their agents. Some skills come with
 Agentome. Admins add MCP servers, for everyone or for themselves. An MCP server can sign each person
-in with OAuth. You give an agent MCP servers in
-its **Tools & policies**, and each of their tools gets a policy like any other. See
+in with OAuth. You give an agent MCP servers in its **Tools & policies**, and each of their tools gets a policy like any other. See
 [Integrations](integrations.md).
 
 ## Connection

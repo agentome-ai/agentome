@@ -19,7 +19,7 @@ backlog. Its role comes from its instructions, its skills and its tools.
 - [Schedules](#schedules)
 - [Access, transfer and archive](#access-transfer-and-archive)
 - [Budget](#budget)
-- [Engine and model](#engine-and-model)
+- [Model](#model)
 - [Quality](#quality)
 
 New to Agentome? Read [Concepts](concepts.md) first: it explains agents, projects, tasks and runs.
@@ -29,9 +29,10 @@ New to Agentome? Read [Concepts](concepts.md) first: it explains agents, project
 Open **Agents** in the sidebar. The list shows the agents you own, with their **Role title**,
 **Owner**, **Accepted** and **Cost per task** over the last 30 days, and their **Last run**. While
 an agent is at work, **Last run** names its task; click it to open the run. Click a row to open the
-agent in the editor. The **Archived** tab, next to **Active**, lists archived agents.
+agent in the editor. Above the list, search by name or role and filter by the last run. The
+**Archived** tab, next to **Active**, lists archived agents.
 
-![The Agents page: Payments backend and Checkout QA with their role titles, owner Ann Admin, share of accepted work, cost per task and last run](img/agents.jpg)
+![The Agents page: Payments backend and Checkout QA with their role titles, share of accepted work, cost per task and last run](img/agents.jpg)
 
 ## Create an agent
 
@@ -70,7 +71,7 @@ An agent file is an `.agent.json` file: one exported from Agentome, or one from 
 The agent's skills join **Skills** as your own. Where a skill there already has the same text,
 that skill is used as it is. The agent gets the MCP servers you have under the same names. If the
 file names servers you do not have, the dialog lists them before the agent opens: an admin adds them
-in **MCP servers** (see [Integrations](integrations.md)), then you give them to the agent in its
+in **Tools** (see [Integrations](integrations.md)), then you give them to the agent in its
 **Tools & policies** section.
 
 An older agent file brings only the agent itself, and the dialog says so.
@@ -187,8 +188,9 @@ chip.
 
 ### Shared and private skills
 
-**Skills** lists them in three groups: **Yours**, **Shared by others** and **From Agentome**; past
-eight skills, **Filter skills** finds one by its name or description. The skill you pick opens
+**Skills** lists them in three groups: **Yours**, **Shared by others** and **From Agentome**.
+**Search skills** finds one by its name or description, and the filter under it shows the ones an
+agent uses. The skill you pick opens
 beside the list, with its version, who added it, who it is shared with and which of your agents
 use it in one line under its name.
 A skill you add is private: only you can give it to your agents until an admin opens it and chooses
@@ -232,7 +234,7 @@ link to the team's page. If the agent leads no team, you can click **Create a te
 add members on the team's page. An agent on the Codex engine cannot lead a team. Teams, nested teams
 and how a lead splits a task are in [Teams](teams.md).
 
-![The Teams section: Payments backend leads a team with Checkout QA as a member](img/agent-team.jpg)
+![The Teams section: Payments backend leads the Refunds delivery team, with its members, and is itself a member of Payments](img/agent-team.jpg)
 
 ## Tools and policies
 
@@ -244,7 +246,7 @@ At the top of the section, click **Add an MCP server** and pick one of the serve
 shared with everyone, and your own. Where you are not signed in to one, **Sign in** stands beside it.
 Its tools join the list below under the server's name. To take a server away, click the cross on its
 chip. The server's secret stays on Agentome and never reaches the computer that runs the agent.
-Admins add servers in **MCP servers** in the sidebar; see [Integrations](integrations.md).
+Admins add servers on the **Tools** page in the sidebar; see [Integrations](integrations.md).
 
 ![An MCP server open: its address, sign-in, who added it and its tools, a line each](img/library-server.jpg)
 
@@ -338,7 +340,7 @@ A schedule gives the agent the same task on set days at a set time, as if someon
 The list shows each schedule with when it runs, its time zone and when it last ran. Use the switch
 on a row to pause or resume it. To delete one, open its **Actions** menu and click **Remove**.
 
-A scheduled task runs where the agent works (see [Engine and model](#engine-and-model)). On the
+A scheduled task runs where the agent works (see [Model](#model)). On the
 owner's computer, the run waits until the owner is at the computer; on the server, it starts at
 once. If the agent has reached its monthly limit, the task is still made and waits for its owner. A
 minute missed while the Agentome server was down is skipped, not caught up.

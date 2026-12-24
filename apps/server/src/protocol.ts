@@ -51,6 +51,11 @@ const engineList = (least: number) =>
 export const ClaimQuery = z.object({
   wait: z.coerce.number().int().min(0).max(25).default(25),
   /**
+   * `chat` for an answer in a team's chat, `tasks` for a task: a worker that answers in chats
+   * beside its task asks for each apart. Absent from one that takes a single run at a time.
+   */
+  lane: z.enum(['chat', 'tasks']).optional(),
+  /**
    * The engines the worker finds on its computer now, comma-separated: a seat paired
    * before Codex was installed takes Codex runs once it is. Absent from an older worker.
    */

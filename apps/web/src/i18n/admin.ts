@@ -569,10 +569,8 @@ export const admin = {
     'Your agents run in your place on the server.',
     'Ваши агенты работают в вашем месте на сервере.',
   ],
-  'admin.seats.revoked': ['Revoked', 'Отозван'],
   'admin.seats.waitingAdmin': ['Waiting for an admin', 'Ждёт администратора'],
   'admin.seats.outdated': ['Worker out of date', 'Воркер устарел'],
-  'admin.seats.removeFromList': ['Remove from the list', 'Убрать из списка'],
   'admin.seats.update': ['Update the worker', 'Обновить воркер'],
   'admin.seats.stopNoSandbox': ['Stop runs without a sandbox', 'Запретить запуски без песочницы'],
   'admin.seats.allowNoSandbox': ['Allow runs without a sandbox', 'Разрешить запуски без песочницы'],
@@ -582,8 +580,8 @@ export const admin = {
     'Выполните эту команду в терминале на компьютере, который хотите подключить. Нужны Node.js 20 или новее и Claude Code или Codex, в которые вы вошли со своей подпиской.',
   ],
   'admin.seats.connectServerText': [
-    'Run this command on the machine that runs Agentome. The server seat runs agents set to the server, on a model connection.',
-    'Выполните эту команду на машине, где работает Agentome. Серверное место запускает агентов, настроенных на сервер, через подключение моделей.',
+    'Run these commands on the machine that runs Agentome, in the folder with compose.yaml. The server seat runs agents set to the server, on a model connection.',
+    'Выполните эти команды на машине, где работает Agentome, в папке с compose.yaml. Серверное место запускает агентов, настроенных на сервер, через подключение моделей.',
   ],
   'admin.seats.creatingCode': ['Creating a code…', 'Создаём код…'],
   'admin.seats.codeFailed': ["Couldn't create a code", 'Не удалось создать код'],
@@ -601,6 +599,10 @@ export const admin = {
   'admin.seats.orServer': [
     'Or connect the server seat with it, on the machine that runs Agentome:',
     'Или подключите им серверное место на машине, где работает Agentome:',
+  ],
+  'admin.seats.thenStart': [
+    'Then start it. Without the first command it has no connection and takes no runs:',
+    'Затем запустите его. Без первой команды у него нет подключения и оно не берёт запуски:',
   ],
   'admin.seats.nameMissing': ['Enter a name for this computer.', 'Введите название компьютера.'],
   'admin.seats.idleRange': [
@@ -649,12 +651,6 @@ export const admin = {
   ],
   'admin.seats.stopRuns': ['Stop runs', 'Запретить запуски'],
   'admin.seats.allowRuns': ['Allow runs', 'Разрешить запуски'],
-  'admin.seats.removeQ': ['Remove {name} from the list?', 'Убрать {name} из списка?'],
-  'admin.seats.removeText': [
-    'It was revoked already and cannot come back. Its past runs keep its name.',
-    'Оно уже отозвано и не может вернуться. Прошлые запуски сохранят его название.',
-  ],
-  'admin.seats.remove': ['Remove', 'Убрать'],
   'admin.seats.revokeQ': ['Revoke {name}?', 'Отозвать {name}?'],
   'admin.seats.revokeRun': [
     'The computer stops taking runs at once, and its run of {agent} is cancelled. To use it again, connect it with a new code.',

@@ -95,12 +95,12 @@ settings are listed in [CONFIG.md](../../deploy/CONFIG.md).
 
 ![The Set up Agentome page with the setup code, the company name and the administrator's name, email and password](img/setup.jpg)
 
-You are signed in as the first administrator and land on the **Dashboard**. The sidebar holds the
-work (**Dashboard**, **Approvals**, **Tasks**, **Runs**) and, under **Workforce**, **Agents**,
-**Teams**, **Projects**, **Skills** and **MCP servers**. **Admin** and **Help** are at its foot. Press `⌘K`
-(`Ctrl K` on Windows and Linux) anywhere to jump to a page.
+You are signed in as the first administrator and land on **Teams**. The sidebar holds **Teams**,
+**Agents**, **Tasks**, **Approvals**, **Runs**, **Team chat**, **Projects**, **Skills** and
+**Tools**. **Admin** and **Help** are at its foot. Press `⌘K` (`Ctrl K` on Windows and Linux)
+anywhere to jump to a page.
 
-![The Agentome window: the sidebar on the left and the empty Dashboard on the right](img/shell.jpg)
+![The Agentome window: the sidebar on the left and Teams, still empty, on the right](img/shell.jpg)
 
 To bring in colleagues, open **Admin → People**, click **Invite someone** and send them the
 invitation link. More in [Administration](administration.md).
@@ -294,18 +294,18 @@ request**. **Cost** shows what the run cost, **By model**.
 
 ![A finished run: the agent's answer, its artifacts and its cost](img/run-done.jpg)
 
-The task moves to **In review**, and the **Dashboard** lists it under **Ready for your review**.
-Open the task (the **Task** link on the run, or **Tasks**, tab **In review**):
+The task moves to **In review**, and **Tasks** lists it under **Needs you**. Open the task, from there
+or with the **Task** link on the run:
 
 1. Read the report and look at the changes. If the task worked in a folder on your computer, the
    agent's commits are in that repository as a new branch, `agentome/<run id>`; your own branches
    are left as they were.
-2. If it is what you wanted, click **Mark as done**.
+2. If it is what you wanted, click **Mark as done**, or **Accept** on the Tasks list.
 3. If not, write to the agent in the comment field at the bottom ("Write to Payments backend: what
    to change, what you found") and click **Comment and run**. The next run reads your comment.
    **Comment** alone saves it for the next run, and **Run again** starts one without a comment.
 
-![A task in review: its description, the run's report and the comment field](img/task.jpg)
+![A task in review: the run's report at the top, its changes and its description](img/task.jpg)
 
 That is your first finished task.
 

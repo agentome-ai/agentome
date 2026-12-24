@@ -15,6 +15,10 @@ export type TeamSummary = {
   name: string;
   mode: TeamMode;
   lead: AgentRef;
+  /** Whose team it is: its lead's owner. */
+  owner: { id: string; name: string };
+  /** False for an admin reading someone else's team; absent from an older server. */
+  canEdit?: boolean;
   members: AgentRef[];
   steps: TeamStep[];
   /** Team chat (beta): people write requests to the team in its chat. */

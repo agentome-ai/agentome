@@ -4,7 +4,9 @@ import { Link } from 'react-router';
 import { type ApiError, api, asApiError, timeAgo } from '../api';
 import { WaitingHere } from '../approvals/waiting-here';
 import { ApiErrorState } from '../session';
+import { ViewOnly } from '../shell/everyone';
 import { LoadingState } from '../shell/states';
+import { cn } from '../ui/cn';
 import { Button } from '../ui/button';
 import { FormError } from '../ui/field';
 import { Status, statusLabel } from '../ui/status';
@@ -143,7 +145,11 @@ export function TaskPanel(props: {
           <>
             <h2 className="mb-2 text-section font-semibold">{task.title}</h2>
             <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-ink-2">
-              <TaskStatusMark status={task.status} run={task.latestRun} />
+              <TaskStatusMark
+                status={task.status}
+                run={task.latestRun}
+                theirs={task.canEdit === false}
+              />
               <span className="inline-flex items-center gap-1.5">
                 <AgentTile id={task.agent.id} name={task.agent.name} />
                 {task.agent.name}
@@ -155,7 +161,8 @@ export function TaskPanel(props: {
                 </span>
               )}
             </div>
-            <div className="mb-6 flex flex-wrap gap-2">
+            {task.canEdit === false && <ViewOnly owner={task.owner} className="mb-6" />}
+            <div className={cn('mb-6 flex flex-wrap gap-2', task.canEdit === false && 'hidden')}>
               {task.status !== 'done' && (
                 <Button
                   variant={task.status === 'review' ? 'primary' : 'secondary'}

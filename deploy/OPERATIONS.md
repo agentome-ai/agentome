@@ -830,7 +830,7 @@ In a place, an agent keeps one working folder per repository between runs, under
 what git ignores (dependencies, builds) stays, and at the start of each run the worker writes the
 folder's git configuration anew, empties its hooks, saves what the last run left uncommitted to a
 branch `agent/leftover-<run>` and pushes it, and sets the tracked files to the default branch. A
-folder unused for 30 days goes; **Working folders → Start fresh** in the person's place empties an
+folder unused for 30 days goes; **Working folders → Start fresh** in the agent's Model section empties an
 agent's at once.
 
 Each run in a place runs in two containers of its own, which the launcher makes when the run
@@ -903,7 +903,8 @@ a project's services, from its devcontainer, are the way to its databases there.
 
 ## Agents on the server
 
-Most people's agents run on their own computers under their subscription. An agent set to work on
+Most people's agents run in their places on the server, or on their own computers, under their
+subscription. An agent set to work on
 the server (Model → Runs on → API key or LiteLLM) runs on the server seat instead, on a model
 connection from Admin → Models. The connection's key never leaves the server: the seat calls the
 model through the server's relay at `/model`, with the run's own token, and the server puts the key
@@ -982,7 +983,7 @@ says so in its transcript (`weaker_isolation`), and the guard logs it. `AGENTOME
 `.env` names the runtime instead: gVisor's under that name, which must then be there or the seat's
 runs fail and say why, or `runc`.
 
-An agent's shell on the server seat is an admin's to allow (Engine & model). Without the guard
+An agent's shell on the server seat is an admin's to allow (**Allow a shell on the server** in its Model section). Without the guard
 (`AGENTOME_SEAT_GUARD` unset, as in a `compose.local.yaml` written for an older release) an agent with a
 shell does not run on the seat: its run fails with `sandbox_unavailable`, and an agent without one
 runs beside the seat as before. Its file tools are kept out of the seat's connection by the CLI's
@@ -1225,7 +1226,7 @@ volume, then the server starts again:
 ```sh
 kubectl -n agentome scale deploy/agentome --replicas=0
 kubectl -n agentome run agentome-restore --rm -i --restart=Never \
-  --image=docker.io/agentome/agentome:0.5.0 --override-type=strategic --overrides='
+  --image=docker.io/agentome/agentome:0.5.1 --override-type=strategic --overrides='
 {"spec": {"securityContext": {"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000,
     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
   "containers": [{"name": "agentome-restore", "envFrom": [{"secretRef": {"name": "agentome"}}],

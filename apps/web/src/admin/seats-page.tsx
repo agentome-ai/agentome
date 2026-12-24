@@ -70,13 +70,15 @@ function lastSeen(seat: Seat): string {
 export function SeatsPage() {
   const { seats, error, reload } = useSeats();
   const [connecting, setConnecting] = useState(false);
+  // Opened from the server seat's note, the dialog speaks of the server seat alone: it needs no
+  // computer, and a computer's command first read as if it did.
+  const [seatOnly, setSeatOnly] = useState(false);
   // Off (AGENTOME_COMPUTERS=false), agents run only on the server: nobody connects a computer,
   // and an admin's code connects only the server seat.
   const [computers, setComputers] = useState(true);
   const admin = useMe().role === 'admin';
   const [renaming, setRenaming] = useState<Seat | null>(null);
   const [revoking, setRevoking] = useState<Seat | null>(null);
-  const [removing, setRemoving] = useState<Seat | null>(null);
   const [updating, setUpdating] = useState<Seat | null>(null);
   const [sandboxing, setSandboxing] = useState<Seat | null>(null);
   // The dialogs open from a row menu or the header, not from a DialogTrigger, so they hand
@@ -93,6 +95,7 @@ export function SeatsPage() {
       data-connect
       onClick={() => {
         row.current = '';
+        setSeatOnly(false);
         setConnecting(true);
       }}
     >
@@ -133,7 +136,6 @@ export function SeatsPage() {
               const open = {
                 settings: setRenaming,
                 revoke: setRevoking,
-                remove: setRemoving,
                 update: setUpdating,
                 sandbox: setSandboxing,
               };
@@ -145,6 +147,7 @@ export function SeatsPage() {
           <ServerSeatNote
             onConnect={() => {
               row.current = '';
+              setSeatOnly(true);
               setConnecting(true);
             }}
           />
@@ -152,7 +155,7 @@ export function SeatsPage() {
       </div>
       <ConnectDialog
         open={connecting}
-        computers={computers}
+        computers={computers && !seatOnly}
         onCloseAutoFocus={refocus}
         onOpenChange={(open) => {
           setConnecting(open);
@@ -176,12 +179,6 @@ export function SeatsPage() {
       <SandboxDialog
         seat={sandboxing}
         onClose={() => setSandboxing(null)}
-        onDone={reload}
-        onCloseAutoFocus={refocus}
-      />
-      <RemoveDialog
-        seat={removing}
-        onClose={() => setRemoving(null)}
         onDone={reload}
         onCloseAutoFocus={refocus}
       />
@@ -233,9 +230,10 @@ function ServerSeatNote(props: { onConnect: () => void }) {
 
 function SeatsTable(props: {
   seats: Seat[];
-  onAction: (seat: Seat, action: 'settings' | 'revoke' | 'remove' | 'update' | 'sandbox') => void;
+  onAction: (seat: Seat, action: 'settings' | 'revoke' | 'update' | 'sandbox') => void;
 }) {
-  const admin = useMe().role === 'admin';
+  const me = useMe();
+  const admin = me.role === 'admin';
   return (
     <Table phoneList className="-mx-3 w-[calc(100%+24px)] table-fixed">
       <colgroup>
@@ -254,26 +252,24 @@ function SeatsTable(props: {
       </thead>
       <tbody>
         {props.seats.map((seat) => {
-          const revoked = seat.status === 'revoked';
           const online = isOnline(seat);
           const signedOut = signedOutNote(seat);
-          // A revoked seat stays in the list as a record, faint in every cell.
-          const cell = (column: number) => cn(columns[column]?.[2], revoked && 'text-ink-3');
+          // An admin sees everyone's, and the server takes from them what it takes: a name and an
+          // idle time are the owner's to change, a person's own computer the owner's to revoke.
+          const own = !admin || seat.owner.id === me.id;
+          const revocable =
+            own || seat.kind === 'api-server' || seat.kind === 'subscription-server';
+          const updates = seat.updateCommand !== null;
+          const sandboxes = admin && seat.sandbox.none;
           const [kind, Kind] = kinds[seat.kind];
           return (
             <TableRow key={seat.id}>
               <TableCell data-lead className="md:hidden">
-                <span
-                  className={cn(
-                    leadTile,
-                    'grid place-items-center bg-selected text-ink-2',
-                    revoked && 'text-ink-3',
-                  )}
-                >
+                <span className={cn(leadTile, 'grid place-items-center bg-selected text-ink-2')}>
                   <Kind className="size-4.5" />
                 </span>
               </TableCell>
-              <TableCell primary className={cell(0)}>
+              <TableCell primary className={columns[0]?.[2]}>
                 <span className="flex min-w-0 items-center gap-2">
                   <Kind className="size-4 shrink-0 text-ink-3 max-md:hidden" />
                   <span className="truncate">{seat.name}</span>
@@ -282,6 +278,7 @@ function SeatsTable(props: {
                     <span className="shrink-0 font-normal text-ink-3">
                       <span className="sr-only">, </span>
                       {t(kind)}
+                      {seat.kind === 'subscription-server' && !own && ` · ${seat.owner.name}`}
                     </span>
                   ) : (
                     <span className="sr-only">, {t(kind)}</span>
@@ -289,16 +286,12 @@ function SeatsTable(props: {
                 </span>
               </TableCell>
               <TableCell>
-                {revoked ? (
-                  <span className="text-ink-3">{t('admin.seats.revoked')}</span>
-                ) : (
-                  <Presence online={online} className={cn(!online && 'text-ink-2')}>
-                    {t(online ? 'admin.online' : 'admin.offline')}
-                  </Presence>
-                )}
+                <Presence online={online} className={cn(!online && 'text-ink-2')}>
+                  {t(online ? 'admin.online' : 'admin.offline')}
+                </Presence>
               </TableCell>
               {/* A phone says when an offline computer was last seen; an online one, what it does. */}
-              <TableCell className={cn(cell(2), online ? 'max-md:hidden' : 'max-md:block')}>
+              <TableCell className={cn(columns[2]?.[2], online ? 'max-md:hidden' : 'max-md:block')}>
                 {lastSeen(seat)}
               </TableCell>
               <TableCell className={columns[3]?.[2]}>
@@ -320,53 +313,52 @@ function SeatsTable(props: {
                 )}
               </TableCell>
               <TableCell data-menu className="py-0 pr-2 text-right">
-                <M.DropdownMenu>
-                  <M.DropdownMenuTrigger asChild>
-                    <Button
-                      variant="quiet"
-                      size="icon-sm"
-                      aria-label={t('common.actionsFor', { what: seat.name })}
-                      data-actions={seat.id}
-                    >
-                      <Ellipsis />
-                    </Button>
-                  </M.DropdownMenuTrigger>
-                  <M.DropdownMenuContent align="end">
-                    {revoked ? (
-                      // A record once revoked: the one thing left to do with it is to let it go.
-                      <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'remove')}>
-                        {t('admin.seats.removeFromList')}
-                      </M.DropdownMenuItem>
-                    ) : (
-                      <>
-                        {seat.updateCommand && (
-                          <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'update')}>
-                            {t('admin.seats.update')}
-                          </M.DropdownMenuItem>
-                        )}
-                        {admin && seat.sandbox.none && (
-                          <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'sandbox')}>
-                            {t(
-                              seat.sandbox.allowedAt
-                                ? 'admin.seats.stopNoSandbox'
-                                : 'admin.seats.allowNoSandbox',
-                            )}
-                          </M.DropdownMenuItem>
-                        )}
+                {(revocable || updates || sandboxes) && (
+                  <M.DropdownMenu>
+                    <M.DropdownMenuTrigger asChild>
+                      <Button
+                        variant="quiet"
+                        size="icon-sm"
+                        aria-label={t('common.actionsFor', { what: seat.name })}
+                        data-actions={seat.id}
+                      >
+                        <Ellipsis />
+                      </Button>
+                    </M.DropdownMenuTrigger>
+                    <M.DropdownMenuContent align="end">
+                      {updates && (
+                        <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'update')}>
+                          {t('admin.seats.update')}
+                        </M.DropdownMenuItem>
+                      )}
+                      {sandboxes && (
+                        <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'sandbox')}>
+                          {t(
+                            seat.sandbox.allowedAt
+                              ? 'admin.seats.stopNoSandbox'
+                              : 'admin.seats.allowNoSandbox',
+                          )}
+                        </M.DropdownMenuItem>
+                      )}
+                      {own && (
                         <M.DropdownMenuItem onSelect={() => props.onAction(seat, 'settings')}>
                           {t('shell.settings')}
                         </M.DropdownMenuItem>
-                        <M.DropdownMenuSeparator />
-                        <M.DropdownMenuItem
-                          variant="danger"
-                          onSelect={() => props.onAction(seat, 'revoke')}
-                        >
-                          {t('admin.seats.revoke')}
-                        </M.DropdownMenuItem>
-                      </>
-                    )}
-                  </M.DropdownMenuContent>
-                </M.DropdownMenu>
+                      )}
+                      {revocable && (
+                        <>
+                          {(own || updates || sandboxes) && <M.DropdownMenuSeparator />}
+                          <M.DropdownMenuItem
+                            variant="danger"
+                            onSelect={() => props.onAction(seat, 'revoke')}
+                          >
+                            {t('admin.seats.revoke')}
+                          </M.DropdownMenuItem>
+                        </>
+                      )}
+                    </M.DropdownMenuContent>
+                  </M.DropdownMenu>
+                )}
               </TableCell>
             </TableRow>
           );
@@ -377,7 +369,7 @@ function SeatsTable(props: {
 }
 
 function ConnectDialog(props: {
-  /** Off, the code connects only the server seat. */
+  /** Off, the dialog has only the server seat's commands. */
   computers: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -461,6 +453,11 @@ function ConnectDialog(props: {
                 <Copyable
                   label={t('settings.tokens.copyCommand')}
                   value={`docker compose run --rm seat connect ${pairing.code} --server http://app:3000`}
+                />
+                <p className="text-small text-ink-2">{t('admin.seats.thenStart')}</p>
+                <Copyable
+                  label={t('settings.tokens.copyCommand')}
+                  value="docker compose --profile server-seat up -d"
                 />
               </div>
             )}
@@ -660,39 +657,6 @@ function SandboxDialog(props: RowDialogProps) {
   );
 }
 
-/** Lets a revoked seat go from the list; its runs keep naming it. */
-function RemoveDialog(props: RowDialogProps) {
-  const action = useRowAction(props);
-  const seat = props.seat;
-  return (
-    <D.Dialog open={seat !== null} onOpenChange={(open) => !open && props.onClose()}>
-      <D.DialogContent onCloseAutoFocus={props.onCloseAutoFocus}>
-        <D.DialogTitle>{t('admin.seats.removeQ', { name: seat?.name ?? '' })}</D.DialogTitle>
-        <D.DialogDescription>{t('admin.seats.removeText')}</D.DialogDescription>
-        {action.error && (
-          <p role="alert" className="text-failed">
-            {action.error}
-          </p>
-        )}
-        <D.DialogFooter>
-          <D.DialogClose asChild>
-            <Button variant="quiet">{t('common.cancel')}</Button>
-          </D.DialogClose>
-          <Button
-            variant="primary"
-            disabled={action.busy}
-            onClick={() =>
-              void action.run(() => api(`/api/seats/${seat?.id}/remove`, { method: 'POST' }))
-            }
-          >
-            {t('admin.seats.remove')}
-          </Button>
-        </D.DialogFooter>
-      </D.DialogContent>
-    </D.Dialog>
-  );
-}
-
 function RevokeDialog(props: RowDialogProps) {
   const action = useRowAction(props);
   const seat = props.seat;
@@ -701,9 +665,11 @@ function RevokeDialog(props: RowDialogProps) {
       <D.DialogContent onCloseAutoFocus={props.onCloseAutoFocus}>
         <D.DialogTitle>{t('admin.seats.revokeQ', { name: seat?.name ?? '' })}</D.DialogTitle>
         <D.DialogDescription>
-          {seat?.activeRun
-            ? t('admin.seats.revokeRun', { agent: seat.activeRun.agentName })
-            : t('admin.seats.revokeText')}
+          {seat?.kind === 'subscription-server'
+            ? t('admin.people.deletePlaceText', { name: seat.owner.name })
+            : seat?.activeRun
+              ? t('admin.seats.revokeRun', { agent: seat.activeRun.agentName })
+              : t('admin.seats.revokeText')}
         </D.DialogDescription>
         {action.error && (
           <p role="alert" className="text-failed">

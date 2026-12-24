@@ -469,6 +469,9 @@ describe('claim', () => {
     // A server seat's worker comes in its image.
     await db.update(seats).set({ kind: 'api-server' }).where(eq(seats.id, seat.seatId));
     expect(await command()).toBe('docker compose --profile server-seat up -d');
+    // A place gets the server's image when it wakes: no command of a person's updates it.
+    await db.update(seats).set({ kind: 'subscription-server' }).where(eq(seats.id, seat.seatId));
+    expect(await command()).toBeNull();
     await db.update(seats).set({ kind: 'subscription-laptop' }).where(eq(seats.id, seat.seatId));
 
     expect((await claimAs(build)).statusCode).toBe(204);
@@ -1108,29 +1111,7 @@ describe("a person's seats", () => {
       cancelRequested: true,
       waitedMs: 0,
     });
-    const after = await app.inject({
-      method: 'GET',
-      url: '/api/seats',
-      headers: asUser(owner.email),
-    });
-    expect(after.json<{ id: string; status: string }[]>().at(-1)).toMatchObject({
-      id: seat.seatId,
-      status: 'revoked',
-    });
-
-    // Off the list only once revoked; its runs still name it.
-    const tooSoon = await app.inject({
-      method: 'POST',
-      url: `/api/seats/${idle.seatId}/remove`,
-      headers: asUser(owner.email),
-    });
-    expect(tooSoon.statusCode).toBe(400);
-    const removed = await app.inject({
-      method: 'POST',
-      url: `/api/seats/${seat.seatId}/remove`,
-      headers: asUser(owner.email),
-    });
-    expect(removed.statusCode).toBe(204);
+    // Off the list at once; its runs still name it.
     const left = await app.inject({
       method: 'GET',
       url: '/api/seats',

@@ -233,13 +233,13 @@ If Jira refuses a step, the task shows the error, and later steps try again.
 ## MCP servers
 
 Any remote MCP server can give agents more tools: a tracker, a wiki, a database. An admin adds it
-once in **MCP servers** in the sidebar, then everyone gives it to their own agents. A member signs in
+once on the **Tools** page in the sidebar, then everyone gives it to their own agents. A member signs in
 to a shared server, checks it again and picks it for their agents; adding a server, changing its
 address or token, and sharing it are for admins.
 
 ### Add a server
 
-1. Open **MCP servers** and select **Add an MCP server**.
+1. Open **Tools** and select **Add an MCP server**.
 2. Fill in the **Name**, in lowercase, such as `tracker`. Its tools reach the agent as
    `tracker__<tool>`.
 3. Fill in the **Address** of the server, such as `https://mcp.acme.com/mcp`. It must be a remote
@@ -282,7 +282,7 @@ check and delete them, and an admin adds them anew to change them.
 ### OAuth sign-in per person
 
 With **OAuth in the browser**, each person signs in once with **Sign in** on the server's page in
-**MCP servers**, and their agents use their account. A person who has not signed in sees **Not signed
+**Tools**, and their agents use their account. A person who has not signed in sees **Not signed
 in**, and the server lists its tools after they sign in. An agent's **Tools & policies** says so too,
 with a **Sign in** that comes back to the agent.
 
@@ -313,7 +313,7 @@ edit fields while every permission change waits for you.
    each call brings its own.
 2. Make an API token for a Jira administrator's account at
    [id.atlassian.com](https://id.atlassian.com/manage-profile/security/api-tokens).
-3. As an admin, in **MCP servers**, select **Add an MCP server**:
+3. As an admin, in **Tools**, select **Add an MCP server**:
    - **Address**: `http://<host>:8080/mcp?site=<your site>.atlassian.net`.
    - **Sign-in**: **A token**, typed whole as `Basic ` and the base64 of `email:api-token`.
 4. Add its three skills from its repository's `skills` folder with **Upload a skill folder**:
@@ -331,7 +331,7 @@ Agents on people's computers run under their owner's own Claude or ChatGPT subsc
 model connection. An agent that works on the server, by itself, needs one: an API key that the
 company pays for.
 
-![Admin, Models: two model connections with their address, the models each lists for Claude Code and Codex, and when they were checked.](img/models.jpg)
+![Admin, Models: two model connections with their address, how many models each lists, and when they were checked.](img/models.jpg)
 
 ### Add a connection
 
@@ -340,8 +340,8 @@ company pays for.
 3. Pick the kind:
    - **Anthropic**: Claude models, for Claude Code.
    - **OpenAI**: GPT models, for Codex.
-   - **Gateway**: a gateway such as LiteLLM: Claude models for Claude Code, the rest for Codex. Fill
-     in its address, such as `https://litellm.acme.com`.
+   - **Gateway**: a gateway such as LiteLLM, with every model it lists, for Claude Code and Codex
+     alike. Fill in its address, such as `https://litellm.acme.com`.
 4. Paste the **API key**. Use a key made for agents, with a spending limit at the provider: it is
    what a leak could cost.
 5. Select **Connect**. Agentome lists the connection's models to check the key, and keeps the key
@@ -349,7 +349,7 @@ company pays for.
 
 ![The New model connection dialog: a name, the kind Gateway, the gateway's address and an API key.](img/models-new.jpg)
 
-The row's menu has **Models**, the models the connection offers by engine, **Check now**, **Edit**
+The row's menu has **Models**, the models the connection offers, **Check now**, **Edit**
 and **Delete**. Deleting a connection erases its key, and agents on its models cannot work on the
 server until they get another one.
 

@@ -6,7 +6,8 @@ import { describe } from '../config.js';
 
 // The hooks of a team run, which the CLI starts as `agentome-worker team-hook <dir>`:
 // the lead gives work only to its team, in a manual team only to the agents of the open step and
-// the steps before it, and Agentome approves each step before it starts. In auto the lead's first
+// the steps before it, and Agentome approves each step before it starts; an agent in no step
+// works whenever the owner approves that assignment. In auto the lead's first
 // assignments go ahead and the work after them waits for one approval, once per task.
 // Assignments run in the foreground (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS), so an agent has
 // reported once its Agent call returns. A refusal is the lead's to read: it says what to do.
@@ -100,6 +101,11 @@ export async function decide(runDir: string, input: HookInput, ask?: Ask): Promi
       return decision;
     });
   }
+  // A member the owner put in no step is outside the order: each assignment asks the owner, as
+  // the steps would never open for it.
+  if (!config.steps.some((step) => step.includes(key))) {
+    return approve(null, [key], description);
+  }
   return locked(dir, async (state) => {
     const open = config.steps.findIndex((step) => step.some((k) => !state.reported.includes(k)));
     const current = open === -1 ? config.steps.length : open;
@@ -110,6 +116,7 @@ export async function decide(runDir: string, input: HookInput, ask?: Ask): Promi
       return decision;
     }
     if (config.steps.slice(0, current).some((step) => step.includes(key))) return undefined;
+    // Not in the open step nor before it: in a step after it, which has agents still to report.
     const at = config.steps.findIndex((step) => step.includes(key)) + 1;
     const waiting = config.steps[current]?.filter((k) => !state.reported.includes(k)) ?? [];
     return {

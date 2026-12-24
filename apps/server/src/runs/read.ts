@@ -10,6 +10,7 @@ import {
   eq,
   gt,
   inArray,
+  isNotNull,
   runArtifacts,
   runEvents,
   runs,
@@ -73,6 +74,8 @@ const RunSummary = z.object({
   id: z.uuid(),
   status: RunStatus,
   agent: Ref,
+  /** Whose run it is: its agent's owner. */
+  owner: Ref,
   /** With its project, which the dashboard's project cards group runs by. */
   task: z.object({ id: z.uuid(), title: z.string(), projectId: z.uuid().nullable() }).nullable(),
   /** The computer, and whose it is: the pages say the person. */
@@ -91,6 +94,8 @@ export const RunList = z.object({
   nextBefore: Iso.nullable(),
 });
 export const RunDetail = RunSummary.extend({
+  /** False for an admin reading someone else's run: only its agent's owner cancels it. */
+  canEdit: z.boolean(),
   limits: RunLimits.nullable(),
   cancelRequestedAt: Iso.nullable(),
   summary: z.string().nullable(),
@@ -150,12 +155,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /**
  * The runs a person may read: those of agents they hold a grant on, by the agents' own check;
  * every run for an admin who asks for all of them. Cancel still needs the owner grant.
+ * One run, by its id, an admin reads without asking for all: a link to it opens.
  */
 export function readableBy(user: SessionUser, all: boolean): SQL | undefined {
   if (!all) return grantedTo(user.id);
   if (user.role !== 'admin') throw new AppError('forbidden', 'Only admins can see every run');
   return undefined;
 }
+
+const readableOne = (user: SessionUser, all: boolean) =>
+  readableBy(user, all || user.role === 'admin');
 
 // Someone else's run is not found, rather than forbidden: its id says nothing.
 const notFound = () => new AppError('not_found', 'Run not found');
@@ -172,6 +181,8 @@ function selectRuns(db: Db, where: SQL | undefined, limit: number) {
       status: runs.status,
       agentId: runs.agentId,
       agentName: agents.name,
+      ownerId: agents.ownerUserId,
+      ownerName: sql<string>`(select ${users.name} from ${users} where ${users.id} = ${agents.ownerUserId})`,
       taskId: tasks.id,
       taskTitle: tasks.title,
       taskProjectId: tasks.projectId,
@@ -209,6 +220,7 @@ function toSummary(row: RunRow) {
     id: row.id,
     status: row.status,
     agent: { id: row.agentId, name: row.agentName },
+    owner: { id: row.ownerId, name: row.ownerName },
     task:
       row.taskId && row.taskTitle !== null
         ? { id: row.taskId, title: row.taskTitle, projectId: row.taskProjectId }
@@ -240,6 +252,8 @@ export async function listRuns(
 ): Promise<z.infer<typeof RunList>> {
   const where = and(
     readableBy(user, query.all),
+    // Answers in team chats are runs only to the machinery: people see them in the chat.
+    isNotNull(runs.taskId),
     query.agent ? eq(runs.agentId, query.agent) : undefined,
     query.task ? eq(runs.taskId, query.task) : undefined,
     query.status === 'live'
@@ -264,11 +278,12 @@ export async function getRun(
   runId: string,
   all: boolean,
 ): Promise<z.infer<typeof RunDetail>> {
-  const [row] = await selectRuns(db, and(eq(runs.id, runId), readableBy(user, all)), 1);
+  const [row] = await selectRuns(db, and(eq(runs.id, runId), readableOne(user, all)), 1);
   if (!row) throw notFound();
   const [[extra], artifacts, calls, models, [total]] = await Promise.all([
     db
       .select({
+        canEdit: sql<boolean>`${grantedTo(user.id, runs.agentId)}`,
         limits: runs.limits,
         cancelRequestedAt: runs.cancelRequestedAt,
         summary: runs.summary,
@@ -334,6 +349,7 @@ export async function getRun(
     : [];
   return {
     ...toSummary(row),
+    canEdit: extra?.canEdit ?? false,
     limits: extra?.limits ?? null,
     cancelRequestedAt: iso(extra?.cancelRequestedAt ?? null),
     summary: extra?.summary ?? null,
@@ -394,7 +410,7 @@ export async function assertReadable(db: Db, user: SessionUser, runId: string, a
     .select({ id: runs.id })
     .from(runs)
     .innerJoin(agents, eq(agents.id, runs.agentId))
-    .where(and(eq(runs.id, runId), readableBy(user, all)));
+    .where(and(eq(runs.id, runId), readableOne(user, all)));
   if (!run) throw notFound();
 }
 

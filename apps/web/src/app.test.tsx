@@ -30,14 +30,16 @@ describe('app shell', () => {
   it('renders the sidebar and the empty state of the page', async () => {
     renderAt('/');
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    // Seven places in the menu; the rest (Agents, Runs, Dashboard, Teams chart) stay in ⌘K.
+    // Nine places in the menu; the rest (Dashboard, Teams chart) stay in ⌘K.
     const links = within(nav)
       .getAllByRole('link')
       .map((link) => link.textContent);
     expect(links).toEqual([
       'Teams',
+      'Agents',
       'Tasks',
       'Approvals',
+      'Runs',
       'Team chat Beta',
       'Projects',
       'Skills',

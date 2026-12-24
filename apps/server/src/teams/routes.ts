@@ -1,6 +1,7 @@
 import type { Db } from '@agentome/db';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { AppError } from '../errors.js';
 import { IdParams } from '../protocol.js';
 import {
   createTeam,
@@ -16,6 +17,8 @@ import {
 import { requireRoomFor } from '../license/service.js';
 import { ChatPost, chatOf, postToChat } from '../tasks/chat.js';
 import { createTeamFromTemplate, FromTemplate, TeamTemplate, teamTemplates } from './templates.js';
+import { exportTeam, importTeam, TeamFile, TeamImportResult } from './transfer.js';
+import { fileName } from '../agents/transfer.js';
 
 const AgentKey = z.object({ id: z.uuid(), key: z.string(), name: z.string() });
 
@@ -32,6 +35,8 @@ const ChatMessage = z.object({
   createdAt: z.iso.datetime(),
   task: z.object({ id: z.uuid(), title: z.string(), status: z.string() }).nullable(),
   delivery: z.enum(['waiting', 'delivered']).nullable(),
+  /** The lead reads it, also when it is to a member: one archived, or that its writer has no grant on. */
+  forLead: z.boolean(),
 });
 
 const ChatQuery = z.object({
@@ -55,11 +60,19 @@ export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db })
     '/api/teams',
     {
       schema: {
-        summary: 'Lists the teams whose leads the person may see',
+        summary:
+          'Lists the teams whose leads the person has a grant on; every team with all=true, for admins',
+        querystring: z.object({ all: z.stringbool().default(false) }),
         response: { 200: z.object({ teams: z.array(TeamSummary) }) },
       },
     },
-    async (request) => ({ teams: await listTeams(db, request.user.id) }),
+    async (request) => {
+      const { all } = request.query;
+      if (all && request.user.role !== 'admin') {
+        throw new AppError('forbidden', 'Only admins can list every team');
+      }
+      return { teams: await listTeams(db, request.user.id, { all }) };
+    },
   );
 
   app.post(
@@ -106,8 +119,15 @@ export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db })
 
   app.get(
     '/api/teams/:id',
-    { schema: { summary: 'One team', params: IdParams, response: { 200: TeamSummary } } },
-    async (request) => teamFor(db, request.params.id, request.user.id),
+    {
+      schema: {
+        summary: 'One team; an admin reads any',
+        params: IdParams,
+        response: { 200: TeamSummary },
+      },
+    },
+    async (request) =>
+      teamFor(db, request.params.id, request.user.id, request.user.role === 'admin'),
   );
 
   app.patch(
@@ -144,7 +164,7 @@ export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db })
     {
       schema: {
         summary:
-          "The team's chat (beta), newest page first and oldest first within it: its messages and the comments in the tasks it started, and who is writing now",
+          "The team's chat (beta), newest page first and oldest first within it: its messages and the comments in the tasks it started, who is writing now, whose last answer failed, and what the answers cost this month; an admin reads any team's",
         params: IdParams,
         querystring: ChatQuery,
         response: {
@@ -152,17 +172,29 @@ export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db })
             team: z.object({
               id: z.uuid(),
               name: z.string(),
+              owner: z.object({ id: z.uuid(), name: z.string() }),
+              /** False for an admin reading someone else's chat: they cannot write in it. */
+              canEdit: z.boolean(),
               lead: AgentKey,
               members: z.array(AgentKey),
             }),
             messages: z.array(ChatMessage),
             nextBefore: z.string().nullable(),
             typing: z.array(z.object({ agentId: z.uuid(), name: z.string() })),
+            /** Agents whose last answer failed, with its run, which says why, to who may see it. */
+            failed: z.array(
+              z.object({ agentId: z.uuid(), name: z.string(), runId: z.uuid().nullable() }),
+            ),
+            /** The answers going now that this person may cancel, as their agent's owner. */
+            stoppable: z.array(z.object({ agentId: z.uuid(), name: z.string(), runId: z.uuid() })),
+            /** What the chat's answers cost this month, in dollars, apart from tasks. */
+            spentThisMonth: z.number(),
           }),
         },
       },
     },
-    async (request) => chatOf(db, request.params.id, request.user.id, request.query),
+    async (request) =>
+      chatOf(db, request.params.id, request.user.id, request.query, request.user.role === 'admin'),
   );
 
   app.post(
@@ -170,7 +202,7 @@ export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db })
     {
       schema: {
         summary:
-          "Writes to the team's chat (beta), to the team or with `to` to one of its agents: the lead reads it in a run, queued unless one is already going; refused while the chat is off",
+          "Writes to the team's chat (beta), to the team or with `to` to one of its agents: that agent, or the lead when it is to nobody, answers there, also while it works on a task; refused while the chat is off",
         params: IdParams,
         body: ChatPost,
         response: { 201: z.object({ message: ChatMessage }) },
@@ -196,5 +228,41 @@ export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db })
       await requireRoomFor(db, 'teams');
       return reply.code(201).send(await duplicateTeam(db, request.params.id, request.user));
     },
+  );
+
+  app.get(
+    '/api/teams/:id/export',
+    {
+      schema: {
+        summary:
+          'The team as a JSON file: its lead and active members as agent files, its mode and steps; no ids, grants or secrets',
+        params: IdParams,
+        response: { 200: TeamFile },
+      },
+    },
+    async (request, reply) => {
+      const file = await exportTeam(db, request.params.id, request.user.id);
+      reply.header(
+        'content-disposition',
+        `attachment; filename="${fileName(file.team.name, 'team')}"`,
+      );
+      return file;
+    },
+  );
+
+  app.post(
+    '/api/teams/import',
+    {
+      // Eleven agents of up to fifty skills each; the agent import's limit holds one.
+      bodyLimit: 16 * 1024 * 1024,
+      schema: {
+        summary:
+          "New agents of the person from a team file, with the file's tool policies, and the team they make",
+        body: TeamFile,
+        response: { 201: TeamImportResult },
+      },
+    },
+    async (request, reply) =>
+      reply.code(201).send(await importTeam(db, request.user.id, request.body)),
   );
 };

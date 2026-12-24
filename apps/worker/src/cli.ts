@@ -162,7 +162,11 @@ async function connect(args: readonly string[], settings: Settings) {
   }
   writeConnection(settings.home, { serverUrl, seatId: seat.seatId, token: seat.token });
   console.log(`Connected this computer to ${serverUrl} as "${name}".`);
-  console.log('Next: agentome-worker run, or agentome-worker install-service for the background.');
+  console.log(
+    settings.server
+      ? 'Next: start the seat, in the same folder: docker compose --profile server-seat up -d'
+      : 'Next: agentome-worker run, or agentome-worker install-service for the background.',
+  );
   return 0;
 }
 

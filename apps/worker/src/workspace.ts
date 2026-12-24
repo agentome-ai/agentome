@@ -309,7 +309,14 @@ function writeTeam(
 const MAX_COMMITS = 100;
 const MAX_SUBJECT = 200;
 
-export const workspaceDir = (home: string, runId: string) => join(home, 'runs', runId);
+// A computer works on a task and answers in a chat at once, one of each at most, and Claude Code's
+// file tools obey rules alone, not the sandbox. So each kind has a root of its own, closed whole
+// to the other: a run's folder holds its token. Elsewhere containers keep two runs apart.
+const RUNS = 'runs';
+const CHATS = 'chats';
+
+export const workspaceDir = (home: string, runId: string, chat = false) =>
+  join(home, chat ? CHATS : RUNS, runId);
 
 /**
  * The folder Claude Code keeps for a working directory: under its config folder, the path with
@@ -323,15 +330,19 @@ export function cliProjectDir(cwd: string, env: NodeJS.ProcessEnv): string {
 }
 
 /** Removes a run's folder and what the CLI kept of it elsewhere. */
-export function removeRun(home: string, runId: string, env: NodeJS.ProcessEnv): void {
-  const dir = workspaceDir(home, runId);
+export function removeRun(home: string, runId: string, env: NodeJS.ProcessEnv, chat = false): void {
+  const dir = workspaceDir(home, runId, chat);
   removeWorkspace(cliProjectDir(join(dir, 'repo'), env));
   removeWorkspace(dir);
 }
 
 /** Removes the folders of every earlier run, and what the CLI kept of each. */
 export function removeRuns(home: string, env: NodeJS.ProcessEnv): void {
-  const runs = cliProjectDir(join(home, 'runs'), env);
+  for (const root of [RUNS, CHATS]) removeRoot(join(home, root), env);
+}
+
+function removeRoot(root: string, env: NodeJS.ProcessEnv): void {
+  const runs = cliProjectDir(root, env);
   const projects = dirname(runs);
   const prefix = `${basename(runs)}-`;
   const kept = existsSync(projects) ? readdirSync(projects) : [];
@@ -339,7 +350,7 @@ export function removeRuns(home: string, env: NodeJS.ProcessEnv): void {
     removeWorkspace(join(projects, name));
   }
   try {
-    removeWorkspace(join(home, 'runs'));
+    removeWorkspace(root);
   } catch (error) {
     // A server seat's runs folder is a mount (compose.yaml): emptied, it stays, and need not go.
     if ((error as NodeJS.ErrnoException).code !== 'EBUSY') throw error;
@@ -355,6 +366,8 @@ export async function prepareWorkspace(
     timeout: number;
     server?: boolean;
     place?: boolean;
+    /** On a computer, an answer in a chat, which may go beside a task. */
+    chat?: boolean;
     /** The skills' files, by skill version, as skillFilesFor fetched them. */
     skillFiles?: Map<string, SkillFile[]>;
     /** Readies the agent's kept folder where it is: in a container that mounts its volume. */
@@ -365,9 +378,13 @@ export async function prepareWorkspace(
 ) {
   const skillFiles = options.skillFiles ?? new Map<string, SkillFile[]>();
   if (options.server !== true) refuseStrangeTools(launch.workspace.profile.settings.allowedTools);
-  const dir = workspaceDir(home, launch.run.id);
+  const dir = workspaceDir(home, launch.run.id, options.chat);
   const profile = join(dir, 'profile');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // There before the other run is, so that the sandbox closes it too.
+  const computer = options.server !== true && options.place !== true;
+  const beside = computer ? join(home, options.chat ? RUNS : CHATS) : undefined;
+  if (beside) mkdirSync(beside, { recursive: true, mode: 0o700 });
   const source = launch.task?.repository;
   // A connected repository comes through the proxy, which holds the host's token.
   const remote = launch.workspace.git && proxyOf(dir, launch.workspace.git);
@@ -447,7 +464,7 @@ export async function prepareWorkspace(
   const hooks = agents ? teamHooks(dir, options.timeout) : undefined;
   const laptop = options.server !== true;
   const settings = JSON.stringify(
-    profileSettings(launch, home, dir, mcpConfig, hooks, laptop, options.place === true),
+    profileSettings(launch, home, dir, beside, mcpConfig, hooks, laptop, options.place === true),
     null,
     2,
   );
@@ -912,6 +929,8 @@ function profileSettings(
   launch: LaunchPackage,
   home: string,
   dir: string,
+  /** Where a run that goes beside this one on a computer has its folder. */
+  beside: string | undefined,
   mcpConfig: string | undefined,
   hooks: Record<string, unknown> | undefined,
   laptop: boolean,
@@ -934,6 +953,7 @@ function profileSettings(
   const denyRead = [
     ...strings(sent?.denyRead),
     ...secrets,
+    ...(beside ? [beside] : []),
     ...credentials,
     ...(closed?.denyRead ?? []),
   ];
@@ -967,10 +987,9 @@ function profileSettings(
         'Read(//sys)',
         'Read(//sys/**)',
         ...secrets.map((secret) => `Read(${rulePath(secret)})`),
-        ...[...credentials, ...(closed?.fileDeny ?? [])].flatMap((path) => [
-          `Read(${rulePath(path)})`,
-          `Read(${rulePath(path)}/**)`,
-        ]),
+        ...[...(beside ? [beside] : []), ...credentials, ...(closed?.fileDeny ?? [])].flatMap(
+          (path) => [`Read(${rulePath(path)})`, `Read(${rulePath(path)}/**)`],
+        ),
         ...kept.map((folder) => `Edit(${rulePath(folder)}/**)`),
         // In a place the file tools work in the run's CLI container, beside the sign-in: its home
         // (~/.claude, ~/.codex, .claude.json) and the CLI's own run folder (where its sandbox

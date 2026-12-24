@@ -595,6 +595,7 @@ const said = (
   createdAt: ago(minutes),
   task: null,
   delivery: author.kind === 'person' ? 'delivered' : null,
+  forLead: author.kind === 'person',
   ...more,
 });
 export const teamChat = {
@@ -647,6 +648,9 @@ export const teamChat = {
   ],
   nextBefore: null,
   typing: [{ agentId: 'a1', name: 'Payments backend' }],
+  failed: [{ agentId: 'a2', name: 'Checkout QA', runId: 'r1' }],
+  stoppable: [{ agentId: 'a1', name: 'Payments backend', runId: 'r3' }],
+  spentThisMonth: 1.84,
 };
 
 export const api: Record<string, unknown> = {

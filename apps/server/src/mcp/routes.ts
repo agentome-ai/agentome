@@ -378,7 +378,7 @@ export const mcpRoutes: FastifyPluginAsyncZod<{
         handler(run, tool) as never,
       );
     }
-    // The team chat's tools: the lead's alone, in a run for the chat's messages.
+    // The team chat's tools: in a run for the chat's messages, for the agent it is of alone.
     if (run.taskId === null && run.agentId === run.leadAgentId && (await chatRunOf(db, run.id))) {
       for (const tool of CHAT_TOOLS) {
         server.registerTool(

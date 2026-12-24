@@ -57,12 +57,13 @@ export const isLive = () => inArray(runs.status, [...LIVE_RUN_STATUSES]);
 const VOLUME_SEATS = ['api-server', 'subscription-server'] as const;
 
 /**
- * Whether the run's agent has a live run on a seat with agents' volumes: one run of an agent at a
- * time there, since its runs share its folders. Over `agentId`, the agent of the row being read.
+ * Whether the run's agent has a live run of a task on a seat with agents' volumes: one at a time
+ * there, since they share its folders. An answer in the chat uses none, and waits for no task. Over `agentId`, the agent of the row being read.
  */
 const agentBusy = (agentId: SQL | typeof runs.agentId) =>
   sql`exists (select 1 from ${runs} as other join ${seats} as other_seat on other_seat.id = other.seat_id
     where other.agent_id = ${agentId}
+      and other.task_id is not null
       and other.status in (${sql.join(
         LIVE_RUN_STATUSES.map((status) => sql`${status}`),
         sql`, `,
@@ -113,6 +114,9 @@ export const isWorking = (graceMinutes = 0) =>
     sql`${runDeadline()} + make_interval(mins => ${graceMinutes}) > now()`,
   );
 
+/** Which runs a seat's claim is for: answers in team chats, or tasks. */
+export type Lane = 'chat' | 'tasks';
+
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 // Every change of runs.status lives in this file: claim, finish, cancel and the reaper.
@@ -153,18 +157,26 @@ export async function enqueueRun(
 }
 
 /**
- * Puts a run of a team's lead for its chat (beta) in the queue: a run with no task, that reads
+ * Puts an agent's answer in its team's chat (beta) in the queue: a run with no task, that reads
  * the chat's new messages in its CLAUDE.md and answers there. The person whose message it is for
  * started it.
  */
-export async function enqueueChatRun(db: Db | Tx, leadId: string, startedByUserId: string) {
+export async function enqueueChatRun(
+  db: Db | Tx,
+  chat: { teamId: string; agentId: string; userId: string },
+) {
   await requireWritable(db);
-  const [lead] = await db.select().from(agents).where(eq(agents.id, leadId));
-  if (!lead) throw new AppError('not_found', 'Agent not found');
-  await requireAgentBudget(db, lead);
+  const [agent] = await db.select().from(agents).where(eq(agents.id, chat.agentId));
+  if (!agent) throw new AppError('not_found', 'Agent not found');
+  await requireAgentBudget(db, agent);
   const [run] = await db
     .insert(runs)
-    .values({ agentId: leadId, taskId: null, startedBy: 'user', startedByUserId })
+    .values({
+      agentId: chat.agentId,
+      chatTeamId: chat.teamId,
+      startedBy: 'user',
+      startedByUserId: chat.userId,
+    })
     .returning();
   if (!run) throw new Error('The run was not inserted');
   return run;
@@ -183,6 +195,11 @@ export async function claimRun(
     limits: LimitDefaults;
     publicUrl: string;
     secretKey: string;
+    /**
+     * What the seat asks for: a worker that answers in chats beside its task asks for each apart,
+     * and is busy with each apart. One that names neither takes one run at a time, of either.
+     */
+    lane?: Lane;
     /** Starts getting a person's place ready for its next run's services, after the claim. */
     shape?: (target: ShapeTarget) => void;
   },
@@ -191,6 +208,13 @@ export async function claimRun(
   if ((await licenseState(db)).status === 'read_only') return null;
   const onServer = seat.kind === 'api-server';
   const withVolumes = (VOLUME_SEATS as readonly string[]).includes(seat.kind);
+  // Which runs this claim is about: the queue's, and those the seat is busy with.
+  const inLane =
+    options.lane === 'chat'
+      ? isNull(runs.taskId)
+      : options.lane === 'tasks'
+        ? isNotNull(runs.taskId)
+        : undefined;
   let shaping: ShapeTarget | undefined;
   let services: ServiceSpec[] | undefined;
   const launch = await db.transaction(async (tx) => {
@@ -206,11 +230,12 @@ export async function claimRun(
       .where(
         and(
           eq(runs.status, 'queued'),
+          inLane,
           eq(agents.status, 'active'),
           whose,
           inArray(agents.engine, seat.engines),
-          // The second run of an agent waits for its first, where they share its volume.
-          ...(withVolumes ? [sql`not ${agentBusy(runs.agentId)}`] : []),
+          // The second task of an agent waits for its first, where they share its volume.
+          ...(withVolumes ? [or(isNull(runs.taskId), sql`not ${agentBusy(runs.agentId)}`)] : []),
         ),
       )
       .orderBy(asc(runs.createdAt), asc(runs.id))
@@ -232,10 +257,10 @@ export async function claimRun(
     const [busy] = await tx
       .select({ id: runs.id })
       .from(runs)
-      .where(and(eq(runs.seatId, seat.id), isLive()))
+      .where(and(eq(runs.seatId, seat.id), isLive(), inLane))
       .limit(1);
     if (!active || busy) return null;
-    if (withVolumes) {
+    if (withVolumes && next.taskId) {
       // Under the agent's lock, so two seats do not start two of its runs at once. Not waited
       // for: whoever holds it (another claim, an archive cancelling the agent's runs, which locks
       // the agent before its runs) is let finish, and this claim takes nothing now.
@@ -307,11 +332,12 @@ export async function claimRun(
     .from(agents)
     .where(eq(agents.id, launch.agent.id));
   const skills = (await skillsOf(db, agent?.skills)).map(launchSkill);
-  // A run with no task is its team's chat run (beta): it reads the chat's new messages.
+  // A run with no task answers in a team's chat (beta): it reads the chat's new messages.
   const chat = launch.task ? null : await chatHistory(db, launch.run.id);
-  // A team runs as Claude Code's subagents: a Codex agent leads none.
+  // A team runs as Claude Code's subagents: a Codex agent leads none. A member that answers in
+  // the chat is there by itself, also when it leads a team of its own.
   const team =
-    launch.agent.engine === 'claude-code'
+    launch.agent.engine === 'claude-code' && chat?.lead !== false
       ? await teamForRun(db, launch.agent.id, { chatRun: chat !== null })
       : null;
   const history = launch.task

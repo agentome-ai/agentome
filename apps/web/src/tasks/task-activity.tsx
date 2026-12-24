@@ -34,7 +34,7 @@ type ChangeRequest = Task['changeRequests'][number];
 const tile = 'grid size-6 place-items-center rounded-full border border-line-strong bg-paper';
 
 /** "ran it · stopped by time limit after 2 h 00 min", in words for each way a run goes. */
-function runWords(run: TaskRun, agent: string) {
+function runWords(run: TaskRun, agent: string, theirs: boolean) {
   const duration = runDuration(run);
   const took = duration ? ` after ${duration}` : '';
   const who = <b className="font-medium text-ink">{agent}</b>;
@@ -43,7 +43,10 @@ function runWords(run: TaskRun, agent: string) {
   if (run.status === 'waiting_approval') {
     return (
       <>
-        {who} is running it <span className="text-waiting">and waits for you</span>
+        {who} is running it{' '}
+        <span className="text-waiting">
+          {theirs ? 'and waits for its owner' : 'and waits for you'}
+        </span>
       </>
     );
   }
@@ -271,7 +274,7 @@ export const TaskActivity = forwardRef<
               icon={<StatusMarker status={entry.run.status} className="size-3.5" />}
               at={entry.at}
               last={index === entries.length - 1}
-              line={runWords(entry.run, agent)}
+              line={runWords(entry.run, agent, task.canEdit === false)}
             >
               <RunStage
                 run={entry.run}
@@ -307,18 +310,20 @@ export const TaskActivity = forwardRef<
           ),
         )}
       </ol>
-      <Composer
-        task={task}
-        cannotRun={cannotRun}
-        going={going}
-        onCommented={onCommented}
-        onSentFromSheet={() =>
-          // After the reloaded feed is drawn: the new comment is its last entry.
-          requestAnimationFrame(() =>
-            feed.current?.lastElementChild?.scrollIntoView({ block: 'center' }),
-          )
-        }
-      />
+      {task.canEdit !== false && (
+        <Composer
+          task={task}
+          cannotRun={cannotRun}
+          going={going}
+          onCommented={onCommented}
+          onSentFromSheet={() =>
+            // After the reloaded feed is drawn: the new comment is its last entry.
+            requestAnimationFrame(() =>
+              feed.current?.lastElementChild?.scrollIntoView({ block: 'center' }),
+            )
+          }
+        />
+      )}
     </section>
   );
 });

@@ -2,10 +2,9 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNod
 import { Link, useBlocker, useNavigate, useParams } from 'react-router';
 import { textLink } from '../ui/properties';
 import { toast } from 'sonner';
-import { isOnline } from '../admin/seats-data';
 import { byVendor } from '../admin/model-vendors';
 import { AgentSheet, type SheetAction } from '../agent-sheet/agent-sheet';
-import { ApiError, api, asApiError, download, fieldErrors, formatDate, timeAgo } from '../api';
+import { ApiError, api, asApiError, download, fieldErrors, formatDate } from '../api';
 import { ApiErrorState, useMe } from '../session';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, ErrorState, LoadingState } from '../shell/states';
@@ -28,6 +27,8 @@ import {
 import { AgentTeams } from '../teams/agent-teams';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { type Agent, codexModels, models, useAgents } from './agents-data';
+import { AgentReading } from './agent-reading';
+import { sheetOf } from './sheet-of';
 import { MemorySection } from './memory-section';
 import { PlaceFolders } from './place-folders';
 import { QualitySection } from './quality-section';
@@ -343,6 +344,10 @@ function AgentEditor({ id }: { id: string }) {
         </div>
       </>
     );
+  }
+
+  if (agent.canEdit === false) {
+    return <AgentReading agent={agent} onTransferred={() => void load()} />;
   }
 
   const edit = (key: Key, value: string) => {
@@ -855,57 +860,19 @@ function AgentEditor({ id }: { id: string }) {
         </div>
 
         <AgentSheet
-          id={agent.id.slice(0, 8)}
+          {...sheetOf({ ...agent, runsOn: draft.runsOn === 'server' ? 'server' : 'laptop' })}
           name={draft.name.trim() || 'Untitled agent'}
           roleTitle={draft.roleTitle}
-          owner={agent.owner.name}
-          since={formatDate(agent.createdAt)}
-          template={agent.template}
-          lastRun={
-            agent.lastRun && { status: agent.lastRun.status, when: timeAgo(agent.lastRun.at) }
-          }
-          seat={
-            // A server agent runs on the server seat, whatever its owner's computer is doing.
-            draft.runsOn === 'server'
-              ? {
-                  name: `Server, ${
-                    connections.find((c) => c.id === draft.modelConnectionId)?.name ??
-                    'no model connection'
-                  }`,
-                  state: draft.modelConnectionId ? 'ready' : 'offline',
-                }
-              : seat && {
-                  name: seat.name,
-                  state: seat.busy
-                    ? 'busy'
-                    : isOnline({ status: 'active', lastSeenAt: seat.lastSeenAt })
-                      ? 'ready'
-                      : 'offline',
-                }
-          }
-          projects={agent.projects.map((project) => ({
-            name: project.name,
-            host: project.hosts[0],
-            repository: project.name,
-          }))}
-          connectors={[...new Set(agent.tools.map((tool) => tool.connector))].map((name) => ({
-            name,
-            tools: agent.tools
-              .filter((tool) => tool.connector === name)
-              .map((tool) => ({ action: tool.title, policy: tool.policy })),
-          }))}
-          people={agent.people.map(({ name, level, validFrom, validUntil }) => ({
-            name,
-            level,
-            ...(validFrom && { from: formatDate(validFrom) }),
-            ...(validUntil && { until: formatDate(validUntil) }),
-          }))}
+          {...(draft.runsOn === 'server' && {
+            seat: {
+              name: `Server, ${
+                connections.find((c) => c.id === draft.modelConnectionId)?.name ??
+                'no model connection'
+              }`,
+              state: draft.modelConnectionId ? ('ready' as const) : ('offline' as const),
+            },
+          })}
           budget={usd ?? null}
-          spend={
-            agent.spend.usdThisMonth > 0 ? { month: agent.spend.usdThisMonth, perTask: null } : null
-          }
-          skills={agent.skills}
-          memoryDocuments={agent.memoryDocuments}
           unsavedChanges={count > 0}
           archived={archived}
           unavailable={{

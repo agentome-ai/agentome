@@ -11,6 +11,8 @@ task is recorded with its plan, transcript, report and cost.
   - [The project's team and who starts a task](#the-projects-team-and-who-starts-a-task)
   - [Repositories](#repositories)
   - [Connections](#connections)
+  - [Services](#services)
+  - [Network](#network)
   - [Knowledge](#knowledge)
   - [Monthly budget](#monthly-budget)
   - [When something happens: webhook triggers](#when-something-happens-webhook-triggers)
@@ -37,7 +39,7 @@ task is recorded with its plan, transcript, report and cost.
 
 Open **Projects** in the sidebar to see every project with its number of agents and connections.
 
-![The Projects list: Payments and Docs site, each with its agents, connections and the date it was created.](img/projects.jpg)
+![The Projects list: Payments, Docs site and Internal tools, each with its agents, connections and the date it was created.](img/projects.jpg)
 
 Anyone who can sign in can create a project. The person who made a project and any admin can change
 it. Its repositories, connections and knowledge are an admin's to set up.
@@ -141,6 +143,24 @@ Each connection shows as a chip on the project's page:
 - A Jira connection shows its server and filter.
 - A connection with an agent's own token adds **for** and the agent's name.
 
+### Services
+
+Tests often need a database or a queue beside them. The **Services** section lists the ones the main
+repository's devcontainer asks for in its compose files, each with its image. A person's place on the
+server runs them beside the agent; its commands reach them by name.
+
+Agentome reads `.devcontainer/devcontainer.json` when the main repository changes. After you change
+the devcontainer itself, click **Read again**. A service that a place cannot run, such as one built
+from a Dockerfile, is listed under **Left out** with the reason.
+
+Nothing runs before an admin approves it:
+
+1. Click **Approve services**.
+2. Read what each service runs: its image, command, environment and volumes.
+3. Click **Approve services**.
+
+A change to any of it, or an image whose tag was pushed again, needs approval again.
+
 ### Network
 
 A project's **Network** section says what its runs in places on the server may reach. An admin
@@ -149,11 +169,16 @@ picks the **Network mode**:
 - **Closed**, the default: Agentome, the model and the hosts listed in the section, nothing else.
 - **Development**: also PyPI, npm, GitHub, GitHub Container Registry and Docker Hub, at public
   addresses, so an agent can install packages and pull images.
-- **Open**: any public host on any port. Agentome asks before it opens the network this way.
+- **Open**: any public host on any port, over HTTPS or plain HTTP. Agentome asks before it opens the
+  network this way.
 
 In every mode, an address inside the company opens only when its host is listed in the section, and
 the server's own and cloud metadata addresses never do. Runs on a person's computer are not bound by
-the mode. What the egress proxy refused shows in Admin → Logs.
+the mode.
+
+**Add host** opens one host, and **Add public package registries** adds the public ones at once. The
+hosts the project's runs were refused this week are listed there too, each with **Allow**; a host
+allowed that way opens at public addresses only. Every refusal is also in Admin → Logs.
 
 ### Knowledge
 
@@ -279,27 +304,47 @@ folder.
 
 ### The Tasks list
 
-**Tasks** lists the tasks of your agents.
+**Tasks** lists the tasks of your agents in one list, grouped by what each one needs next.
 
-![The Tasks list on Open: tasks of Payments backend and Checkout QA with their status and last run.](img/tasks.jpg)
+![The Tasks list: tasks that need you at the top, each with its reason and a button, then the ones agents work on and the queue.](img/tasks.jpg)
 
-- The tabs filter by status: **Open** (the default), **In review**, **Done** and **All**.
-- The agent filter, **All agents** by default, narrows the list to one agent.
-- The project filter, **All projects** by default, narrows it to the tasks filed in one project.
-- The team filter, **All teams** by default, narrows it to the tasks of a team's lead and its
-  members. It shows once there is a team.
-- The filters combine, and each is kept in the page's address.
-- Each row shows the **Title**, **Agent**, **Status**, **Last run** and **Created**. While a run
-  goes, the status reads as the run does: **Queued**, **Running** or **Waiting for you**.
-- **Load more** brings the next page.
+- **Needs you**: a call waits for your approval, an agent asked you a question, a result waits for
+  your review, or the last run failed. The row says which, and its button does the next thing:
+  **Review**, **Answer**, **Accept** or **Retry**.
+- **Working**: a run is queued or going.
+- **Queue**: nothing has run yet, or the task is open again.
+- **Done**: closed tasks. This group is folded until you click it.
 
-Click a row to open the task.
+Above the list:
+
+- **Search tasks** finds a task by its words.
+- The filters narrow the list by agent, project, team and status. **No project** finds the tasks
+  whose project was deleted. The filters combine, and each is kept in the page's address.
+- **Group by status** can be changed to group by agent or by project.
+
+**Load older tasks**, at the end, brings the ones before.
+
+Click a task to open it beside the list: its result first, then its changes, its description and its
+runs. **Accept** closes a task in review, and **Run again** starts a new run. **Open full page** goes
+to the task's page; **Esc** closes the panel.
 
 ### The task page
 
-The task page has the title and description on the left, and the task's properties on the right.
+The task page has what came of the task and its description on the left, and the task's properties on
+the right.
 
-![A task page: its description, the Changes section with a pull request and a branch, and the activity with two runs.](img/task.jpg)
+![A task page: the result of its newest run at the top, the change request under Changes, the description, and the properties on the right.](img/task.jpg)
+
+From the top:
+
+- A call or a question that waits for you, so you can decide it right there.
+- **Result**: the report of the newest run that has one, with how the run ended and a link to it.
+- **Changes**: the change requests and branches the task's runs left. See
+  [Branches and change requests](#branches-and-change-requests).
+- The description.
+- **Assigned**: the tasks a team lead handed to the leads under it. See
+  [Teams](teams.md#nested-teams).
+- **Activity**: the task's history and its thread.
 
 The properties are:
 
@@ -322,22 +367,15 @@ At the top right:
   of the task is going, and for an archived agent.
 - **Mark as done** closes the task. **Reopen** opens it again.
 
-Below the description:
-
-- **Changes** shows the change requests and branches the task's runs left. See
-  [Branches and change requests](#branches-and-change-requests).
-- **Assigned** lists the tasks a team lead handed to the leads under it. See
-  [Teams](teams.md#nested-teams).
-- **Activity** is the task's history and its thread.
-
 ### The thread
 
 **Activity** tells the task's life, oldest first: who created it, each run with how it ended, and
 every comment.
 
-![The thread of a task: a run's report, a comment from Ann Admin asking for a change, and the next run.](img/task-thread.jpg)
+![The thread of a task: two runs, a comment from Ann Admin asking for a change, the agent's answer, and the field to write in.](img/task-thread.jpg)
 
-Each run shows its report, a link to **Open the run** or **Follow the run**, and its cost at API
+Each run shows its report, except the newest one, whose report is the **Result** at the top of the
+page. It also has a link to **Open the run** or **Follow the run**, and its cost at API
 prices. Questions the agent asked you during the run and the change requests it opened are folded
 under it. A question that still waits for your answer is shown open.
 
@@ -360,7 +398,8 @@ A task is **Open**, **In review** or **Done**.
 - A new task is **Open**.
 - When a run ends **Done**, an open task moves to **In review**: it waits for a person to look at
   the work.
-- From **In review**, **Run again** puts it back to **Open**. **Mark as done** closes it.
+- From **In review**, **Run again** puts it back to **Open**. **Mark as done** closes it, as
+  **Accept** does on the Tasks list.
 - When an agent's change request for the task is merged on the code host, the task becomes **Done**
   by itself.
 
@@ -381,8 +420,7 @@ a run of it is queued or going: cancel the run first. Deleting cannot be undone 
 
 ### Change or delete several tasks
 
-1. On **Tasks**, select the box before each task, or the box in the header for every task shown.
-   With a row in focus, **X** selects it too.
+1. On **Tasks**, select the box before each task. With a row in focus, **X** selects it too.
 2. Above the list, choose **Mark as done**, **Move to review**, **Reopen** or **Delete**. Delete asks
    first.
 

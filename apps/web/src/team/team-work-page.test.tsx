@@ -129,6 +129,42 @@ describe('Team', () => {
     );
   });
 
+  it('starts a team from here, before there is one, since the chart is off the menu', async () => {
+    const team = {
+      id: 't4',
+      name: 'Development team',
+      mode: 'auto',
+      lead: null,
+      members: [],
+      steps: [],
+    };
+    const { calls, router, user } = renderTeam({
+      'GET /api/teams': { teams: [] },
+      'GET /api/teams/templates': {
+        templates: [
+          {
+            name: 'Development team',
+            description: 'A lead and an engineer take a task to one change request.',
+            lead: 'Development lead',
+            members: ['Backend developer'],
+            steps: [],
+          },
+        ],
+      },
+      'POST /api/teams/from-template': team,
+      'GET /api/teams/t4': team,
+    });
+    await user.click(await screen.findByRole('button', { name: 'New team' }));
+    const dialog = screen.getByRole('dialog', { name: 'New team' });
+    await user.click(await within(dialog).findByRole('radio', { name: 'Development team' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Create team' }));
+    expect(calls.find((call) => call.route === 'POST /api/teams/from-template')?.body).toEqual({
+      template: 'Development team',
+      name: 'Development team',
+    });
+    expect(router.state.location.pathname).toBe('/teams/t4');
+  });
+
   it("lives at /teams: the old home and the chart's old links still land where they did", async () => {
     const { router } = renderTeam({}, '/?team=team1');
     await screen.findByRole('region', { name: "Payments's work" });
@@ -224,7 +260,7 @@ describe('Team', () => {
     expect(feed.getByRole('link', { name: 'Team chat' }).getAttribute('href')).toBe('/chat/team1');
   });
 
-  it("shows a team's work, whose each task is, and gives the team a task through its lead", async () => {
+  it("shows a team's work, and whose each task is", async () => {
     const { router, user } = renderTeam();
     const list = within(await screen.findByRole('region', { name: 'Agents' }));
     await user.click(await list.findByRole('button', { name: 'Payments, 2 waiting on you' }));
@@ -242,15 +278,6 @@ describe('Team', () => {
     );
     // Its chat is off: no way there from here.
     expect(feed.queryByRole('link', { name: 'Team chat' })).toBeNull();
-    await user.type(feed.getByRole('textbox', { name: 'Give Payments a task' }), 'Refunds');
-    await user.keyboard('{Enter}');
-    const dialog = within(await screen.findByRole('dialog', { name: 'New task' }));
-    expect((dialog.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe(
-      'Refunds',
-    );
-    // The task goes to the lead, who splits it.
-    expect(dialog.getAllByText(/Payments backend/).length).toBeGreaterThan(0);
-    await user.keyboard('{Escape}');
 
     // A member opens that agent's own work.
     await user.click(
@@ -306,7 +333,7 @@ describe('Team', () => {
     expect(list.queryByRole('heading', { name: /No team/ })).toBeNull();
   });
 
-  it("shows a picked agent's work, accepts a result and gives it a task as a message", async () => {
+  it("shows a picked agent's work, accepts a result and sends a first task to Tasks", async () => {
     const { calls, router, user } = renderTeam({
       'PATCH /api/tasks/t3': { status: 'done' },
     });
@@ -323,15 +350,9 @@ describe('Team', () => {
     await user.click(list.getByRole('button', { name: 'Unfold No team' }));
     await user.click(list.getByRole('button', { name: 'Docs writer' }));
     const docs = within(screen.getByRole('region', { name: "Docs writer's work" }));
-    expect(docs.getByText('Docs writer has no tasks yet. Give it one below.')).toBeTruthy();
-    await user.type(
-      docs.getByRole('textbox', { name: 'Give Docs writer a task' }),
-      'Write the FAQ',
-    );
-    await user.keyboard('{Enter}');
-    const dialog = within(await screen.findByRole('dialog', { name: 'New task' }));
-    expect((dialog.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe(
-      'Write the FAQ',
-    );
+    expect(docs.getByText(/Docs writer has no tasks yet/)).toBeTruthy();
+    // A new task starts on Tasks, for this agent; there is no box for it here.
+    expect(docs.getByRole('link', { name: 'Tasks' }).getAttribute('href')).toBe('/tasks?agent=a3');
+    expect(docs.queryByRole('textbox')).toBeNull();
   });
 });

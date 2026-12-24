@@ -59,7 +59,7 @@ function cookieOf(response: LightMyRequestResponse): string {
     .join('; ');
 }
 
-const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object) =>
+const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: object) =>
   app.inject({ method, url, payload, headers: { cookie } });
 
 const agent = async (name: string) =>
@@ -178,5 +178,113 @@ describe('a team', () => {
     expect((await call('POST', '/api/teams/from-template', { template: 'Nope' })).statusCode).toBe(
       404,
     );
+  });
+});
+
+type TeamFile = {
+  format: string;
+  team: { name: string; mode: string; chatEnabled: boolean; steps: { agents: number[] }[] };
+  agents: {
+    name: string;
+    skills: { content: string }[];
+    tools: { name: string; policy: string }[];
+  }[];
+};
+
+describe('a team file', () => {
+  it('carries the team and its agents, and imports as a new team with their policies', async () => {
+    const [lead, writer, gone] = [
+      await agent('File lead'),
+      await agent('File writer'),
+      await agent('File gone'),
+    ];
+    const skill = await call('POST', '/api/library/skills', {
+      content: '---\nname: team-notes\ndescription: Writes the notes.\n---\n',
+    });
+    await call('PUT', `/api/agents/${writer}/skills`, {
+      skills: [skill.json<{ id: string }>().id],
+    });
+    const team = (
+      await call('POST', '/api/teams', {
+        name: 'Release',
+        leadId: lead,
+        mode: 'manual',
+        members: [writer, gone],
+        steps: [
+          { agents: [writer], note: 'Write' },
+          { agents: [gone], note: 'Gone' },
+        ],
+      })
+    ).json<Team>();
+    await call('PATCH', `/api/teams/${team.id}`, { chatEnabled: true });
+    await call('PUT', `/api/agents/${lead}/tools/team_step`, { policy: 'allow' });
+    // An archived member stays behind, and its step with it.
+    await call('POST', `/api/agents/${gone}/archive`);
+
+    const exported = await call('GET', `/api/teams/${team.id}/export`);
+    expect(exported.statusCode, exported.body).toBe(200);
+    expect(exported.headers['content-disposition']).toBe(
+      'attachment; filename="release.team.json"',
+    );
+    const file = exported.json<TeamFile>();
+    expect(file.format).toBe('agentome/team@1');
+    expect(file.team).toEqual({
+      name: 'Release',
+      mode: 'manual',
+      chatEnabled: true,
+      steps: [{ agents: [1], note: 'Write' }],
+    });
+    expect(file.agents.map((one) => one.name)).toEqual(['File lead', 'File writer']);
+    expect(file.agents[1]?.skills).toHaveLength(1);
+    expect(file.agents[0]?.tools).toContainEqual({ name: 'team_step', policy: 'allow' });
+    expect(exported.body).not.toContain(lead);
+
+    const imported = await call('POST', '/api/teams/import', file);
+    expect(imported.statusCode, imported.body).toBe(201);
+    const result = imported.json<{
+      team: Team & { chatEnabled: boolean };
+      skills: object[];
+      missingServers: string[];
+      allowed: object[];
+    }>();
+    expect(result.team).toMatchObject({ name: 'Release', mode: 'manual', chatEnabled: true });
+    expect(result.team.lead.id).not.toBe(lead);
+    const copy = result.team.members[0];
+    expect(copy).toMatchObject({ name: 'File writer' });
+    expect(copy?.id).not.toBe(writer);
+    expect(result.team.steps).toEqual([{ agents: [copy?.id], note: 'Write' }]);
+    expect(result.skills).toEqual([{ name: 'team-notes', version: 1, added: false }]);
+    expect(result.allowed).toContainEqual({ agent: 'File lead', tool: 'team_step' });
+    // The policies come with the team, unlike an agent's own import.
+    const view = (await call('GET', `/api/agents/${result.team.lead.id}`)).json<{
+      tools: { name: string; policy: string }[];
+    }>();
+    expect(view.tools.find((tool) => tool.name === 'team_step')?.policy).toBe('allow');
+  });
+
+  it('is refused whole when a step names an agent it does not have', async () => {
+    const count = async () =>
+      (await call('GET', '/api/agents')).json<{ agents: object[] }>().agents.length;
+    const before = await count();
+    const refused = await call('POST', '/api/teams/import', {
+      format: 'agentome/team@1',
+      team: { name: 'Broken', mode: 'manual', steps: [{ agents: [2], note: 'Nobody' }] },
+      agents: [
+        {
+          name: 'Broken lead',
+          roleTitle: '',
+          instructions: '',
+          engine: 'claude-code',
+          modelPref: null,
+          budget: null,
+          template: null,
+          skills: [],
+          tools: [],
+          mcpServers: [],
+        },
+      ],
+    });
+    expect(refused.statusCode, refused.body).toBe(400);
+    expect(await count()).toBe(before);
   });
 });

@@ -11,6 +11,7 @@ const row = (id: string, fields: Partial<Row> = {}): Row => ({
   id,
   status: 'done',
   agent: { id: 'a1', name: 'Backend developer' },
+  owner: { id: 'u1', name: 'Ann Admin' },
   task: { id: 't1', title: `Task ${id}`, projectId: null },
   seat: { id: 's1', name: 'maria-mbp', owner: { id: 'u2', name: 'Maria Garcia' } },
   startedBy: { kind: 'user', user: { id: 'u1', name: 'Ann Admin' } },

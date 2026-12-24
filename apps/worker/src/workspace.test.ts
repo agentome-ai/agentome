@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -95,7 +95,7 @@ describe('prepareWorkspace', () => {
         network: { allowedDomains: ['127.0.0.1'], strictAllowlist: true },
         // The person's home folder closed whole, and the run's own folder open.
         filesystem: {
-          denyRead: [join(home, 'config.json'), join(dir, 'person')],
+          denyRead: [join(home, 'config.json'), join(home, 'chats'), join(dir, 'person')],
           allowRead: [workspace.dir],
           denyWrite: [workspace.profile],
           allowGitConfig: true,
@@ -110,6 +110,8 @@ describe('prepareWorkspace', () => {
           'Read(//sys)',
           'Read(//sys/**)',
           `Read(/${join(home, 'config.json')})`,
+          `Read(/${join(home, 'chats')})`,
+          `Read(/${join(home, 'chats')}/**)`,
           `Edit(/${workspace.profile}/**)`,
         ],
       },
@@ -118,6 +120,26 @@ describe('prepareWorkspace', () => {
 
     removeWorkspace(workspace.dir);
     expect(existsSync(workspace.dir)).toBe(false);
+  });
+
+  it('closes a task and the answer in a chat beside it to each other: each holds its token', async () => {
+    const task = await prepareWorkspace(home, launchPackage(), options);
+    const chat = await prepareWorkspace(home, launchPackage(), { ...options, chat: true });
+    for (const [one, other] of [
+      [task, chat],
+      [chat, task],
+    ] as const) {
+      const settings = JSON.parse(readFileSync(join(one.profile, 'settings.json'), 'utf8')) as {
+        sandbox: { filesystem: { denyRead: string[] } };
+        permissions: { deny: string[] };
+      };
+      const root = dirname(other.dir);
+      expect(settings.permissions.deny).toContain(`Read(/${root}/**)`);
+      expect(settings.sandbox.filesystem.denyRead).toContain(root);
+      expect(one.dir.startsWith(`${root}/`)).toBe(false);
+    }
+    removeRuns(home, { HOME: dir });
+    expect(existsSync(task.dir) || existsSync(chat.dir)).toBe(false);
   });
 
   it("closes the places where the person's keys and tokens are, and where a link among them leads", async () => {
@@ -141,6 +163,7 @@ describe('prepareWorkspace', () => {
     ];
     expect(settings.sandbox.filesystem.denyRead).toEqual([
       join(home, 'config.json'),
+      join(home, 'chats'),
       ...closed,
       person,
     ]);
@@ -183,7 +206,12 @@ describe('prepareWorkspace', () => {
       allowUnsandboxedCommands: false,
       network: { allowedDomains: ['agentome.test'], strictAllowlist: true },
       filesystem: {
-        denyRead: ['/srv/data', join(home, 'config.json'), join(dir, 'person')],
+        denyRead: [
+          '/srv/data',
+          join(home, 'config.json'),
+          join(home, 'chats'),
+          join(dir, 'person'),
+        ],
         allowRead: [laptop.dir],
         denyWrite: [laptop.profile],
         allowGitConfig: true,

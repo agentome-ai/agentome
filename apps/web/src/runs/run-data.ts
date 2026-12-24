@@ -9,6 +9,8 @@ export type RunSummary = {
   id: string;
   status: RunStatus;
   agent: Ref;
+  /** Whose run it is: its agent's owner. */
+  owner: Ref;
   task: { id: string; title: string; projectId: string | null } | null;
   seat: (Ref & { owner: Ref }) | null;
   startedBy: { kind: 'user' | 'cron' | 'webhook' | 'agent'; user: Ref | null };
@@ -47,6 +49,8 @@ export type ToolCallDecision = {
   members?: string[];
 };
 export type RunDetail = RunSummary & {
+  /** False for an admin reading someone else's run; absent from an older server. */
+  canEdit?: boolean;
   limits: { maxMinutes: number; maxTurns: number; maxTokens: number } | null;
   cancelRequestedAt: string | null;
   /** Why a queued run is not picked up, when the server can tell; absent from an older one. */

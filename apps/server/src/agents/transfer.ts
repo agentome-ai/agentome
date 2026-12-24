@@ -81,6 +81,29 @@ export async function exportAgent(db: Db, agent: AgentRow): Promise<z.infer<type
   };
 }
 
+/** Reads every skill of an agent in a file, and refuses one that holds a skill twice. */
+export function checkSkills(agent: Pick<z.infer<typeof AgentFileV2>['agent'], 'skills'>) {
+  const names = new Set<string>();
+  for (const skill of agent.skills) {
+    const { name } = parseSkill(skill.content);
+    if (names.has(name))
+      throw new AppError('validation_failed', `The file has the skill ${name} twice`);
+    names.add(name);
+  }
+}
+
+/** A file name from a name in plain letters: `Payments lead` as `payments-lead.agent.json`. */
+export const fileName = (name: string, kind: 'agent' | 'team') =>
+  `${
+    name
+      .normalize('NFKD')
+      .replace(/\p{M}/gu, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || kind
+  }.${kind}.json`;
+
 const policies = (tools: unknown) =>
   z
     .array(z.object({ name: z.string(), policy: Policy }).catch(null as never))
@@ -93,17 +116,16 @@ const policies = (tools: unknown) =>
  * where it already is), its MCP servers are the ones of theirs by those names, and it keeps its
  * template where this install has one by that name.
  */
-export async function importAgent(db: Db, ownerUserId: string, file: z.infer<typeof AgentFile>) {
+export async function importAgent(
+  db: Db,
+  ownerUserId: string,
+  file: z.infer<typeof AgentFile>,
+  options: { policies?: boolean } = {},
+) {
   const { agent } = file;
   const v2 = file.format === 'agentome/agent@2' ? file.agent : null;
   // Every skill is read before any is kept, so a file that is wrong leaves the library as it was.
-  const names = new Set<string>();
-  for (const skill of v2?.skills ?? []) {
-    const { name } = parseSkill(skill.content);
-    if (names.has(name))
-      throw new AppError('validation_failed', `The file has the skill ${name} twice`);
-    names.add(name);
-  }
+  if (v2) checkSkills(v2);
   const skills = [];
   for (const skill of v2?.skills ?? [])
     skills.push(await adoptSkill(db, ownerUserId, skill.content));
@@ -130,8 +152,12 @@ export async function importAgent(db: Db, ownerUserId: string, file: z.infer<typ
     budget: agent.budget,
     skills: skills.map((skill) => ({ id: skill.id })),
     // A file's tool policies are its author's: an imported agent starts with the defaults, and its
-    // owner allows what they mean to in Tools & policies.
-    tools: [...servers.values()].map((server) => ({ server })),
+    // owner allows what they mean to in Tools & policies. A team's import keeps them: its owner
+    // chose that for a team, whose lead's `team_step` gate is part of how the team works.
+    tools: [
+      ...[...servers.values()].map((server) => ({ server })),
+      ...(options.policies && v2 ? v2.tools : []),
+    ],
     templateId: template?.id ?? null,
   });
   return {

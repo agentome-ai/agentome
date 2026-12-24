@@ -5,6 +5,7 @@ import { useAgents } from '../agents/agents-data';
 import { type ApiError, api, asApiError } from '../api';
 import { isLive } from '../runs/run-data';
 import { ApiErrorState } from '../session';
+import { ViewOnly } from '../shell/everyone';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
@@ -181,6 +182,7 @@ function TaskView({ id }: { id: string }) {
 
   const done = task.status === 'done';
   const archived = task.agent.status === 'archived';
+  const canEdit = task.canEdit !== false;
   const reason = archived
     ? 'Unarchive the agent to run this task.'
     : going
@@ -190,32 +192,42 @@ function TaskView({ id }: { id: string }) {
     <>
       {header(
         task.title,
-        <>
-          <DeleteTask task={task} going={going} describedBy={going ? `${ids}-reason` : undefined} />
-          {/* Not disabled while it saves: focus would drop out of the page. */}
-          <Button onClick={() => void change(done ? 'open' : 'done')}>
-            {done ? 'Reopen' : 'Mark as done'}
-          </Button>
-          <Button
-            ref={runButton}
-            variant="primary"
-            disabled={reason !== undefined}
-            aria-describedby={reason && `${ids}-reason`}
-            onClick={() => void run()}
-          >
-            {task.runs.length ? 'Run again' : 'Run'}
-          </Button>
-        </>,
-        <InPlace
-          label="Title"
-          text={task.title}
-          oneLine
-          fieldClassName="text-name"
-          heading
-          onSave={(title) => (title ? edit({ title }) : Promise.resolve('A task needs a title.'))}
-        >
+        canEdit && (
+          <>
+            <DeleteTask
+              task={task}
+              going={going}
+              describedBy={going ? `${ids}-reason` : undefined}
+            />
+            {/* Not disabled while it saves: focus would drop out of the page. */}
+            <Button onClick={() => void change(done ? 'open' : 'done')}>
+              {done ? 'Reopen' : 'Mark as done'}
+            </Button>
+            <Button
+              ref={runButton}
+              variant="primary"
+              disabled={reason !== undefined}
+              aria-describedby={reason && `${ids}-reason`}
+              onClick={() => void run()}
+            >
+              {task.runs.length ? 'Run again' : 'Run'}
+            </Button>
+          </>
+        ),
+        !canEdit ? (
           <h1 className="text-name">{task.title}</h1>
-        </InPlace>,
+        ) : (
+          <InPlace
+            label="Title"
+            text={task.title}
+            oneLine
+            fieldClassName="text-name"
+            heading
+            onSave={(title) => (title ? edit({ title }) : Promise.resolve('A task needs a title.'))}
+          >
+            <h1 className="text-name">{task.title}</h1>
+          </InPlace>
+        ),
       )}
       {/* What the task says on the left, what it is at the right edge of the page's column, as
           the agent editor has it: with the left column held to 820 px a wide screen kept a third
@@ -233,7 +245,11 @@ function TaskView({ id }: { id: string }) {
         >
           <Properties>
             <Property label="Status">
-              <TaskStatusMark status={task.status} run={task.latestRun} />
+              <TaskStatusMark
+                status={task.status}
+                run={task.latestRun}
+                theirs={task.canEdit === false}
+              />
             </Property>
             <Property label="Agent">
               <Link to={`/agents/${task.agent.id}`} className={textLink}>
@@ -277,15 +293,17 @@ function TaskView({ id }: { id: string }) {
                   </span>
                 )
               )}
-              <ChangeRepository
-                task={task}
-                onSaved={setTask}
-                trigger={
-                  <Button size="sm" variant="quiet" className="-ml-2">
-                    Change
-                  </Button>
-                }
-              />
+              {canEdit && (
+                <ChangeRepository
+                  task={task}
+                  onSaved={setTask}
+                  trigger={
+                    <Button size="sm" variant="quiet" className="-ml-2">
+                      Change
+                    </Button>
+                  }
+                />
+              )}
             </Property>
             {/* A step Jira refused, as a renamed status: it stays here until one goes through. */}
             {task.externalError && (
@@ -300,6 +318,7 @@ function TaskView({ id }: { id: string }) {
         </aside>
 
         <div className="min-w-0 lg:order-1">
+          {!canEdit && <ViewOnly owner={task.owner} className="mb-6" />}
           <TaskFields task={task} onSaved={setTask} className="mb-6 lg:hidden" />
           <WaitingHere which={(call) => call.task?.id === task.id} />
           {task.parent && <AssignedBy parent={task.parent} />}
@@ -308,19 +327,23 @@ function TaskView({ id }: { id: string }) {
           <TaskChangesSection task={task} />
           {/* The task's own text, with no heading of ours: it would read as one of its own. */}
           <section aria-label="Description" className="max-w-205">
-            <InPlace
-              label="Description"
-              text={task.body}
-              fieldClassName="min-h-24 text-read"
-              onSave={(body) => edit({ body })}
-              note={
-                going
-                  ? 'Saves when you click away. The run going now keeps the old text; the next one reads this.'
-                  : 'Saves when you click away; Esc puts the text back. The next run reads this.'
-              }
-            >
+            {!canEdit ? (
               <Description body={task.body} />
-            </InPlace>
+            ) : (
+              <InPlace
+                label="Description"
+                text={task.body}
+                fieldClassName="min-h-24 text-read"
+                onSave={(body) => edit({ body })}
+                note={
+                  going
+                    ? 'Saves when you click away. The run going now keeps the old text; the next one reads this.'
+                    : 'Saves when you click away; Esc puts the text back. The next run reads this.'
+                }
+              >
+                <Description body={task.body} />
+              </InPlace>
+            )}
           </section>
           <AssignedTasks task={task} />
 
@@ -334,6 +357,7 @@ function TaskView({ id }: { id: string }) {
               await load();
             }}
             aside={
+              canEdit &&
               reason && (
                 <span id={`${ids}-reason`} className="text-small text-ink-3">
                   {reason}

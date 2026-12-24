@@ -83,7 +83,7 @@ agentome-seat sign-out glm
 The key is not shown as you paste it, and it stays on your place's volume as your Claude sign-in
 does: Agentome never sees it, your runs call the vendor directly, and a run's sandbox cannot read
 it. **Subscriptions** under your place lists the plans signed in. Then open an agent on Claude
-Code, keep **With its owner**, and pick the plan's model under **Model**, such as
+Code, keep **Claude subscription** under **Runs on**, and pick the plan's model under **Model**, such as
 `glm-5.4 · GLM Coding Plan`: its runs in your place go to that plan. A run of such a model in a
 place without the plan fails at once and says which command signs in.
 
@@ -245,21 +245,20 @@ seat, and also opens the page from **Admin → Computers**. The page says:
 "The computers that run your agents. A computer takes runs only while you are signed in to it and
 using it."
 
-![Admin, Computers: two computers, one running an agent and one ready for runs](img/seats.jpg)
+![Admin, Computers: two computers, one running an agent and one offline, and the server seat, not connected yet](img/seats.jpg)
 
 Each row has these columns:
 
 | Column        | What it shows                                                     |
 | ------------- | ----------------------------------------------------------------- |
 | **Name**      | The computer's name, with an icon for a computer or a server seat |
-| **Status**    | **Online**, **Offline** or **Revoked**                            |
+| **Status**    | **Online** or **Offline**                                         |
 | **Last seen** | When the worker last asked for a run, or **Never**                |
 | **Activity**  | What it is doing now, or why it cannot take a run (see below)     |
 
 A computer is **Online** when its worker asked the server for a run in the last two minutes. An idle
 worker asks every 25 seconds, and a busy one reports every 30 seconds. **Offline** means the
-computer is off, asleep, logged out or not connected to the network. **Revoked** means it was
-disconnected and can no longer take runs; the row stays as a record.
+computer is off, asleep, logged out or not connected to the network.
 
 **Activity** shows one of these:
 
@@ -296,8 +295,12 @@ To disconnect a computer, for example one you no longer use:
 
 The computer stops taking runs at once, and a run in progress on it is cancelled. At its next claim
 the worker stops for good and removes its background service. To use the computer again, connect it
-with a new code. A revoked row's menu has one item, **Remove from the list**; its past runs keep its
-name.
+with a new code. It goes from the list at once; its past runs keep its name.
+
+An admin also revokes the server seat and anyone's place on the server.
+Revoking a place deletes it with its volumes: its person's sign-in to Claude Code and Codex and their
+agents' working folders. A person's own computer is only theirs to revoke, so an admin's row for it
+has no such item.
 
 ## Update the worker
 
@@ -341,7 +344,7 @@ the command. See
 5. The worker streams the transcript, then reports the result, the commits and the usage.
 6. It removes the run's folder.
 
-The worker takes one run at a time. Its time limit leaves out time spent waiting for the owner.
+The worker works on one task at a time, and answers in team chats beside it. Its time limit leaves out time spent waiting for the owner.
 
 The agent works in a sandbox the worker sets up: it cannot read the seat token, change its own
 settings, or read the person's keys and tokens, such as ssh keys, cloud and registry credentials,
@@ -415,7 +418,8 @@ How the seat behaves:
   pinned list with checksums. The first start needs a way to the npm registry and takes about half a
   minute; later starts take seconds. On a network without the registry, give the seat a mirror in
   `NPM_CONFIG_REGISTRY`.
-- It reaches the server and the internet, not the database.
+- Its only way out is the egress proxy: a run reaches Agentome and the hosts the task's project
+  allows, not the database.
 - Its agents have no shell unless an admin turns on **Allow a shell on the server** for that agent,
   in **Model**. With a shell the agent's commands could use the run's token, which
   reaches the model and the agent's tools until the run ends, so allow it only to an agent that has

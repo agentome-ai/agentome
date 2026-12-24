@@ -2,10 +2,11 @@ import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AgentFilter } from '../agents/agent-filter';
-import { useAgents } from '../agents/agents-data';
+import { useAgents, useEveryonesAgents } from '../agents/agents-data';
 import { type ApiError, api, asApiError, timeAgo } from '../api';
 import { type Approval, useApprovals } from '../approvals/approvals-data';
-import { ApiErrorState } from '../session';
+import { ApiErrorState, useMe } from '../session';
+import { EveryoneSwitch, useEveryone } from '../shell/everyone';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
@@ -39,8 +40,8 @@ import type { TaskPage, TaskStatus, TaskSummary } from './tasks-data';
 const statuses: TaskStatus[] = ['open', 'review', 'done'];
 // The newest of each status; older ones come with Load older tasks.
 const pageSize: Record<TaskStatus, number> = { open: 100, review: 100, done: 50 };
-const pageOf = (status: TaskStatus, before?: string) =>
-  `/api/tasks?status=${status}&limit=${pageSize[status]}${
+const pageOf = (status: TaskStatus, everyone: boolean, before?: string) =>
+  `/api/tasks?status=${status}&limit=${pageSize[status]}${everyone ? '&all=true' : ''}${
     before ? `&before=${encodeURIComponent(before)}` : ''
   }`;
 
@@ -64,16 +65,24 @@ export function TasksPage() {
   const project = params.get('project') ?? '';
   const team = params.get('team') ?? '';
   // ?status= is how older links name a list: review waits on the person, done is done.
+  const everyone = useEveryone();
   const stateParam = params.get('state') ?? legacyStates[params.get('status') ?? ''] ?? null;
-  const state = taskStates.includes(stateParam as TaskState) ? (stateParam as TaskState) : '';
+  const known = taskStates.filter((one) => everyone || one !== 'owner');
+  const state = known.includes(stateParam as TaskState) ? (stateParam as TaskState) : '';
   const groupParam = params.get('group');
   const groupBy: GroupBy =
     groupParam === 'agent' || groupParam === 'project' ? groupParam : 'state';
   const opened = params.get('task');
   // The query is in the address, so a reload or a shared link keeps it.
   const query = params.get('q') ?? '';
-  const { agents } = useAgents();
-  const teams = useTeams();
+  // The switch takes room from the search, so that the filters keep to one row at 1280.
+  const isAdmin = useMe().role === 'admin';
+  const own = useAgents().agents;
+  const everyones = useEveryonesAgents(everyone).agents;
+  const theirsPicked =
+    (everyones?.some((one) => one.id === agent) ?? false) && !own.some((one) => one.id === agent);
+  const agents = everyones ?? own;
+  const teams = useTeams(everyone);
   const { approvals } = useApprovals();
   // Run on an agent's sheet arrives here with the dialog open, once.
   const [dialogOpen, setDialogOpen] = useState(
@@ -102,39 +111,48 @@ export function TasksPage() {
   const [error, setError] = useState<ApiError>();
   const [attempt, setAttempt] = useState(0);
   const [more, setMore] = useState<'loading' | ApiError>();
+  // Only the newest answer lands: a slow one for the other choice of whose tasks is dropped.
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const ask = ++latest.current;
     try {
       const [open, review, done] = await Promise.all(
-        statuses.map((status) => api<TaskPage>(pageOf(status))),
+        statuses.map((status) => api<TaskPage>(pageOf(status, everyone))),
       );
+      if (ask !== latest.current) return;
       if (open && review && done) setLists({ open, review, done });
       setError(undefined);
     } catch (caught) {
-      setError(asApiError(caught));
+      if (ask === latest.current) setError(asApiError(caught));
     }
-  }, []);
+  }, [everyone]);
   useEffect(() => {
+    setLists(undefined);
+    setMore(undefined);
+    setSelected(new Map());
     void load();
   }, [load, attempt]);
 
   async function loadMore() {
     if (!lists || more === 'loading') return;
+    const asked = latest.current;
     setMore('loading');
     try {
       const next = { ...lists };
       for (const status of statuses) {
         const before = lists[status].nextBefore;
         if (!before) continue;
-        const page = await api<TaskPage>(pageOf(status, before));
+        const page = await api<TaskPage>(pageOf(status, everyone, before));
         next[status] = {
           tasks: [...lists[status].tasks, ...page.tasks],
           nextBefore: page.nextBefore,
         };
       }
+      if (asked !== latest.current) return setMore(undefined);
       setLists(next);
       setMore(undefined);
     } catch (caught) {
-      setMore(asApiError(caught));
+      setMore(asked === latest.current ? asApiError(caught) : undefined);
     }
   }
 
@@ -165,9 +183,16 @@ export function TasksPage() {
           (!project || (project === 'none' ? !task.project : task.project?.id === project)) &&
           (!team || teamAgents.has(task.agent.id)) &&
           (!state || stateOf(task, waiting.get(task.id)) === state) &&
-          matches(query, task.title, task.agent.name, task.project?.name, task.repository),
+          matches(
+            query,
+            task.title,
+            task.agent.name,
+            everyone ? task.owner.name : undefined,
+            task.project?.name,
+            task.repository,
+          ),
       ),
-    [all, agent, project, team, teamAgents, state, query, waiting],
+    [all, agent, project, team, teamAgents, state, query, waiting, everyone],
   );
   useEffect(() => {
     // New filters pick nothing.
@@ -258,7 +283,8 @@ export function TasksPage() {
           <NewTaskDialog
             open={dialogOpen}
             onOpenChange={setDialogOpen}
-            agentId={agent || undefined}
+            // Not someone else's agent the list is filtered to: a task goes to one's own.
+            agentId={theirsPicked ? undefined : agent || undefined}
           />
         }
       />
@@ -281,11 +307,12 @@ export function TasksPage() {
           />
         ) : (
           <div role="search" className="flex flex-wrap items-center gap-2">
+            <EveryoneSwitch />
             <SearchField
               label="Search tasks"
               value={query}
               onChange={setQuery}
-              className="w-full md:w-72"
+              className={cn('w-full md:w-72', isAdmin && 'xl:max-2xl:w-44')}
             />
             <AgentFilter
               value={agent || 'all'}
@@ -322,7 +349,9 @@ export function TasksPage() {
               onChange={(value) => setParam('state', value === 'all' ? '' : value)}
               options={[
                 { value: 'all', label: 'Any status' },
-                ...taskStates.map((key) => ({ value: key, label: taskStateLabel[key] })),
+                ...taskStates
+                  .filter((key) => everyone || key !== 'owner')
+                  .map((key) => ({ value: key, label: taskStateLabel[key] })),
               ]}
             />
             <div className="md:ml-auto">
@@ -394,6 +423,7 @@ export function TasksPage() {
                           waiting={waiting.get(task.id)}
                           query={query}
                           groupBy={groupBy}
+                          showOwner={everyone}
                           picked={selected.has(task.id)}
                           opened={opened === task.id}
                           onPick={() => toggle(task)}
@@ -428,6 +458,7 @@ function TaskRow(props: {
   waiting: Approval[] | undefined;
   query: string;
   groupBy: GroupBy;
+  showOwner: boolean;
   picked: boolean;
   opened: boolean;
   onPick: () => void;
@@ -435,6 +466,9 @@ function TaskRow(props: {
   onAction: (kind: 'accept' | 'run') => Promise<void>;
 }) {
   const { task, query } = props;
+  // Someone else's task is read, not picked for an action.
+  const mine = task.canEdit !== false;
+  const owner = props.showOwner ? task.owner.name : undefined;
   const need = needOf(task, props.waiting);
   const [pending, setPending] = useState(false);
   const mounted = useRef(true);
@@ -456,23 +490,31 @@ function TaskRow(props: {
         (props.picked || props.opened) && 'bg-selected',
       )}
       onKeyDown={(event) => {
-        if (event.key !== 'x' || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (!mine || event.key !== 'x' || event.metaKey || event.ctrlKey || event.altKey) return;
         event.preventDefault();
         props.onPick();
       }}
     >
       {/* Above the link's cover, so a click on the box picks instead of opening. */}
       <span className="relative z-10 flex max-md:hidden">
-        <Checkbox
-          aria-label={`Select ${task.title}`}
-          checked={props.picked}
-          onCheckedChange={props.onPick}
-        />
+        {mine ? (
+          <Checkbox
+            aria-label={`Select ${task.title}`}
+            checked={props.picked}
+            onCheckedChange={props.onPick}
+          />
+        ) : (
+          <span className="size-4" />
+        )}
       </span>
       <TaskStatusMark
         status={task.status}
         run={task.latestRun}
-        className="w-32 shrink-0 max-md:w-auto max-md:[&>span:last-child]:sr-only"
+        theirs={!mine}
+        className={cn(
+          'shrink-0 max-md:w-auto max-md:[&>span:last-child]:sr-only',
+          props.showOwner ? 'w-36' : 'w-32',
+        )}
       />
       <span className="min-w-0 flex-1">
         {/* The title opens the task beside the list; with a modifier key, its own page. */}
@@ -492,14 +534,24 @@ function TaskRow(props: {
         {props.groupBy !== 'agent' && (
           <span className="block truncate text-small text-ink-3 lg:hidden">
             <Highlight text={task.agent.name} query={query} />
+            {owner && (
+              <>
+                , <Highlight text={owner} query={query} />
+              </>
+            )}
           </span>
         )}
       </span>
       {props.groupBy !== 'agent' && (
         <span className="flex w-44 shrink-0 items-center gap-2 text-ink-2 max-lg:hidden">
           <AgentTile id={task.agent.id} name={task.agent.name} />
-          <span className="truncate">
+          <span className="min-w-0 truncate">
             <Highlight text={task.agent.name} query={query} />
+            {owner && (
+              <span className="block truncate text-small text-ink-3">
+                <Highlight text={owner} query={query} />
+              </span>
+            )}
           </span>
         </span>
       )}
@@ -548,17 +600,17 @@ function TaskRow(props: {
  * The teams to filter by, A to Z. A failure leaves the filter out: the tasks still load, and a
  * team in the address still applies.
  */
-function useTeams() {
+function useTeams(everyone: boolean) {
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   useEffect(() => {
     let current = true;
-    api<{ teams: TeamSummary[] }>('/api/teams').then(
+    api<{ teams: TeamSummary[] }>(everyone ? '/api/teams?all=true' : '/api/teams').then(
       (data) => current && setTeams(data.teams.toSorted((a, b) => a.name.localeCompare(b.name))),
       () => undefined,
     );
     return () => {
       current = false;
     };
-  }, []);
+  }, [everyone]);
   return teams;
 }

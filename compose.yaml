@@ -7,7 +7,7 @@ services:
   app:
     # The release: an update or a rollback changes AGENTOME_VERSION. In a checkout,
     # compose.override.yaml builds agentome:local from the source instead.
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.0}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -99,7 +99,8 @@ services:
   # `docker compose --profile server-seat up -d`: agents that work on the server.
   # Connect it once with a code an admin makes in Admin → Computers:
   #   docker compose run --rm seat connect <code> --server http://app:3000
-  # It takes one run and exits; compose starts it again clean. Read-only but for its volume: the
+  # It works on one task, answers in team chats beside it, and exits after the task; compose starts
+  # it again clean. Read-only but for its volume: the
   # connection, npm's cache, the CLI and the run's folders. The run's CLI and the agent's
   # commands do not run here, beside the connection's token, but in two containers of the run's
   # own that its guard (seat-guard) makes, under gVisor where Docker has it, and that mount only
@@ -109,7 +110,7 @@ services:
   # In production, run it on a machine of its own.
   seat:
     profiles: [server-seat]
-    image: docker.io/agentome/agentome-seat:${AGENTOME_VERSION:-0.5.0}
+    image: docker.io/agentome/agentome-seat:${AGENTOME_VERSION:-0.5.1}
     depends_on:
       app:
         condition: service_started
@@ -155,7 +156,7 @@ services:
   # runtime: gVisor's under any name, which must then be there, or runc. No network at all.
   seat-guard:
     profiles: [server-seat]
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.0}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
     command: ['agentome', 'docker-guard', '--seat']
     user: root
     volumes:
@@ -178,7 +179,7 @@ services:
   # reads the places' key, which the app derives from its own, read-only.
   place-launcher:
     profiles: [places]
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.0}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
     # The app writes the places' key at its start; the launcher only reads it.
     command: ['agentome', 'place-launcher']
     depends_on:
@@ -218,7 +219,7 @@ services:
   # host), so a launcher broken into is not the host's root. No network at all.
   docker-guard:
     profiles: [places]
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.0}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
     command: ['agentome', 'docker-guard']
     user: root
     volumes:
@@ -241,7 +242,7 @@ services:
   # socket.
   place-egress:
     profiles: [places, server-seat]
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.0}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
     command: ['agentome', 'place-egress']
     # The app writes the proxy's key at its start: before that there is no folder to mount.
     depends_on:

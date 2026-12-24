@@ -12,6 +12,7 @@ import { runServer } from '../src/remote.js';
 
 export interface FakeRun {
   readonly launch: LaunchPackage;
+  readonly lane: 'chat' | 'tasks';
   /** The transcript as stored: one event per `seq`, the first one sent wins. */
   readonly events: Map<number, WireEvent>;
   readonly batches: WireEvent[][];
@@ -46,8 +47,11 @@ export interface FakeServer {
   revoked: boolean;
   /** The run containers a place's worker asked for, and ended: `start <run> <folder>`. */
   readonly containers: string[];
-  /** Puts a run in the queue; a claim waiting in its long poll gets it at once. */
-  enqueue(launch: LaunchPackage): FakeRun;
+  /**
+   * Puts a run in the queue, a task's or an answer in a chat; a claim of its lane waiting in its
+   * long poll gets it at once, and so does one that names no lane.
+   */
+  enqueue(launch: LaunchPackage, lane?: 'chat' | 'tasks'): FakeRun;
   close(): Promise<void>;
 }
 
@@ -147,7 +151,9 @@ export async function startFakeServer(
         );
       }
       server.claimQuery = url.searchParams;
-      if (queue.length === 0) {
+      const lane = url.searchParams.get('lane');
+      const next = () => queue.findIndex((one) => lane === null || one.lane === lane);
+      if (next() === -1) {
         await new Promise<void>((resolve) => {
           const done = () => {
             clearTimeout(timer);
@@ -161,7 +167,7 @@ export async function startFakeServer(
       }
       if (response.destroyed) return;
       server.claims++;
-      const run = queue.shift();
+      const [run] = next() === -1 ? [] : queue.splice(next(), 1);
       if (server.idleMinutes !== undefined) {
         response.setHeader('x-agentome-idle-minutes', String(server.idleMinutes));
       }
@@ -262,9 +268,10 @@ export async function startFakeServer(
     runs: new Map(),
     claims: 0,
     revoked: false,
-    enqueue(launch) {
+    enqueue(launch, lane = 'tasks') {
       const run: FakeRun = {
         launch,
+        lane,
         events: new Map(),
         batches: [],
         heartbeats: 0,

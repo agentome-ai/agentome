@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { type ApiError, api, asApiError, fieldErrors } from '../api';
 import { useAgents } from '../agents/agents-data';
 import { ApiErrorState, useMe } from '../session';
+import { EveryoneSwitch, useEveryone } from '../shell/everyone';
 import { frame, PageHeader } from '../shell/page-header';
+import { ImportTeamDialog } from './import-team';
 import { EmptyState, ErrorState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
@@ -32,28 +34,50 @@ const columns: [string, string, string][] = [
   ['Order', 'w-40 max-lg:hidden', 'text-ink-2 max-lg:hidden'],
 ];
 
+const ownerColumn: (typeof columns)[number] = ['Owner', 'w-36', 'text-ink-2'];
+
 /** Teams: agents that work together in their lead's runs, put together and copied whole. */
 export function TeamsPage() {
   const [teams, setTeams] = useState<TeamSummary[]>();
   const [error, setError] = useState<ApiError>();
+  const everyone = useEveryone();
+  // Only the newest answer lands: a slow one for the other choice is dropped.
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const ask = ++latest.current;
     setError(undefined);
     try {
-      setTeams((await api<{ teams: TeamSummary[] }>('/api/teams')).teams);
+      const { teams } = await api<{ teams: TeamSummary[] }>(
+        everyone ? '/api/teams?all=true' : '/api/teams',
+      );
+      if (ask === latest.current) setTeams(teams);
     } catch (caught) {
-      setError(asApiError(caught));
+      if (ask === latest.current) setError(asApiError(caught));
     }
-  }, []);
-  useEffect(() => void load(), [load]);
+  }, [everyone]);
+  useEffect(() => {
+    setTeams(undefined);
+    void load();
+  }, [load]);
   // The chart by default; the list for the teams' order and mode.
   const [params, setParams] = useSearchParams();
   const view = params.get('view') === 'list' ? 'list' : 'chart';
 
   const newTeam = <NewTeamDialog />;
+  const shownColumns = everyone ? [...columns, ownerColumn] : columns;
   return (
     <>
-      <PageHeader title="Teams chart" actions={teams?.length ? newTeam : undefined} />
+      <PageHeader
+        title="Teams chart"
+        actions={
+          <div className="flex gap-2">
+            <ImportTeamDialog />
+            {Boolean(teams?.length) && newTeam}
+          </div>
+        }
+      />
       <div className={cn(frame.wide, 'pt-4 pb-24')}>
+        {!teams?.length && <EveryoneSwitch className="mb-4" />}
         {error ? (
           <ApiErrorState title="Couldn't load teams" error={error} onRetry={load} />
         ) : !teams ? (
@@ -67,25 +91,35 @@ export function TeamsPage() {
         ) : (
           <Tabs
             value={view}
-            onValueChange={(next) => setParams(next === 'list' ? { view: 'list' } : {})}
+            onValueChange={(next) =>
+              setParams((was) => {
+                const params = new URLSearchParams(was);
+                if (next === 'list') params.set('view', 'list');
+                else params.delete('view');
+                return params;
+              })
+            }
             className="grid gap-4"
           >
-            <TabsList aria-label="View">
-              <TabsTrigger value="chart">Chart</TabsTrigger>
-              <TabsTrigger value="list">List</TabsTrigger>
-            </TabsList>
+            <div className="flex flex-wrap items-center gap-3">
+              <EveryoneSwitch />
+              <TabsList aria-label="View">
+                <TabsTrigger value="chart">Chart</TabsTrigger>
+                <TabsTrigger value="list">List</TabsTrigger>
+              </TabsList>
+            </div>
             {view === 'chart' ? (
               <OrgChart teams={teams} onChanged={load} />
             ) : (
               <Table phoneList className="-mx-3 w-[calc(100%+24px)] table-fixed">
                 <colgroup>
-                  {columns.map(([label, width]) => (
+                  {shownColumns.map(([label, width]) => (
                     <col key={label} className={width} />
                   ))}
                 </colgroup>
                 <thead>
                   <TableRow>
-                    {columns.map(([label, , className]) => (
+                    {shownColumns.map(([label, , className]) => (
                       <TableHead key={label} className={className}>
                         {label}
                       </TableHead>
@@ -114,6 +148,9 @@ export function TeamsPage() {
                           : 'No members yet'}
                       </TableCell>
                       <TableCell className={columns[3]?.[2]}>{modeLabel[team.mode]}</TableCell>
+                      {everyone && (
+                        <TableCell className={ownerColumn[2]}>{team.owner.name}</TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </tbody>

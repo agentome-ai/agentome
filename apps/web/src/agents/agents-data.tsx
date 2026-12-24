@@ -2,7 +2,7 @@ import { CODING_PLANS } from '@agentome/shared';
 import type { AgentMcpServer, AgentSkill } from '../library/skills-data';
 import type { Host } from '../ui/host-glyph';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, asApiError } from '../api';
+import { api, type ApiError, asApiError } from '../api';
 import type { RunStatus } from '../ui/status';
 
 // The agents API as the pages read it.
@@ -49,6 +49,8 @@ export type Budget = {
 };
 
 export type Agent = AgentSummary & {
+  /** False for an admin reading someone else's agent; absent from an older server. */
+  canEdit?: boolean;
   instructions: string;
   engine: 'claude-code' | 'codex';
   modelPref: string | null;
@@ -184,6 +186,31 @@ export function AgentsProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, [reload]);
   return <AgentsContext value={{ agents, reload }}>{children}</AgentsContext>;
+}
+
+/**
+ * Everyone's active agents for an admin's lists, refreshed as the sidebar's are; nothing is asked
+ * while `wanted` is false. A failed refresh keeps the list there was.
+ */
+export function useEveryonesAgents(wanted: boolean) {
+  const [agents, setAgents] = useState<AgentSummary[]>();
+  const [error, setError] = useState<ApiError>();
+  const reload = useCallback(async () => {
+    if (!wanted) return;
+    try {
+      setAgents((await api<{ agents: AgentSummary[] }>('/api/agents?all=true')).agents);
+      setError(undefined);
+    } catch (caught) {
+      setError(asApiError(caught));
+    }
+  }, [wanted]);
+  useEffect(() => {
+    void reload();
+    if (!wanted) return;
+    const timer = setInterval(() => void reload(), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [reload, wanted]);
+  return { agents: wanted ? agents : undefined, error: agents ? undefined : error, reload };
 }
 
 export function useAgents(): AgentsState {

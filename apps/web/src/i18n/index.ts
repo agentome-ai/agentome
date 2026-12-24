@@ -2,6 +2,7 @@ import type { Locale } from '@agentome/shared';
 import { Fragment, createElement, type ReactNode, useSyncExternalStore } from 'react';
 import { admin } from './admin';
 import { auth } from './auth';
+import { chat } from './chat';
 import { common } from './common';
 import { settings } from './settings';
 import { shell } from './shell';
@@ -16,9 +17,9 @@ export type { Locale };
 export type Message = string | ({ other: string } & Partial<Record<Intl.LDMLPluralRule, string>>);
 export type Messages = Record<string, readonly [en: Message, ru: Message]>;
 
-export const dictionary = { ...common, ...shell, ...auth, ...settings, ...admin };
+export const dictionary = { ...common, ...shell, ...auth, ...settings, ...admin, ...chat };
 export type Key = keyof typeof dictionary;
-export const sections: Record<string, Messages> = { common, shell, auth, settings, admin };
+export const sections: Record<string, Messages> = { common, shell, auth, settings, admin, chat };
 
 const STORED = 'agentome.locale';
 const index: Record<Locale, 0 | 1> = { en: 0, ru: 1 };

@@ -6,6 +6,38 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
+Agents answer in the team chat live, beside the tasks they work on; admins read everyone's work;
+a team goes into a file and back; Agents and Runs are back in the sidebar; and a set of fixes for
+manual teams, gateway models and places on the server. The database has one forward migration.
+
+### Upgrading from 0.5.0
+
+- **Back up first.** `agentome update --version 0.5.1` takes one itself; an update by hand runs `agentome backup` before it. The server applies one migration at its start, forward only: which team's chat a run answers in. Going back to 0.5.0 needs that backup.
+- **Update the workers with the server.** A place on the server and the server seat take the server's image as they start again. A computer's worker from 0.5.0 still works, but answers in a chat only between its runs, one at a time; update it with `agentome connect update` on the computer (Computers marks it **Worker out of date**) for answers beside a task.
+- `POST /api/seats/:id/remove` is gone: a revoked seat leaves the list by itself.
+
+### Added
+
+- **Admins read everyone's work.** **Mine / Everyone's** on Teams, Agents, Tasks and Runs, for admins only, kept in the address as `?who=all`, with the owner beside each item. Someone else's team and its chat, agent, task and run open read only, and the server refuses to change them as before; **Transfer ownership** stays. `GET /api/teams?all=true`; teams, tasks and runs answer with `owner`, and one of them, or an agent, with `canEdit`. An agent's memory and its Approvals stay its owner's.
+- **A team as a file.** **Export** on a team's page downloads `<name>.team.json`: the team's name, mode, steps and chat switch, with its lead and active members as agent files. **Import** on Teams shows the agents and the tools that will run without asking, then makes them and their team. Unlike an agent's import, a team's keeps the file's tool policies. Room on Free, budgets, steps and every skill are checked before the first agent is made. `GET /api/teams/:id/export`, `POST /api/teams/import`.
+
+### Changed
+
+- **Team chat, beta, answers live.** The agent named with **@** answers itself, with its own instructions and memory, and the lead answers the rest; neither waits for a task it works on. A worker asks for tasks and chat answers apart (`GET /api/seats/claim?lane=tasks|chat`), one of each at a time; a server seat without its docker guard still takes one run at a time. Chat answers are no longer listed in Runs, the dashboard, agents' cards, Computers and notifications; they still count in the agent's budget, and the chat shows what they cost this month. When an answer fails, the chat says whose and links the reason, and an owner stops an answer from the chat. A member answers only people with a grant on it; the lead answers for it otherwise.
+- **Agents** and **Runs** are back in the sidebar: Teams, Agents, Tasks, Approvals, Runs, Team chat, Projects, Skills, Tools. The box at the foot of an agent's or a team's work on Teams is gone; a task starts from **New task** on Tasks, a project or an agent.
+- Teams has **New team** in its header, also before the first team. On a phone it is left out, as on Teams chart.
+- The guide describes and shows the interface of 0.5.x: Tasks, the task page, Teams as the home page, Tools, an agent's Model section, a project's Services and network modes, and the interface language, with every picture taken anew.
+
+### Fixed
+
+- A lead of a manual team gives work to a member its owner put in no step: each such assignment waits for the owner's approval, and the lead's instructions name these members. The worker refused them for the whole run with "works in step 0".
+- An agent on a gateway connection such as LiteLLM saves with any model the gateway lists, for either engine: the editor offered Qwen, GLM or GPT for Claude Code, but the server refused to save it. Anthropic's and OpenAI's own APIs keep their models to their own engine, and the refusal names the model.
+- An admin revokes another person's place on the server in **Admin → Computers**, in the browser only: the row offered it and the server answered "Seat not found". The place's container and volumes go, unless the person has a newer place. The row says whose place it is and offers only what the server takes.
+- A revoked seat leaves Computers at once, with the ones revoked before; **Remove from the list** is gone.
+- A place no longer says "Worker out of date" with the server seat's command: it takes the server's image when it wakes. **Connect the server seat** opens on the seat's own two commands, and `connect` in the seat's container names the second.
+
 ## [0.5.0] - 2026-12-14
 
 Teams get a home page and a chat, each agent keeps its folders in a volume of its own, a project
@@ -413,7 +445,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/agentome-ai/agentome/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/agentome-ai/agentome/compare/v0.4.9...v0.5.0
 [0.4.9]: https://github.com/agentome-ai/agentome/compare/v0.4.8...v0.4.9
 [0.4.8]: https://github.com/agentome-ai/agentome/compare/v0.4.6...v0.4.8

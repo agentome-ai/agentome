@@ -4,7 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { App } from '../app';
 import { admin, failure, mockApi } from '../test-api';
-import type { ChatMessage } from './chat-data';
+import type { ChatMessage, ChatView } from './chat-data';
 
 // Team chat (beta): the channels in the sidebar, one conversation of people, the lead and the
 // members, @ to write to one agent, who is typing, and the dock on the other pages.
@@ -28,6 +28,7 @@ const team = (chatEnabled: boolean) => ({
 });
 const docs = { ...team(true), id: 't2', name: 'Docs' };
 const cast = {
+  owner: { id: admin.id, name: admin.name },
   id: 't1',
   name: 'Payments',
   lead: { id: lead.id, key: 'lead', name: lead.name },
@@ -54,6 +55,7 @@ const message = (
   createdAt: `2026-12-13T09:${String(minute).padStart(2, '0')}:00Z`,
   task: null,
   delivery: author.kind === 'person' ? 'delivered' : null,
+  forLead: false,
   ...more,
 });
 
@@ -83,8 +85,19 @@ const clockOf = (iso: string) => {
 
 const chat = (
   messages: ChatMessage[],
-  more: { typing?: { agentId: string; name: string }[]; nextBefore?: string | null } = {},
-) => ({ team: cast, messages, nextBefore: null, typing: [], ...more });
+  more: Partial<
+    Pick<ChatView, 'typing' | 'nextBefore' | 'failed' | 'stoppable' | 'spentThisMonth'>
+  > = {},
+): ChatView => ({
+  team: cast,
+  messages,
+  nextBefore: null,
+  typing: [],
+  failed: [],
+  stoppable: [],
+  spentThisMonth: 0,
+  ...more,
+});
 
 function renderAt(path: string, routes: Parameters<typeof mockApi>[0]) {
   const calls = mockApi({ 'GET /api/me': admin, ...routes });
@@ -210,7 +223,7 @@ describe('team chat', () => {
     await waitFor(() => expect(field.value).toBe(''));
     // The message shows at once, waiting for the lead.
     const log = within(screen.getByRole('log', { name: 'Messages in Payments' }));
-    expect(await log.findByText('Payments lead is busy and reads this next')).toBeTruthy();
+    expect(await log.findByText('Payments lead hasn’t read this yet')).toBeTruthy();
     // ⌘ or Ctrl with Enter sends as well.
     await user.type(field, 'Again{Control>}{Enter}{/Control}');
     await waitFor(() => expect(posts(calls)).toHaveLength(2));
@@ -303,7 +316,7 @@ describe('team chat', () => {
     });
     const status = await screen.findByText('Payments lead is typing…');
     expect(status.closest('[role="status"]')).toBeTruthy();
-    expect(screen.getByText('Payments lead is busy and reads this next')).toBeTruthy();
+    expect(screen.getByText('Payments lead hasn’t read this yet')).toBeTruthy();
     typing = [];
     messages = [{ ...messages[0]!, delivery: 'delivered' }, message('m2', 1, leadAuthor, 'Hello!')];
     // The chat is asked again while someone types.
@@ -326,6 +339,82 @@ describe('team chat', () => {
       }),
     });
     expect(await screen.findByText('Payments lead and Backend dev are typing…')).toBeTruthy();
+  });
+
+  it('says who could not answer, with its run, and what the answers cost apart from tasks', async () => {
+    renderAt('/chat/t1', {
+      'GET /api/teams': { teams: [team(true)] },
+      'GET /api/teams/t1/chat': chat(
+        [
+          message('m1', 0, ann, 'Are the tests in?', {
+            delivery: 'waiting',
+            to: { id: backend.id, name: backend.name },
+          }),
+        ],
+        {
+          failed: [{ agentId: backend.id, name: backend.name, runId: 'r9' }],
+          spentThisMonth: 0.42,
+        },
+      ),
+    });
+    const why = await screen.findByRole('link', { name: 'what went wrong' });
+    expect(why.getAttribute('href')).toBe('/runs/r9');
+    expect(why.closest('p')?.textContent).toBe(
+      'Backend dev couldn’t answer. Write again, or see what went wrong.',
+    );
+    // The one it was written to has not read it, not the lead.
+    expect(screen.getByText('Backend dev hasn’t read this yet')).toBeTruthy();
+    expect(screen.getByText('$0.42 for answers this month')).toBeTruthy();
+  });
+
+  it('stops an answer, and names the lead as the reader of a message it answers for another', async () => {
+    let going = true;
+    const { calls, user } = renderAt('/chat/t1', {
+      'GET /api/teams': { teams: [team(true)] },
+      'GET /api/teams/t1/chat': () => ({
+        json: chat(
+          [
+            message('m1', 0, ann, 'Are the tests in?', {
+              delivery: 'waiting',
+              to: { id: backend.id, name: backend.name },
+              forLead: true,
+            }),
+          ],
+          {
+            failed: [{ agentId: backend.id, name: backend.name, runId: null }],
+            stoppable: going ? [{ agentId: lead.id, name: lead.name, runId: 'r8' }] : [],
+          },
+        ),
+      }),
+      'POST /api/runs/r8/cancel': () => {
+        going = false;
+        return { json: { status: 'running', cancelRequested: true } };
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: `Stop ${lead.name}` }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: `Stop ${lead.name}` })).toBeNull(),
+    );
+    expect(calls.filter((call) => call.route === 'POST /api/runs/r8/cancel')).toHaveLength(1);
+    expect(screen.getByText(`${lead.name} hasn’t read this yet`)).toBeTruthy();
+    expect(screen.getByText('Backend dev couldn’t answer. Write again.')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'what went wrong' })).toBeNull();
+  });
+
+  it("tells an admin who reads another's chat what failed, and offers nothing to write", async () => {
+    const view = chat([message('m1', 0, ann, 'Hi')], {
+      failed: [{ agentId: backend.id, name: backend.name, runId: 'r9' }],
+    });
+    renderAt('/chat/t1', {
+      'GET /api/teams': { teams: [] },
+      'GET /api/teams/t1/chat': { ...view, team: { ...cast, canEdit: false } },
+    });
+    const why = await screen.findByRole('link', { name: 'what went wrong' });
+    expect(why.closest('p')?.textContent).toBe('Backend dev couldn’t answer. See what went wrong.');
+    expect(
+      screen.getByText(`${lead.name} answers here, and an agent named with @ answers itself.`),
+    ).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('says the chat is off when a message is refused for it, and keeps what was written', async () => {

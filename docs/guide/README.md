@@ -5,7 +5,7 @@ analysts, testers, technical writers, lawyers, managers. What each one can do co
 and tools. This guide shows how to install it, set it up and use it every day. It is written for the
 people who use agents and for the admins who run the installation.
 
-![The Agentome dashboard: agents at work, steps that wait for a person, projects with their week of runs, and work ready for review.](img/dashboard.jpg)
+![The Agentome dashboard: agents at work, steps that wait for a person, work ready for review, and runs that failed.](img/dashboard.jpg)
 
 ## Start here
 

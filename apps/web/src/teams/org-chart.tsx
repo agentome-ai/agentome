@@ -158,6 +158,9 @@ export function OrgChart(props: { teams: TeamSummary[]; onChanged: () => Promise
               {isFolded && `, ${node.children.length}`}
             </Link>
           )}
+          {node.team?.canEdit === false && !node.within && (
+            <span className="ml-1 truncate text-small text-ink-3">{node.team.owner.name}</span>
+          )}
           {node.team && node.within && isFolded && (
             <span className="ml-1 shrink-0 text-small text-ink-3">{node.children.length}</span>
           )}

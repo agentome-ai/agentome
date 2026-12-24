@@ -392,7 +392,8 @@ export const seats = pgTable(
     // A person's place on the server takes runs while its person is away, by their own choice:
     // their subscription works without them. Off, it takes runs only while they are here.
     worksWhileAway: boolean('works_while_away').notNull().default(false),
-    // A revoked seat the owner took off the list; its runs still name it, so the row stays.
+    // When a revoked seat was taken off the list by hand, in 0.5.0 and before. Nothing reads it
+    // now: a revoked seat is off the list at once, and its row stays, as its runs name it.
     removedAt: at('removed_at'),
     createdAt: createdAt(),
   },
@@ -638,8 +639,8 @@ export const taskComments = pgTable(
 );
 
 // A team's chat (beta): what people and the team's agents wrote there, only ever added. A
-// person's message waits for a run of the lead to read it; an agent's carries the run that
-// wrote it, and the lead may write as one of its members.
+// person's message waits for a run of the agent it is for to read it, the lead's when it names
+// nobody; an agent's carries the run that wrote it, and the lead may write as one of its members.
 export const chatMessages = pgTable(
   'chat_messages',
   {
@@ -655,7 +656,7 @@ export const chatMessages = pgTable(
     // The task a message started or is about.
     taskId: fk('task_id', () => tasks.id),
     runId: fk('run_id', (): AnyPgColumn => runs.id),
-    // A person's message: the lead's run that read it, in its CLAUDE.md or with chat_read.
+    // A person's message: the run that read it, in its CLAUDE.md or with chat_read.
     deliveredRunId: fk('delivered_run_id', (): AnyPgColumn => runs.id),
     createdAt: createdAt(),
   },
@@ -682,7 +683,11 @@ export const runs = pgTable(
   {
     id: id(),
     agentId: fk('agent_id', () => agents.id).notNull(),
+    // Empty for a run that answers in a team's chat (beta): chat_team_id says which team's.
     taskId: fk('task_id', () => tasks.id),
+    chatTeamId: uuid('chat_team_id').references((): AnyPgColumn => teams.id, {
+      onDelete: 'set null',
+    }),
     // Empty while queued: the run goes to whichever eligible seat claims it first.
     seatId: fk('seat_id', () => seats.id),
     startedBy: runStartedByEnum('started_by').notNull(),
@@ -717,6 +722,9 @@ export const runs = pgTable(
     index('runs_agent_id_idx').on(t.agentId),
     index('runs_task_id_idx').on(t.taskId),
     index('runs_seat_id_idx').on(t.seatId),
+    index('runs_chat_team_id_idx')
+      .on(t.chatTeamId)
+      .where(sql`${t.chatTeamId} is not null`),
     // Every waiting claim reads the head of the queue once a second.
     index('runs_queued_idx')
       .on(t.createdAt)

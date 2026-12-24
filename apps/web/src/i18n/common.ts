@@ -54,4 +54,13 @@ export const common = {
   'common.editThing': ['Edit {thing}', 'Изменить: {thing}'],
   'common.actionsFor': ['Actions for {what}', 'Действия: {what}'],
   'common.loading': ['Loading', 'Загрузка'],
+  'common.whose': ['Whose work to show', 'Чью работу показать'],
+  'common.whose.mine': ['Mine', 'Мои'],
+  'common.whose.everyone': ["Everyone's", 'Все'],
+  'common.viewOnly': [
+    'This belongs to {name}. As an admin you can read it, but only {name} can change it.',
+    'Владелец: {name}. Как администратор вы можете это читать, но менять может только владелец.',
+  ],
+  'common.instructions': ['Instructions', 'Инструкции'],
+  'common.instructions.none': ['No instructions yet.', 'Инструкций пока нет.'],
 } as const satisfies Messages;
