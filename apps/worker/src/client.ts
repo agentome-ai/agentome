@@ -201,6 +201,9 @@ export async function pair(
   return { seatId, token };
 }
 
+/** Which runs a claim is for: a seat answers in chats beside the task it works on. */
+export type Lane = 'chat' | 'tasks';
+
 /** The calls of a connected seat and of the runs it claims. */
 export function seatClient({ serverUrl, token }: Pick<Connection, 'serverUrl' | 'token'>) {
   const run = (id: string, what: string, request: Call) =>
@@ -218,6 +221,8 @@ export function seatClient({ serverUrl, token }: Pick<Connection, 'serverUrl' | 
       build?: string,
       signedOut: readonly string[] = [],
       plans: readonly string[] = [],
+      /** Answers in team chats, or tasks; neither named, whichever comes first. */
+      lane?: Lane,
     ): Promise<{
       launch?: LaunchPackage;
       idleMinutes?: number;
@@ -237,7 +242,8 @@ export function seatClient({ serverUrl, token }: Pick<Connection, 'serverUrl' | 
       // Which system this is: a Windows computer gets runs only once an admin allows it to run
       // the agent's commands without a sandbox.
       const platform = `&platform=${encodeURIComponent(process.platform)}`;
-      const url = `${serverUrl}/api/seats/claim?wait=25${also}${worker}${out}${named}${platform}`;
+      const which = lane ? `&lane=${lane}` : '';
+      const url = `${serverUrl}/api/seats/claim?wait=25${which}${also}${worker}${out}${named}${platform}`;
       const answer = await call(url, 'GET', { token, signal, timeoutMs: CLAIM_TIMEOUT_MS });
       const idle = Number(answer.headers.get('x-agentome-idle-minutes'));
       const idleMinutes = Number.isInteger(idle) && idle >= 1 ? idle : undefined;

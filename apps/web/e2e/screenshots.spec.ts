@@ -197,14 +197,6 @@ async function fakeSeatsApi(page: Page) {
           owner: { id: 'u3', name: 'Maria Garcia' },
           lastSeenAt: ago(5 * 3600),
         },
-        {
-          ...laptop,
-          id: 's3',
-          name: 'old-thinkpad',
-          owner: { id: 'u1', name: 'Ann Admin' },
-          status: 'revoked',
-          lastSeenAt: ago(40 * 86400),
-        },
       ],
     }),
   );
@@ -230,7 +222,7 @@ for (const theme of ['light', 'dark'] as const) {
       await mockApi(page);
       await fakeSeatsApi(page);
       await page.goto('/admin/computers');
-      await page.getByRole('row', { name: /old-thinkpad/ }).waitFor();
+      await page.getByRole('row', { name: /maria-home-mini/ }).waitFor();
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: `${dir}/seats-${theme}-${size.width}.png` });
       if (size.width === 1280 || size.width === 1536) {
@@ -781,7 +773,6 @@ for (const theme of ['light', 'dark'] as const) {
         ...license,
         status: 'read_only',
         enterprise: false,
-        trial: false,
         id: null,
         company: null,
         expiresAt: null,
@@ -806,7 +797,6 @@ for (const theme of ['light', 'dark'] as const) {
         ...license,
         status: 'free',
         enterprise: false,
-        trial: false,
         id: null,
         company: null,
         expiresAt: null,
@@ -1391,7 +1381,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.addInitScript((value) => localStorage.setItem('agentome-theme', value), theme);
       await page.setViewportSize({ width, height: width === 1280 ? 800 : 1080 });
       await page.goto('/admin/computers');
-      await page.getByRole('row', { name: /old-thinkpad/ }).waitFor();
+      await page.getByRole('row', { name: /maria-home-mini/ }).waitFor();
       await shoot(page, `ru-computers-${theme}-${width}`);
       await page.getByRole('switch', { name: 'Работать без меня' }).click();
       await page.getByRole('dialog').waitFor();

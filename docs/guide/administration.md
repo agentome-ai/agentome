@@ -4,6 +4,7 @@ This page is for the admins of an Agentome installation: the people who invite c
 systems, add the license key, keep the server up to date and find out what went wrong. Most of it
 happens on the **Admin** page; the rest is a command on the server.
 
+- [What an admin sees](#what-an-admin-sees)
 - [The Admin page](#the-admin-page)
 - [People](#people)
 - [License](#license)
@@ -14,12 +15,26 @@ happens on the **Admin** page; the rest is a command on the server.
 - [Logs and traces](#logs-and-traces)
 - [API tokens and managing Agentome from Claude Code or Codex](#api-tokens-and-managing-agentome-from-claude-code-or-codex)
 
+## What an admin sees
+
+**Teams**, **Agents**, **Tasks** and **Runs** open on your own work. An admin has a switch there,
+**Mine** and **Everyone's**: the second shows the work of everyone in the installation, with the
+owner beside each item. Members do not have the switch and see only their own.
+
+Someone else's work opens to read: a team with its chat, an agent with its instructions, a task
+with its discussion, a run with its whole transcript. Only its owner can change it, run it or write
+in it. An admin can still hand an agent to another person with **Transfer ownership**.
+
+An agent's memory and the requests in Approvals stay with the owner: an admin does
+not see them. A transcript can still quote what the agent read from its memory.
+Tell your people that admins can read team chats and transcripts.
+
 ## The Admin page
 
 Open **Admin** in the sidebar. Its pages are in three groups.
 
 Only admins see **Admin**, in the sidebar and in ⌘K. A member who opens the address of one of its
-pages lands on the Dashboard. The one page a member uses, **Computers**, is in the menu under their
+pages lands on Teams. The one page a member uses, **Computers**, is in the menu under their
 name.
 
 ![The Admin page: Access with People, Computers, Connections and Models; Installation with License and Version; Troubleshooting with Logs.](img/admin.jpg)
@@ -42,7 +57,11 @@ Computers are covered in [Computers](computers.md); connections and models in
 Admin → People lists everyone who can sign in, with their email, role and computer, and the
 invitations that are not used yet.
 
-![Admin, People: Ann Admin and two members of Acme with their roles and computers, and a pending invitation.](img/people.jpg)
+![Admin, People: Ann Admin and three other people of Acme with their roles and computers, and two pending invitations.](img/people.jpg)
+
+Each person sets their own name, password and interface language: open the menu under your name,
+then **Account**. The interface is in English and Russian, and follows the browser's language until
+you choose one.
 
 There are two roles:
 
@@ -131,35 +150,15 @@ of every run, is in both.
 
 Admin → License shows:
 
-- **State**: **Free**, **Trial**, **Active**, in its grace, or read-only;
-- **Valid until**, or **Trial ends**, and after a bought key's end, **Grace ends**;
+- **State**: **Free**, **Active**, in its grace, or read-only;
+- **Valid until** and, after the end, **Grace ends**;
 - **Agents**: how many are active, against the plan;
 - **Installation ID**: the ID a key can be made out to.
 
-### Try Enterprise for 30 days
-
-A trial key unlocks everything in Enterprise on this installation for 30 days. It is free, one per
-company.
-
-1. At the setup, leave **Email me a 30-day trial key of Enterprise** ticked. Or later, in Admin →
-   License, check the **Email** and select **Email me a trial key**.
-2. Open the email from Agentome and select **Activate the trial**. It opens Admin → License here
-   with the key in; sign in if asked. If the link does not open, paste the key from the email in
-   **New license key** and select **Apply key**.
-
-Your browser, not the server, asks agentome.ai for the key, so the server needs no way out to the
-internet; your computer does. Without one, write to hello@agentome.ai with the installation ID.
-
-agentome.ai keeps the email, the company and the installation ID, to give each company one trial.
-It writes to the address about Agentome only if you ticked **Email me news about Agentome**.
-
-The trial has no grace: on its last day Agentome goes back to Free, or turns read-only if it is
-over Free (see [When a key ends](#when-a-key-ends)). A line at the top of every page says when. A
-bought key takes over at once.
-
 ### Add a key
 
-1. Copy the **Installation ID** and send it to hello@agentome.ai to get a key.
+1. Copy the **Installation ID** and send it to hello@agentome.ai to get a key, or a 30-day trial
+   key.
 2. Paste the key in **New license key**.
 3. Select **Apply key**.
 

@@ -57,8 +57,6 @@ test('a clean installation: setup, sign-in, an invitation, a second person', asy
   await page.getByLabel('Email', { exact: true }).fill('Ann@Acme.test');
   await page.getByLabel('Password', { exact: true }).fill(adminPassword);
   await page.getByLabel('Confirm password').fill(adminPassword);
-  // CI asks agentome.ai for no trial key.
-  await page.getByRole('checkbox', { name: 'Email me a 30-day trial key of Enterprise' }).uncheck();
   await page.getByRole('button', { name: 'Create the administrator account' }).click();
 
   // An admin sets up two-step sign-in before anything else.

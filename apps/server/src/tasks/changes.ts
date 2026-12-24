@@ -50,8 +50,9 @@ export async function taskChanges(
   key: Buffer,
   taskId: string,
   userId: string,
+  all = false,
 ): Promise<TaskChanges> {
-  const task = await taskView(db, taskId, userId);
+  const task = await taskView(db, taskId, userId, all);
   const artifacts = await db
     .select({ kind: runArtifacts.kind, ref: runArtifacts.ref, meta: runArtifacts.meta })
     .from(runArtifacts)

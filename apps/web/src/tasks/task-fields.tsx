@@ -23,7 +23,11 @@ export function TaskFields(props: {
     <div className={cn('grid gap-2', props.className)}>
       <div aria-label="About this task" role="group" className="flex flex-wrap gap-1.5">
         <span className={fieldChip}>
-          <TaskStatusMark status={task.status} run={task.latestRun} />
+          <TaskStatusMark
+            status={task.status}
+            run={task.latestRun}
+            theirs={task.canEdit === false}
+          />
         </span>
         <Link to={`/agents/${task.agent.id}`} className={fieldChip}>
           <AgentTile id={task.agent.id} name={task.agent.name} className="size-4.5" />
@@ -38,19 +42,25 @@ export function TaskFields(props: {
             <span className="truncate">{task.project.name}</span>
           </Link>
         )}
-        <ChangeRepository
-          task={task}
-          onSaved={props.onSaved}
-          trigger={
-            <button
-              type="button"
-              className={fieldChip}
-              aria-label={`Works in: ${task.repository ?? 'no repository'}. Change`}
-            >
-              <Where where={task.repository ?? ''} />
-            </button>
-          }
-        />
+        {task.canEdit === false ? (
+          <span className={fieldChip}>
+            <Where where={task.repository ?? ''} />
+          </span>
+        ) : (
+          <ChangeRepository
+            task={task}
+            onSaved={props.onSaved}
+            trigger={
+              <button
+                type="button"
+                className={fieldChip}
+                aria-label={`Works in: ${task.repository ?? 'no repository'}. Change`}
+              >
+                <Where where={task.repository ?? ''} />
+              </button>
+            }
+          />
+        )}
         <span className={fieldChip}>
           <Calendar aria-hidden="true" className="text-ink-2" />
           <span className="truncate">

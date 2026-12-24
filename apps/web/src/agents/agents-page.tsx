@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { type ApiError, api, asApiError, fieldErrors, timeAgo } from '../api';
 import { formatUsd, type RunStatus } from '../runs/run-data';
 import { ApiErrorState } from '../session';
+import { EveryoneSwitch, useEveryone } from '../shell/everyone';
 import { frame, PageHeader } from '../shell/page-header';
 import { EmptyState, ErrorState, LoadingState } from '../shell/states';
 import { Button } from '../ui/button';
@@ -23,7 +24,7 @@ import { FilterSummary, Highlight, SearchField } from '../ui/search-field';
 
 // [label, <col> width, cell classes]: narrow screens drop Owner first, then Role title, and a
 // phone the two numbers.
-const columns: [string, string, string][] = [
+const ownColumns: [string, string, string][] = [
   ['Name', '', 'font-medium'],
   ['Role title', 'w-[26%] max-lg:hidden', 'text-ink-2 max-lg:hidden'],
   ['Owner', 'w-44 max-2xl:hidden', 'text-ink-2 max-2xl:hidden'],
@@ -33,6 +34,15 @@ const columns: [string, string, string][] = [
   ['Last run', 'w-80 max-xl:w-60 max-md:w-36', ''],
 ];
 
+// Among everyone's agents whose it is says more than the role, which leaves first.
+const everyonesColumns = ownColumns.map((column): (typeof ownColumns)[number] =>
+  column[0] === 'Owner'
+    ? ['Owner', 'w-36', 'text-ink-2']
+    : column[0] === 'Role title'
+      ? ['Role title', 'w-[20%] max-2xl:hidden', 'text-ink-2 max-2xl:hidden']
+      : column,
+);
+
 /** Queued, going or waiting for its owner: a run that is not over. */
 const isLive = (status: RunStatus) =>
   status === 'queued' || status === 'running' || status === 'waiting_approval';
@@ -41,6 +51,7 @@ type View = 'active' | 'archived';
 
 /** Agents: the person's agents, the archived ones a click away, New agent and Import. */
 export function AgentsPage() {
+  const everyone = useEveryone();
   const [view, setView] = useState<View>('active');
   const [agents, setAgents] = useState<AgentSummary[]>();
   const [error, setError] = useState<ApiError>();
@@ -53,15 +64,18 @@ export function AgentsPage() {
     let current = true;
     setError(undefined);
     setAgents(undefined);
-    const query = view === 'archived' ? '?archived=true' : '';
-    api<{ agents: AgentSummary[] }>(`/api/agents${query}`).then(
+    const search = new URLSearchParams();
+    if (view === 'archived') search.set('archived', 'true');
+    if (everyone) search.set('all', 'true');
+    const asked = search.size > 0 ? `?${search}` : '';
+    api<{ agents: AgentSummary[] }>(`/api/agents${asked}`).then(
       (data) => current && setAgents(data.agents),
       (caught: unknown) => current && setError(asApiError(caught)),
     );
     return () => {
       current = false;
     };
-  }, [view, attempt]);
+  }, [view, everyone, attempt]);
 
   const shown = (agents ?? []).filter(
     (agent) =>
@@ -91,6 +105,7 @@ export function AgentsPage() {
       <div className={cn(frame.wide, 'pt-4 pb-24')}>
         <Tabs value={view} onValueChange={(value) => setView(value as View)}>
           <div role="search" className="flex flex-wrap items-center gap-2">
+            <EveryoneSwitch />
             <TabsList aria-label="Agents to show">
               <TabsTrigger value="active">Active</TabsTrigger>
               <TabsTrigger value="archived">Archived</TabsTrigger>
@@ -147,7 +162,7 @@ export function AgentsPage() {
                 Try other words, or clear the filters to see every agent.
               </EmptyState>
             ) : agents.length > 0 ? (
-              <AgentsTable agents={shown} query={query} />
+              <AgentsTable agents={shown} query={query} everyone={everyone} />
             ) : view === 'active' ? (
               <EmptyState title="No agents yet" action={newAgent}>
                 Create one from a role template.
@@ -164,7 +179,9 @@ export function AgentsPage() {
   );
 }
 
-function AgentsTable({ agents, query }: { agents: AgentSummary[]; query: string }) {
+function AgentsTable(props: { agents: AgentSummary[]; query: string; everyone: boolean }) {
+  const { agents, query } = props;
+  const columns = props.everyone ? everyonesColumns : ownColumns;
   return (
     <Table phoneList className="-mx-3 w-[calc(100%+24px)] table-fixed">
       <colgroup>

@@ -6,12 +6,44 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
+Agents answer in the team chat live, beside the tasks they work on; admins read everyone's work;
+a team goes into a file and back; Agents and Runs are back in the sidebar; and a set of fixes for
+manual teams, gateway models and places on the server. The database has one forward migration.
+
+### Upgrading from 0.5.0
+
+- **Back up first.** `agentome update --version 0.5.1` takes one itself; an update by hand runs `agentome backup` before it. The server applies one migration at its start, forward only: which team's chat a run answers in. Going back to 0.5.0 needs that backup.
+- **Update the workers with the server.** A place on the server and the server seat take the server's image as they start again. A computer's worker from 0.5.0 still works, but answers in a chat only between its runs, one at a time; update it with `agentome connect update` on the computer (Computers marks it **Worker out of date**) for answers beside a task.
+- `POST /api/seats/:id/remove` is gone: a revoked seat leaves the list by itself.
+
+### Added
+
+- **Admins read everyone's work.** **Mine / Everyone's** on Teams, Agents, Tasks and Runs, for admins only, kept in the address as `?who=all`, with the owner beside each item. Someone else's team and its chat, agent, task and run open read only, and the server refuses to change them as before; **Transfer ownership** stays. `GET /api/teams?all=true`; teams, tasks and runs answer with `owner`, and one of them, or an agent, with `canEdit`. An agent's memory and its Approvals stay its owner's.
+- **A team as a file.** **Export** on a team's page downloads `<name>.team.json`: the team's name, mode, steps and chat switch, with its lead and active members as agent files. **Import** on Teams shows the agents and the tools that will run without asking, then makes them and their team. Unlike an agent's import, a team's keeps the file's tool policies. Room on Free, budgets, steps and every skill are checked before the first agent is made. `GET /api/teams/:id/export`, `POST /api/teams/import`.
+
+### Changed
+
+- **Team chat, beta, answers live.** The agent named with **@** answers itself, with its own instructions and memory, and the lead answers the rest; neither waits for a task it works on. A worker asks for tasks and chat answers apart (`GET /api/seats/claim?lane=tasks|chat`), one of each at a time; a server seat without its docker guard still takes one run at a time. Chat answers are no longer listed in Runs, the dashboard, agents' cards, Computers and notifications; they still count in the agent's budget, and the chat shows what they cost this month. When an answer fails, the chat says whose and links the reason, and an owner stops an answer from the chat. A member answers only people with a grant on it; the lead answers for it otherwise.
+- **Agents** and **Runs** are back in the sidebar: Teams, Agents, Tasks, Approvals, Runs, Team chat, Projects, Skills, Tools. The box at the foot of an agent's or a team's work on Teams is gone; a task starts from **New task** on Tasks, a project or an agent.
+- Teams has **New team** in its header, also before the first team. On a phone it is left out, as on Teams chart.
+- The guide describes and shows the interface of 0.5.x: Tasks, the task page, Teams as the home page, Tools, an agent's Model section, a project's Services and network modes, and the interface language, with every picture taken anew.
+
+### Fixed
+
+- A lead of a manual team gives work to a member its owner put in no step: each such assignment waits for the owner's approval, and the lead's instructions name these members. The worker refused them for the whole run with "works in step 0".
+- An agent on a gateway connection such as LiteLLM saves with any model the gateway lists, for either engine: the editor offered Qwen, GLM or GPT for Claude Code, but the server refused to save it. Anthropic's and OpenAI's own APIs keep their models to their own engine, and the refusal names the model.
+- An admin revokes another person's place on the server in **Admin → Computers**, in the browser only: the row offered it and the server answered "Seat not found". The place's container and volumes go, unless the person has a newer place. The row says whose place it is and offers only what the server takes.
+- A revoked seat leaves Computers at once, with the ones revoked before; **Remove from the list** is gone.
+- A place no longer says "Worker out of date" with the server seat's command: it takes the server's image when it wakes. **Connect the server seat** opens on the seat's own two commands, and `connect` in the seat's container names the second.
+
 ## [0.5.0] - 2026-12-14
 
 Teams get a home page and a chat, each agent keeps its folders in a volume of its own, a project
-picks how much of the internet its runs reach, Jira Data Center signs in with OAuth 2.0, a trial
-comes by email, and the interface speaks Russian. The server seat runs each run in containers of its
-own. **Take a backup first**: the database has four forward migrations,
+picks how much of the internet its runs reach, Jira Data Center signs in with OAuth 2.0, and the
+interface speaks Russian. The server seat runs each run in containers of its own. **Take a backup
+first**: the database has four forward migrations,
 and the server seat needs the new `seat-guard` service (see Upgrading from 0.4.9 below).
 
 ### Upgrading from 0.4.9
@@ -25,6 +57,7 @@ and the server seat needs the new `seat-guard` service (see Upgrading from 0.4.9
 
 - **The server seat runs each run's CLI and the agent's commands in containers of their own.** An agent with a shell on the server seat ran its commands beside the seat's connection, whose token takes the server agents of everyone: it could read the token and take another person's agent's run. Now the seat makes two containers for each run through its own docker guard, the new `seat-guard` service, as a person's place does: they mount only the run's folders and the CLI, never the seat's connection, and run under gVisor where Docker has it. Where it has not they run under runc, apart from the seat but on the host's kernel, and the run says so in its transcript (`weaker_isolation`). `AGENTOME_SEAT_RUNTIME` names the runtime instead (deploy/OPERATIONS.md, The seat's runs in containers of their own).
 - A server seat's runs are reported by the seat's token only: the run's token, which the agent holds as its model key, no longer writes the run's transcript or ends it.
+- The seat image's npm is 11, which has no cross-spawn, in place of the base image's npm 10 with cross-spawn 7.0.6 (CVE-2026-137199, exploitable on Windows alone).
 
 ### Added
 
@@ -33,7 +66,6 @@ and the server seat needs the new `seat-guard` service (see Upgrading from 0.4.9
 - **Each agent keeps its working folders in a Docker volume of its own**, in a person's place and on the server seat: it goes with the agent when the agent is given to someone else, a copy starts empty, and **Start fresh** on the agent's page deletes it. Each run still has containers of its own, deleted at its end. The volume holds no token, sign-in or key; `AGENTOME_AGENT_DISK_GB` (default 20) bounds it, dropping the repositories a run does not use, oldest first.
 - **The interface in Russian**, first part: each person picks their language under **Account → Language** (the browser's, English or Russian), kept on their account and used on every device. Translated so far: navigation and ⌘K, sign-in and setup, Account, Help, and all of Admin. The rest follows in the next releases.
 - **Jira Data Center with OAuth 2.0.** A Jira connection signs in with a personal access token, as before, or through an incoming application link of Jira: its client ID and secret, and the redirect URL to copy into Jira. The owner of the connection's agent (for a project's team, the lead's owner) signs in under **Settings → Jira accounts**, and the poll, the steps back to Jira and the agent's `jira_*` tools act as that person. A connection nobody signed in to says so, with who signs in and where. The guide's Integrations has the application link and the sign-in.
-- **A 30-day Enterprise trial by email**, from the product: the setup asks for one by default, and Admin → License without a key has **Try Enterprise for 30 days**, with a separate unticked box for news. The admin's browser asks agentome.ai, which mails a key with an **Activate the trial** link; one trial an installation and a company. A line over every page says when the trial ends.
 - **Coding plans of other vendors** in a person's place: GLM (Z.ai), Kimi, MiniMax and Qwen. `agentome-seat sign-in <plan> [--china]` in the place's terminal keeps the plan's key on the place's volume; an agent on Claude Code with the plan's model (`glm-5.4 · GLM Coding Plan` under **Model**) runs on it in its owner's place, straight to the vendor, never through the server. **Subscriptions** lists the plans signed in. The guide's _Coding plans of other vendors_ has the addresses and models.
 - A place on the server says what each CLI there is signed in with: **Subscriptions** lists Claude Code (Claude Pro, Max, Team, Enterprise, or a long-lived token) and Codex (a ChatGPT account or an OpenAI API key), or that it is not signed in. The worker reads the plan from `claude auth status` and `codex login status`, never from the sign-in itself.
 - A place and the server seat are told apart: **Admin → Computers** names each row's kind, **Place on the server** or **Server seat**, and while no server seat is connected an admin sees what it is and **Connect the server seat**. An agent set to **By itself** says its runs will wait while no seat is running.
@@ -413,7 +445,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/agentome-ai/agentome/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/agentome-ai/agentome/compare/v0.4.9...v0.5.0
 [0.4.9]: https://github.com/agentome-ai/agentome/compare/v0.4.8...v0.4.9
 [0.4.8]: https://github.com/agentome-ai/agentome/compare/v0.4.6...v0.4.8

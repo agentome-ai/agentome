@@ -32,7 +32,7 @@ describe('the dictionaries', () => {
   });
 
   // Words that read the same in both: a Russian string equal to its English is otherwise left out.
-  const same = new Set(['auth.field.email', 'admin.license.free', 'admin.trial.activate']);
+  const same = new Set(['auth.field.email', 'admin.license.free']);
 
   it('leave no Russian string untranslated', () => {
     const untranslated = entries

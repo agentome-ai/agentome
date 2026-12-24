@@ -6,9 +6,9 @@ import { chatRunOf, postAsAgent, readChat } from '../tasks/chat-run.js';
 import { createTask } from '../tasks/service.js';
 import { json, recipientOf, type Tool, tool, ToolRefusal } from './tools.js';
 
-// The tools of a team's lead in a chat run (beta): it reads the chat, answers there, and starts a
-// task for work. Apart from TOOLS: only the gateway, which offers them to that lead alone, and
-// its tests load them.
+// The tools of an agent that answers in its team's chat (beta): it reads the chat, writes there,
+// and starts a task for work. Apart from TOOLS: only the gateway, which offers them in a chat
+// run alone, and its tests load them.
 
 /**
  * The member of the run's team a key names, for the lead to write as it in the chat. Only the
@@ -28,20 +28,20 @@ function memberOfRun(team: unknown, key: string): string {
   return member.agentId;
 }
 
-/** The chat a lead's chat run is for; refused to anyone else and on any other run. */
+/** The chat a chat run answers in; refused to anyone but its own agent and on any other run. */
 async function chatOfRun(db: Db, runId: string, agentId: string) {
   const run = await chatRunOf(db, runId);
-  if (!run || run.leadId !== agentId) {
+  if (!run || run.agentId !== agentId) {
     throw new ToolRefusal(
-      "Only a team's lead writes in its chat, in a run for the chat's messages.",
+      "Only the agent a run for the chat's messages is for writes in the chat.",
     );
   }
   return run;
 }
 
 /**
- * The tools of a team's lead in a chat run (beta), and only there: the gateway offers them to no
- * one else, and they are no agent's to allow or deny, as the chat is turned on for the team.
+ * The tools of a chat run's own agent (beta), and only there: the gateway offers them to no one
+ * else, and they are no agent's to allow or deny, as the chat is turned on for the team.
  */
 export const CHAT_TOOLS: Tool[] = [
   tool({
@@ -49,7 +49,7 @@ export const CHAT_TOOLS: Tool[] = [
     name: 'chat_read',
     title: 'Read the team chat',
     description:
-      "What people and the team wrote in the team's chat since this run started (this run's own messages left out), oldest first. Pass the `next` of your last read as `after` to get only what is newer. Read it before you end the run, and answer what came.",
+      "What people and the team wrote in the team's chat since this run started (this run's own messages left out), oldest first. Pass the `next` of your last read as `after` to get only what is newer. Read it before you end the run, and answer what is marked forYou.",
     input: {
       after: z.iso
         .datetime()
@@ -73,7 +73,7 @@ export const CHAT_TOOLS: Tool[] = [
     name: 'chat_reply',
     title: 'Write in the team chat',
     description:
-      "Posts a message in your team's chat, where people read it: an answer, or a word to a member in the open (`to`). With `as` set to a member's key it posts that member's answer as theirs, after you gave it their message with the Agent tool; write as a member only what it said.",
+      "Posts a message in your team's chat, where people read it: an answer, or a word to a member in the open (`to`). A lead may also write for a member it asked: with `as` set to a member's key it posts that member's answer as theirs, after you asked it with the Agent tool; write as a member only what it said.",
     input: {
       body: z.string().trim().min(1).max(20_000).describe('The message, in markdown'),
       to: z
@@ -95,7 +95,7 @@ export const CHAT_TOOLS: Tool[] = [
     async run({ db, agentId, runId }, args) {
       const run = await chatOfRun(db, runId, agentId);
       const author = args.as ? memberOfRun(run.record, args.as) : agentId;
-      const to = args.to ? recipientOf({ agentId, team: run.record }, args.to) : null;
+      const to = args.to ? recipientOf({ agentId: run.leadId, team: run.record }, args.to) : null;
       await postAsAgent(db, {
         teamId: run.teamId,
         runId,
@@ -111,7 +111,7 @@ export const CHAT_TOOLS: Tool[] = [
     name: 'chat_create_task',
     title: 'Start a task from the chat',
     description:
-      "Starts a task of your team for work a person asked for in the chat, and links it there; it runs as any task, with your team. The title is short and says what the work is, in the person's language; never their whole message. The body is their request as they wrote it, with what the team needs from the chat.",
+      "Starts a task of your team for work a person asked for in the chat, and links it there; it runs as any task, yours unless you name an assignee. The title is short and says what the work is, in the person's language; never their whole message. The body is their request as they wrote it, with what the team needs from the chat.",
     input: {
       title: z.string().trim().min(1).max(80).describe('A short title, one line'),
       body: z.string().trim().min(1).max(20_000).describe("The person's request, in markdown"),
@@ -128,7 +128,9 @@ export const CHAT_TOOLS: Tool[] = [
         .min(1)
         .max(60)
         .optional()
-        .describe("A member's key, for work of that member alone; leave it out for your team"),
+        .describe(
+          "A member's key, for work of that member alone; leave it out for yourself, with your team if you lead one",
+        ),
     },
     readOnly: false,
     async run({ db, agentId, runId }, args) {
@@ -156,9 +158,11 @@ export const CHAT_TOOLS: Tool[] = [
         throw new ToolRefusal('Nobody started this run, so no task can be filed for them.');
       }
       const assignee =
-        args.assignee && args.assignee !== 'lead'
-          ? memberOfRun(run.record, args.assignee)
-          : agentId;
+        args.assignee === 'lead'
+          ? run.leadId
+          : args.assignee
+            ? memberOfRun(run.record, args.assignee)
+            : agentId;
       const made = await createTask(db, run.startedByUserId, {
         agentId: assignee,
         projectId: project.id,

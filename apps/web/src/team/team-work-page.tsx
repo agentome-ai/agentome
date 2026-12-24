@@ -1,19 +1,20 @@
-import { ChevronRight, Send } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { type AgentSummary, useAgents } from '../agents/agents-data';
+import { type AgentSummary, useAgents, useEveryonesAgents } from '../agents/agents-data';
 import { type ApiError, api, asApiError, timeAgo } from '../api';
 import { useApprovals } from '../approvals/approvals-data';
 import { WaitingHere } from '../approvals/waiting-here';
-import { ApiErrorState } from '../session';
+import { ApiErrorState, useMe } from '../session';
+import { EveryoneSwitch, useEveryone, ViewOnly } from '../shell/everyone';
 import { PageHeader } from '../shell/page-header';
 import { EmptyState, LoadingState } from '../shell/states';
-import { NewTaskDialog } from '../tasks/new-task-dialog';
 import { needLabel, needOf, waitingByTask } from '../tasks/task-groups';
 import { acceptTask, runTask, TaskPanel } from '../tasks/task-panel';
 import { TaskStatusMark } from '../tasks/task-status';
 import type { TaskPage, TaskSummary } from '../tasks/tasks-data';
 import { type TeamSummary, type TreeRow, teamTrees } from '../teams/teams-data';
+import { NewTeamDialog } from '../teams/teams-page';
 import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { FormError } from '../ui/field';
@@ -25,8 +26,8 @@ import { AgentTile, Tint } from '../ui/tint';
 
 // Team: the person's agents as colleagues. The list on the left says who needs them and who is
 // at work, team by team: each team folds, its lead first; the feed on the right is one agent's
-// work, or a whole team's, where the person answers, approves, accepts and gives the next task
-// as a message (a team's goes to its lead, who splits it).
+// work, or a whole team's, where the person answers, approves and accepts. A new task
+// starts on Tasks.
 
 const lists = ['open', 'review', 'done'] as const;
 const pageOf = (status: (typeof lists)[number]) =>
@@ -50,7 +51,10 @@ type FeedShow = 'all' | 'open';
 
 export function TeamWorkPage() {
   const [params, setParams] = useSearchParams();
-  const { agents, reload: reloadAgents } = useAgents();
+  const everyone = useEveryone();
+  const { agents: own, reload: reloadAgents } = useAgents();
+  const everyones = useEveryonesAgents(everyone);
+  const agents = everyones.agents ?? own;
   const { approvals } = useApprovals();
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [tasks, setTasks] = useState<TaskSummary[]>();
@@ -91,12 +95,16 @@ export function TeamWorkPage() {
     void load();
   }, [load, attempt]);
   useEffect(() => {
-    api<{ teams: TeamSummary[] }>('/api/teams').then(
-      (data) => setTeams(data.teams),
+    let current = true;
+    api<{ teams: TeamSummary[] }>(everyone ? '/api/teams?all=true' : '/api/teams').then(
+      (data) => current && setTeams(data.teams),
       // Without teams the agents are listed as one group.
       () => undefined,
     );
-  }, []);
+    return () => {
+      current = false;
+    };
+  }, [everyone]);
 
   const waiting = useMemo(() => waitingByTask(approvals), [approvals]);
   /** What waits on the person for each agent: its calls, and its tasks to review or retry. */
@@ -218,6 +226,15 @@ export function TeamWorkPage() {
                 <Link to="/teams/chart">Teams chart</Link>
               </Button>
             )}
+            {/* The chart is off the menu, so a team is started here, even before the first one.
+                A phone's header holds two buttons; a team is rarely started on one. */}
+            <NewTeamDialog
+              trigger={
+                <Button variant="quiet" className="max-md:hidden">
+                  New team
+                </Button>
+              }
+            />
             {/* On a phone the whole label put the button past the screen's edge. */}
             <Button asChild>
               <Link to="/agents" aria-label="Manage agents">
@@ -228,14 +245,24 @@ export function TeamWorkPage() {
           </>
         }
       />
-      {agents.length === 0 ? (
+      {everyone && everyones.error ? (
+        <div className="grid justify-items-start gap-4 px-4 pt-4 lg:px-6">
+          <EveryoneSwitch />
+          <ApiErrorState
+            title="Couldn't load agents"
+            error={everyones.error}
+            onRetry={() => void everyones.reload()}
+          />
+        </div>
+      ) : agents.length === 0 ? (
         <div className="px-4 pt-4 lg:px-6">
+          <EveryoneSwitch className="mb-4" />
           <EmptyState title="No agents yet">
             Create an agent from a role template on{' '}
             <Link to="/agents" className="underline">
               Agents
             </Link>
-            , then give it a task here as you would a colleague.
+            , then give it a task on Tasks.
           </EmptyState>
         </div>
       ) : (
@@ -245,6 +272,7 @@ export function TeamWorkPage() {
             className="min-w-0 border-line px-4 pt-4 pb-6 md:-ml-4 md:overflow-y-auto md:border-r"
           >
             <div role="search" className="grid gap-2">
+              <EveryoneSwitch />
               <SearchField
                 label={teams.length > 0 ? 'Search agents and teams' : 'Search agents'}
                 value={query}
@@ -321,6 +349,11 @@ export function TeamWorkPage() {
                             </span>
                             <span className="text-small text-ink-3">{group.all.length}</span>
                             <span className="flex-1" />
+                            {group.team.canEdit === false && (
+                              <span className="max-w-24 truncate text-small text-ink-3">
+                                {group.team.owner.name}
+                              </span>
+                            )}
                             {group.waiting > 0 && <Count n={group.waiting} />}
                           </button>
                         ) : (
@@ -430,6 +463,7 @@ export function TeamWorkPage() {
               onChanged={async () => {
                 await load();
                 void reloadAgents();
+                void everyones.reload();
               }}
             />
           )}
@@ -459,6 +493,32 @@ function Count({ n }: { n: number }) {
 }
 
 /**
+ * The newest tasks of someone else's agents, for an admin: asked for agent by agent, as a page
+ * of everyone's tasks may hold none of theirs.
+ */
+function useTasksOf(agentIds: string[]) {
+  const [tasks, setTasks] = useState<TaskSummary[]>();
+  const [error, setError] = useState<ApiError>();
+  const [attempt, setAttempt] = useState(0);
+  const key = agentIds.join();
+  useEffect(() => {
+    if (!key) return;
+    let current = true;
+    setError(undefined);
+    Promise.all(
+      key.split(',').map((id) => api<TaskPage>(`/api/tasks?all=true&agent=${id}&limit=50`)),
+    ).then(
+      (pages) => current && setTasks(pages.flatMap((page) => page.tasks)),
+      (caught: unknown) => current && setError(asApiError(caught)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [key, attempt]);
+  return { tasks, error, retry: () => setAttempt((n) => n + 1) };
+}
+
+/**
  * One agent's work, or a whole team's, newest first, with what waits on the person on top and a
  * composer below. A team's task goes to its lead, who splits it between the members.
  */
@@ -473,17 +533,25 @@ function Feed(props: {
   onPick: (agentId: string) => void;
   onChanged: () => Promise<void>;
 }) {
-  const { scope, tasks } = props;
+  const { scope } = props;
+  const me = useMe();
   const team = 'team' in scope ? scope.team : undefined;
   const members = 'team' in scope ? scope.agents : [scope.agent];
   const ids = new Set(members.map((agent) => agent.id));
   const name = team?.name ?? members[0]?.name ?? '';
-  // Who a new task goes to: the agent, or the team's lead while it is active.
-  const giveTo = team ? members.find((agent) => agent.id === team.lead.id) : members[0];
+  // Who the first task goes to: the agent, or the team's lead, while it is active.
+  const lead = team ? members.find((agent) => agent.id === team.lead.id) : members[0];
+  // An admin reads someone else's work here, whose tasks are not among the person's own.
+  // The team says whose it is: its lead may be archived, and then is not among the agents.
+  const owner = team ? team.canEdit === false && team.owner : members[0]?.owner;
+  const theirs = owner && owner.id !== me.id ? owner : undefined;
+  const giveTo = theirs ? undefined : lead;
+  const read = useTasksOf(theirs ? members.map((agent) => agent.id) : []);
+  const tasks = theirs ? read.tasks : props.tasks;
+  const error = theirs ? read.error : props.error;
+  const onRetry = theirs ? read.retry : props.onRetry;
   const { approvals } = useApprovals();
   const waiting = useMemo(() => waitingByTask(approvals), [approvals]);
-  const [draft, setDraft] = useState('');
-  const [composing, setComposing] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [pending, setPending] = useState<string>();
   const own = (tasks ?? [])
@@ -502,11 +570,6 @@ function Feed(props: {
     await props.onChanged();
     setPending(undefined);
   }
-
-  const give = (event: FormEvent) => {
-    event.preventDefault();
-    setComposing(true);
-  };
 
   return (
     <section aria-label={`${name}'s work`} className="flex min-w-0 flex-col md:min-h-0">
@@ -553,7 +616,7 @@ function Feed(props: {
           )}
           <Button asChild size="sm" variant="quiet">
             <Link to={team ? `/teams/${team.id}` : `/agents/${members[0]?.id ?? ''}`}>
-              {team ? 'Team settings' : 'Settings'}
+              {theirs ? (team ? 'Open team' : 'Open agent') : team ? 'Team settings' : 'Settings'}
             </Link>
           </Button>
         </div>
@@ -580,21 +643,30 @@ function Feed(props: {
         )}
       </div>
       <div className="min-h-0 flex-1 px-4 py-4 md:overflow-y-auto md:px-6">
+        {theirs && <ViewOnly owner={theirs} className="mb-6" />}
         <WaitingHere which={(call) => ids.has(call.agent.id)} withTask className="mb-6" />
         {failure && (
           <div className="mb-4">
             <FormError>{failure}</FormError>
           </div>
         )}
-        {props.error ? (
-          <ApiErrorState title="Couldn't load tasks" error={props.error} onRetry={props.onRetry} />
+        {error ? (
+          <ApiErrorState title="Couldn't load tasks" error={error} onRetry={onRetry} />
         ) : !tasks ? (
           <LoadingState label="Loading tasks" />
         ) : own.length === 0 ? (
           <p className="text-ink-3">
-            {props.show === 'open'
-              ? `${name} has nothing open.`
-              : `${name} has no tasks yet.${giveTo?.status === 'active' ? ' Give it one below.' : ''}`}
+            {props.show === 'open' ? `${name} has nothing open.` : `${name} has no tasks yet.`}
+            {props.show === 'all' && giveTo?.status === 'active' && (
+              <>
+                {' '}
+                Give it one on{' '}
+                <Link to={`/tasks?agent=${giveTo.id}`} className="underline">
+                  Tasks
+                </Link>
+                .
+              </>
+            )}
           </p>
         ) : (
           <ol className="grid gap-2">
@@ -619,7 +691,11 @@ function Feed(props: {
                       </button>
                       <p className="mt-1 flex flex-wrap items-center gap-x-3 text-small text-ink-3">
                         {/* Its status alone: its state beside it said Done twice. */}
-                        <TaskStatusMark status={task.status} run={task.latestRun} />
+                        <TaskStatusMark
+                          status={task.status}
+                          run={task.latestRun}
+                          theirs={task.canEdit === false}
+                        />
                         {need && <span className="text-waiting">{needLabel[need]}</span>}
                         {/* A team's feed says whose task each one is. */}
                         {team && (
@@ -663,37 +739,6 @@ function Feed(props: {
           </ol>
         )}
       </div>
-      {giveTo?.status === 'active' && (
-        <form
-          onSubmit={give}
-          className="flex items-center gap-2 border-t border-line px-4 py-3 md:px-6"
-        >
-          <input
-            aria-label={`Give ${name} a task`}
-            placeholder={
-              team ? `Give ${name} a task, ${giveTo.name} splits it…` : `Give ${name} a task…`
-            }
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            className="h-9 min-w-0 flex-1 rounded-md border border-line-control bg-raised px-3 text-ink placeholder:text-ink-3 focus-visible:border-ink focus-visible:outline-1 focus-visible:outline-offset-0"
-          />
-          <NewTaskDialog
-            open={composing}
-            onOpenChange={(open) => {
-              setComposing(open);
-              if (!open) setDraft('');
-            }}
-            agentId={giveTo.id}
-            title={draft.trim()}
-            trigger={
-              <Button variant="primary" aria-label="Give task">
-                <Send />
-                <span className="max-md:hidden">Give task</span>
-              </Button>
-            }
-          />
-        </form>
-      )}
     </section>
   );
 }

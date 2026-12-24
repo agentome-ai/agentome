@@ -197,7 +197,7 @@ export const runRoutes: FastifyPluginAsyncZod<{
     {
       onRequest: app.requireSession,
       schema: {
-        summary: 'A run with its artifacts and cost',
+        summary: 'A run with its artifacts and cost; an admin reads any',
         params: IdParams,
         querystring: ReadQuery,
         response: { 200: RunDetail },

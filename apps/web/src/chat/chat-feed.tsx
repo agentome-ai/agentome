@@ -1,7 +1,8 @@
 import { Bot, ListTodo, MessagesSquare } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router';
-import { formatDate } from '../api';
+import { api, type ApiError, asApiError, formatDate } from '../api';
+import { t, tn } from '../i18n';
 import { formatWhen } from '../runs/run-data';
 import { useMe } from '../session';
 import { Prose } from '../tasks/prose';
@@ -208,10 +209,7 @@ export function ChatFeed(props: {
               <MessagesSquare aria-hidden="true" className="size-5" />
             </span>
             <p className="mt-3 font-medium text-ink">Nothing written to {team.name} yet</p>
-            <p className="mt-1 max-w-90 text-ink-3">
-              Say hello or ask for something. {team.lead.name} reads every message and answers here;
-              work becomes a task the team takes on.
-            </p>
+            <p className="mt-1 max-w-90 text-ink-3">{t('chat.first', { lead: team.lead.name })}</p>
           </div>
         ) : (
           <ol aria-label="Messages" className="grid content-start [&>li:first-child>p]:mt-0">
@@ -234,7 +232,25 @@ export function ChatFeed(props: {
           </ol>
         )}
       </div>
+      {/* Always in the page, so that a screen reader hears it come. */}
+      <div role="status">
+        {view.failed.map((one) => (
+          <p key={one.agentId} className="mt-3 text-small text-failed">
+            {one.runId === null
+              ? t('chat.failed.plain', { name: one.name })
+              : tn(team.canEdit === false ? 'chat.failed.read' : 'chat.failed', {
+                  name: one.name,
+                  why: (
+                    <Link to={`/runs/${one.runId}`} className="underline underline-offset-2">
+                      {t('chat.failed.why')}
+                    </Link>
+                  ),
+                })}
+          </p>
+        ))}
+      </div>
       <Typing team={team} typing={typing} compact={compact} />
+      <Stops stoppable={view.stoppable} compact={compact} onStopped={room.load} />
       <div ref={end} />
     </>
   );
@@ -255,6 +271,7 @@ function MessageRow(props: {
   const role =
     author.kind === 'agent' ? (author.id === team.lead.id ? 'Lead' : 'Agent') : own ? 'You' : null;
   const started = startedTask(message);
+  const reader = message.to && !message.forLead ? message.to.name : team.lead.name;
   const time = (
     <time dateTime={message.createdAt} title={formatWhen(message.createdAt)}>
       {clock(message.createdAt)}
@@ -346,8 +363,8 @@ function MessageRow(props: {
             (message.kind === 'chat' ? (
               <DeliveryNote
                 delivery={message.delivery}
-                by={team.lead.name}
-                waiting={`${team.lead.name} is busy and reads this next`}
+                by={reader}
+                waiting={t('chat.waiting', { name: reader })}
                 read="Read"
               />
             ) : (
@@ -356,6 +373,46 @@ function MessageRow(props: {
         </div>
       </article>
     </li>
+  );
+}
+
+/** Stops an answer that takes too long: the chat is the only page that shows it. */
+function Stops(props: {
+  stoppable: ChatView['stoppable'];
+  compact?: boolean;
+  onStopped: () => Promise<void>;
+}) {
+  const { stoppable, compact, onStopped } = props;
+  const [pending, setPending] = useState<string>();
+  const [error, setError] = useState<ApiError>();
+  async function stop(runId: string) {
+    setPending(runId);
+    setError(undefined);
+    try {
+      await api(`/api/runs/${runId}/cancel`, { method: 'POST' });
+      await onStopped();
+    } catch (caught) {
+      setError(asApiError(caught));
+    } finally {
+      setPending(undefined);
+    }
+  }
+  if (stoppable.length === 0 && !error) return null;
+  return (
+    <div className={cn('mt-1 flex flex-wrap items-center gap-1', compact ? 'pl-8' : 'pl-9')}>
+      {stoppable.map((one) => (
+        <Button
+          key={one.runId}
+          size="sm"
+          variant="quiet"
+          disabled={pending !== undefined}
+          onClick={() => void stop(one.runId)}
+        >
+          {t('chat.stop', { name: one.name })}
+        </Button>
+      ))}
+      {error && <FormError>{t('chat.stop.failed', { why: error.message })}</FormError>}
+    </div>
   );
 }
 

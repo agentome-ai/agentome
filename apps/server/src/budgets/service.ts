@@ -26,7 +26,7 @@ type Reader = Db | Tx;
 
 const WARN_AT = 0.8;
 /** The start of this calendar month, by the database's clock: every check counts the same way. */
-const monthStart = sql<Date>`date_trunc('month', now())`;
+export const monthStart = sql<Date>`date_trunc('month', now())`;
 const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
 const AgentLimit = z.object({ usdPerMonth: z.number().positive() }).partial().catch({});

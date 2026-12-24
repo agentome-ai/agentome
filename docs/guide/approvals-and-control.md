@@ -141,7 +141,7 @@ get one when:
 
 Tapping a notification opens the page it is about.
 
-![The Notifications page: a Push notifications switch for this device, turned on, and Send a test.](img/notifications.jpg)
+![The Notifications page: a Push notifications switch for this device.](img/notifications.jpg)
 
 To turn them on:
 
@@ -250,9 +250,10 @@ often. Read those first: what people asked for again is usually what the agent's
 
 ## The Dashboard
 
-The **Dashboard** is the first page you see, and answers "what needs me today".
+The **Dashboard** answers "what needs me today". Open it with **Dashboard** at the top of **Teams**, or
+from ⌘K.
 
-![The Dashboard: agents at work, four figures for today and the week, steps waiting for you, projects with their runs, work ready for review and failed runs.](img/dashboard.jpg)
+![The Dashboard: agents at work, four figures for today and the week, steps waiting for you, work ready for review and failed runs.](img/dashboard.jpg)
 
 From top to bottom:
 

@@ -17,6 +17,10 @@ export type TaskSummary = {
     id: string;
     name: string;
   };
+  /** Whose task it is: its agent's owner. */
+  owner: { id: string; name: string };
+  /** False for an admin reading someone else's task; absent from an older server. */
+  canEdit?: boolean;
   status: TaskStatus;
   source: 'manual' | 'jira' | 'cron' | 'webhook' | 'chat' | 'agent';
   repository: string | null;

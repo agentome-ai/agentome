@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { App } from '../app';
 import { admin, failure, mockApi } from '../test-api';
 import type { TeamSummary } from './teams-data';
@@ -31,6 +31,7 @@ const empty: TeamSummary = {
   name: 'Payments',
   mode: 'auto',
   lead: ref(lead),
+  owner: { id: 'u1', name: 'Ann Admin' },
   members: [],
   steps: [],
   chatEnabled: false,
@@ -173,6 +174,21 @@ describe('a team', () => {
     expect(await screen.findByText('QA is archived')).toBeTruthy();
   });
 
+  it('is exported as a file', async () => {
+    const { calls, user } = renderAt('/teams/t1', {
+      'GET /api/teams/t1': empty,
+      'GET /api/teams/t1/export': { format: 'agentome/team@1' },
+    });
+    // jsdom saves no files: the test sees the link the browser would follow.
+    Object.assign(URL, { createObjectURL: () => 'blob:team', revokeObjectURL: () => {} });
+    const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect((save.mock.contexts[0] as HTMLAnchorElement).href).toBe('blob:team');
+    expect(calls.map((call) => call.route)).toContain('GET /api/teams/t1/export');
+    save.mockRestore();
+  });
+
   it('is copied whole and opens the copy', async () => {
     const { router, user } = renderAt('/teams/t1', {
       'GET /api/teams/t1': empty,
@@ -186,6 +202,64 @@ describe('a team', () => {
 });
 
 describe('Teams', () => {
+  it('imports a team from a file, saying what its agents may do without asking', async () => {
+    const agentOf = (name: string, tools: { name: string; policy: string }[] = []) => ({
+      name,
+      roleTitle: '',
+      instructions: '',
+      engine: 'claude-code',
+      modelPref: null,
+      budget: null,
+      template: null,
+      skills: [{ content: `---\nname: ${name.toLowerCase()}-notes\ndescription: Notes.\n---\n` }],
+      tools,
+      mcpServers: [],
+    });
+    const file = {
+      format: 'agentome/team@1',
+      team: {
+        name: 'Release',
+        mode: 'manual',
+        chatEnabled: false,
+        steps: [{ agents: [1], note: '' }],
+      },
+      agents: [
+        agentOf('Lead', [
+          { name: 'team_step', policy: 'allow' },
+          { name: 'agent_propose_instructions', policy: 'allow' },
+        ]),
+        agentOf('Writer'),
+      ],
+    };
+    const { calls, router, user } = renderAt('/teams/chart?view=list', {
+      'GET /api/teams': { teams: [empty] },
+      'POST /api/teams/import': () => ({
+        status: 201,
+        json: { team: { ...empty, id: 't4', name: 'Release' }, missingServers: [] },
+      }),
+      'GET /api/teams/t4': { ...empty, id: 't4', name: 'Release' },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Import' }));
+    const dialog = screen.getByRole('dialog', { name: 'Import a team' });
+    const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const json = { type: 'application/json' };
+    await user.upload(input, new File(['{}'], 'other.json', json));
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/other.json isn't a team file/);
+
+    await user.upload(input, new File([JSON.stringify(file)], 'release.team.json', json));
+    expect(within(dialog).getByText('lead-notes, writer-notes')).toBeTruthy();
+    // New instructions are asked about whatever the file allows, so only team_step is listed.
+    expect(
+      within(within(dialog).getByLabelText('Tools allowed in the file'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Lead: team_step']);
+    await user.click(within(dialog).getByRole('button', { name: 'Import team' }));
+    expect(calls.find((call) => call.route === 'POST /api/teams/import')?.body).toEqual(file);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Release' })).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/teams/t4');
+  });
+
   it('lists the teams, and New team makes one with its lead and opens it', async () => {
     const { calls, router, user } = renderAt('/teams/chart?view=list', {
       'GET /api/teams': { teams: [{ ...empty, members: [ref(qa)] }] },

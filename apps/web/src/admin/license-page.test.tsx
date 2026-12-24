@@ -8,7 +8,6 @@ import { admin, failure, member, mockApi } from '../test-api';
 const free = {
   status: 'free',
   enterprise: false,
-  trial: false,
   installationId: '3f2a-91c0-7be4-55d1',
   id: null,
   company: null,
@@ -21,7 +20,6 @@ const licensed = {
   ...free,
   status: 'valid',
   enterprise: true,
-  trial: false,
   id: 'l-2027',
   company: 'Acme',
   expiresAt: '2027-11-02T23:59:59.999Z',
@@ -29,17 +27,6 @@ const licensed = {
   agents: { limit: 3, active: 4, peak: 4 },
 };
 const readOnly = { ...free, status: 'read_only', over: ['agents', 'server_agents'] };
-const onTrial = {
-  ...free,
-  status: 'valid',
-  enterprise: true,
-  trial: true,
-  id: 'trial-1',
-  company: 'Acme',
-  expiresAt: '2027-01-09T10:00:00.000Z',
-  agents: { limit: null, active: 7, peak: 7 },
-  over: ['agents'],
-};
 
 function renderAt(path: string, routes: Parameters<typeof mockApi>[0], me = admin) {
   const calls = mockApi({ 'GET /api/me': me, ...routes });
@@ -96,53 +83,6 @@ describe('Admin, License', () => {
   });
 });
 
-describe('Admin, License, a trial key', () => {
-  it('asks agentome.ai for a trial key for this installation, and says where it went', async () => {
-    const { calls, user } = renderAt('/admin/license', {
-      'GET /api/license': free,
-      'POST https://agentome.ai/api/trial': { ok: true },
-    });
-    expect(await screen.findByRole('heading', { name: 'Try Enterprise for 30 days' })).toBeTruthy();
-    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe(admin.email);
-    await user.click(screen.getByLabelText('Email me news about Agentome'));
-    await user.click(screen.getByRole('button', { name: 'Email me a trial key' }));
-    expect(await screen.findByText(new RegExp(`on its way to ${admin.email}`))).toBeTruthy();
-    expect(calls.find((call) => call.route === 'POST https://agentome.ai/api/trial')?.body).toEqual(
-      {
-        email: admin.email,
-        company: '',
-        installation: '3f2a-91c0-7be4-55d1',
-        consent: true,
-        url: window.location.origin,
-      },
-    );
-  });
-
-  it('says why agentome.ai gave no key', async () => {
-    const message = 'acme.com has had a trial on another installation.';
-    const { user } = renderAt('/admin/license', {
-      'GET /api/license': free,
-      'POST https://agentome.ai/api/trial': failure(409, 'conflict', message),
-    });
-    await user.click(await screen.findByRole('button', { name: 'Email me a trial key' }));
-    expect(await screen.findByText(message)).toBeTruthy();
-  });
-
-  it("puts in the key the email's Activate button brings", async () => {
-    const { calls } = renderAt('/admin/license?key=agentome-license-v1.t.s', {
-      'GET /api/license': free,
-      'PUT /api/admin/license': onTrial,
-    });
-    expect(await screen.findByRole('heading', { name: 'Trial for Acme' })).toBeTruthy();
-    expect(calls.find((call) => call.route === 'PUT /api/admin/license')?.body).toEqual({
-      key: 'agentome-license-v1.t.s',
-    });
-    expect(screen.getByText('Trial: everything in Enterprise')).toBeTruthy();
-    expect(screen.getByText('Trial ends')).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Try Enterprise for 30 days' })).toBeNull();
-  });
-});
-
 describe('the license banner', () => {
   it('says nothing while the license holds, nor on Free', async () => {
     for (const license of [licensed, free]) {
@@ -183,15 +123,5 @@ describe('the license banner', () => {
     expect(screen.getByRole('link', { name: 'Add a new license key' }).getAttribute('href')).toBe(
       '/admin/license',
     );
-  });
-
-  it('tells everyone, on a trial, when it ends and what happens then', async () => {
-    renderAt('/approvals', {
-      'GET /api/license': onTrial,
-      'GET /api/approvals': { approvals: [] },
-    });
-    expect(await screen.findByText(/on a trial of Enterprise until 9 Jan 2027/)).toBeTruthy();
-    expect(screen.getByText(/turns read-only, being over Free/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Add a license key' })).toBeTruthy();
   });
 });

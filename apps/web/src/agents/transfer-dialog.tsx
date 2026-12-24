@@ -56,6 +56,8 @@ export function TransferDialog(props: {
   }, [props.open, lender, agent.owner.id]);
 
   const until = back?.toISOString();
+  // An admin moves someone else's agent: what changes, changes for its owner.
+  const from = agent.canEdit === false ? agent.owner.name : undefined;
   const chosen = lender ?? people?.find((one) => one.id === to);
   async function transfer() {
     if (!chosen) return;
@@ -97,8 +99,9 @@ export function TransferDialog(props: {
             Return {agent.name} to {lender.name}?
           </D.DialogTitle>
           <D.DialogDescription>
-            It is with you until {formatDate(lender.validFrom)} and goes back then by itself.
-            Returned now, it is {lender.name}’s again today, and you no longer see it.
+            It is with {from ?? 'you'} until {formatDate(lender.validFrom)} and goes back then by
+            itself. Returned now, it is {lender.name}’s again today, and{' '}
+            {from ? `${from} no longer sees` : 'you no longer see'} it.
           </D.DialogDescription>
           {error && <FormError>{error}</FormError>}
           {footer('Return now', false)}
@@ -152,8 +155,8 @@ export function TransferDialog(props: {
           </Field>
           <p className="text-small text-ink-2">
             {until
-              ? `Until ${formatDate(until)} you don't see it: its runs go to ${chosen?.name ?? 'the new owner'}'s computer and its approvals to them. Then it comes back to you by itself.`
-              : `You lose access to it. Its runs go to ${chosen?.name ?? 'the new owner'}'s computer and its approvals to them.`}{' '}
+              ? `Until ${formatDate(until)} ${from ? `${from} doesn't` : "you don't"} see it: its runs go to ${chosen?.name ?? 'the new owner'}'s computer and its approvals to them. Then it comes back to ${from ?? 'you'} by itself.`
+              : `${from ? `${from} loses` : 'You lose'} access to it. Its runs go to ${chosen?.name ?? 'the new owner'}'s computer and its approvals to them.`}{' '}
             Sign-ins to MCP servers are personal: they sign in again to the ones it uses.
           </p>
         </div>

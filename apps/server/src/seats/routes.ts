@@ -3,6 +3,7 @@ import {
   agents,
   type Db,
   engineEnum,
+  isNotNull,
   pairingCodes,
   runs,
   seats,
@@ -28,6 +29,7 @@ import {
   PairBody,
   PairResponse,
 } from '../protocol.js';
+import { returnChatRun } from '../tasks/chat-run.js';
 import { claimRun, LIVE_RUN_STATUSES, placeMayRun, requestStop, type Tx } from '../runs/service.js';
 import {
   bearerToken,
@@ -289,10 +291,14 @@ export const seatRoutes: FastifyPluginAsyncZod<{
       const stop = AbortSignal.any([hungUp.signal, closing.signal]);
       const deadline = Date.now() + request.query.wait * 1000;
       const { runLimits: limits, publicUrl, secretKey } = config;
-      const options = { limits, publicUrl, secretKey, shape };
+      const options = { limits, publicUrl, secretKey, shape, lane: request.query.lane };
       while (!stop.aborted) {
         const launch = usable.length ? await claimRun(db, seat, options) : undefined;
         if (launch) {
+          if (request.query.lane === 'chat' && hungUp.signal.aborted) {
+            await returnChatRun(db, launch.run.id);
+            break;
+          }
           if (launch.task) {
             const job = { step: 'start', taskId: launch.task.id } as const;
             void tellJira(db, jobs.fileJira, job, request.log);
@@ -404,7 +410,7 @@ export const seatRoutes: FastifyPluginAsyncZod<{
       const [changed] = await db
         .update(seats)
         .set({ sandboxWaivedAt: allowed ? sql`coalesce(${seats.sandboxWaivedAt}, now())` : null })
-        .where(and(eq(seats.id, request.params.id), isNull(seats.removedAt)))
+        .where(and(eq(seats.id, request.params.id), eq(seats.status, 'active')))
         .returning({ id: seats.id });
       if (!changed) throw new AppError('not_found', 'Seat not found');
       // Taken back: a run in progress stops, as it would on a revoked computer.
@@ -419,7 +425,8 @@ export const seatRoutes: FastifyPluginAsyncZod<{
     '/api/seats/:id',
     {
       schema: {
-        summary: 'Revokes a seat and stops its run: one’s own, or a server seat by any admin',
+        summary:
+          'Revokes a seat and stops its run: one’s own, or a server seat or a person’s place by any admin',
         params: IdParams,
       },
     },
@@ -430,63 +437,51 @@ export const seatRoutes: FastifyPluginAsyncZod<{
           .update(seats)
           .set({ status: 'revoked' })
           .where(and(eq(seats.id, request.params.id), revocableBy(request.user)))
-          .returning({ id: seats.id, kind: seats.kind });
+          .returning({ id: seats.id, kind: seats.kind, ownerUserId: seats.ownerUserId });
         if (!seat) throw new AppError('not_found', 'Seat not found');
+        // Someone else's place goes with their sign-in: as from People, in the browser only.
+        if (seat.kind === 'subscription-server' && seat.ownerUserId !== user.id) {
+          browserOnly(request);
+        }
         // A cancel rather than a cut: the run token still reaches finish, so the seat can
         // report what the run used before it stops.
         await requestStop(tx, eq(runs.seatId, seat.id));
-        return seat;
+        // The container is the person's, not the seat's: one they made since is left alone.
+        const [another] = await tx
+          .select({ id: seats.id })
+          .from(seats)
+          .where(
+            and(
+              eq(seats.ownerUserId, seat.ownerUserId),
+              eq(seats.kind, 'subscription-server'),
+              eq(seats.status, 'active'),
+            ),
+          )
+          .limit(1);
+        return { ...seat, placeGoes: seat.kind === 'subscription-server' && !another };
       });
       // A place's seat revoked is the place gone: its container and volumes, with the sign-in to
       // the CLIs, are not left running with nobody to tend them.
-      if (revoked.kind === 'subscription-server' && placeLauncher) {
-        await placeLauncher.remove(user.id);
+      if (revoked.placeGoes && placeLauncher) {
+        await placeLauncher.remove(revoked.ownerUserId);
         request.log.info(
-          { userId: user.id, seatId: revoked.id },
+          { userId: revoked.ownerUserId, seatId: revoked.id, by: user.id },
           'deleted a place on the server, with its volumes: its seat was revoked',
         );
       }
       return reply.code(204).send();
     },
   );
-
-  app.post(
-    '/api/seats/:id/remove',
-    {
-      schema: {
-        summary: 'Takes a revoked seat off the list; its runs still name it',
-        params: IdParams,
-        response: { 204: z.null() },
-      },
-    },
-    async (request, reply) => {
-      await requireUser(db, request);
-      const [seat] = await db
-        .select({ id: seats.id, status: seats.status })
-        .from(seats)
-        .where(
-          and(eq(seats.id, request.params.id), revocableBy(request.user), isNull(seats.removedAt)),
-        );
-      if (!seat) throw new AppError('not_found', 'Seat not found');
-      if (seat.status !== 'revoked') {
-        throw new AppError(
-          'bad_request',
-          'Revoke the seat first; a connected computer stays listed',
-        );
-      }
-      await db.update(seats).set({ removedAt: new Date() }).where(eq(seats.id, seat.id));
-      return reply.code(204).send(null);
-    },
-  );
 };
 
 /**
- * The seats a person may revoke: their own, and for an admin the company's server seats, which
- * take anyone's runs: the one who connected it may have left, or be an admin no longer.
+ * The seats a person may revoke: their own, and for an admin what runs on the company's server:
+ * its server seats, whose connecter may have left or be an admin no longer, and people's places,
+ * which an admin deletes from People too. A person's own computer stays theirs.
  */
 const revocableBy = (user: { id: string; role: 'admin' | 'member' }) =>
   user.role === 'admin'
-    ? or(eq(seats.ownerUserId, user.id), eq(seats.kind, 'api-server'))
+    ? or(eq(seats.ownerUserId, user.id), inArray(seats.kind, ['api-server', 'subscription-server']))
     : eq(seats.ownerUserId, user.id);
 
 /** The seat behind a seat token; refreshes last_seen_at. */
@@ -564,15 +559,17 @@ const SEAT_IMAGE_COMMAND = 'docker compose --profile server-seat up -d';
  * Whether a seat's worker is another build than the one this server hands out. A seat that has
  * claimed since #548 names its build; one that names none is a worker from before, and one run
  * from a checkout is another build as well. Nothing is
- * said of a revoked seat, of one that never claimed, or by a server without the bundle.
+ * said of a revoked seat, of one that never claimed, or by a server without the bundle; nor of a
+ * person's place, which the launcher makes anew from the server's image each time it wakes.
  */
 function outdated(
-  seat: { status: 'active' | 'revoked'; lastSeenAt: string | null },
+  seat: { kind: string; status: 'active' | 'revoked'; lastSeenAt: string | null },
   worker: string | undefined,
   bundle: string | undefined,
 ): boolean {
   return (
     bundle !== undefined &&
+    seat.kind !== 'subscription-server' &&
     seat.status === 'active' &&
     seat.lastSeenAt !== null &&
     worker !== bundle
@@ -580,7 +577,7 @@ function outdated(
 }
 
 /**
- * Active seats first, the most recently seen on top; each with its owner and the run it is busy
+ * The active seats, the most recently seen on top; each with its owner and the run it is busy
  * with. `userId` null lists everyone's seats: an admin sees who is online.
  */
 async function listSeats(db: Db, userId: string | null, seatId?: string) {
@@ -602,20 +599,25 @@ async function listSeats(db: Db, userId: string | null, seatId?: string) {
     })
     .from(seats)
     .innerJoin(users, eq(users.id, seats.ownerUserId))
-    .leftJoin(runs, and(eq(runs.seatId, seats.id), inArray(runs.status, [...LIVE_RUN_STATUSES])))
+    // The task it works on; a seat has one at most. Its answers in chats show in the chats.
+    .leftJoin(
+      runs,
+      and(
+        eq(runs.seatId, seats.id),
+        inArray(runs.status, [...LIVE_RUN_STATUSES]),
+        isNotNull(runs.taskId),
+      ),
+    )
     .leftJoin(agents, eq(agents.id, runs.agentId))
     .where(
       and(
         userId ? eq(seats.ownerUserId, userId) : undefined,
-        isNull(seats.removedAt),
+        // A revoked one is gone from here; its row stays, for the runs that name it.
+        eq(seats.status, 'active'),
         seatId ? eq(seats.id, seatId) : undefined,
       ),
     )
-    .orderBy(
-      sql`${seats.status} = 'active' desc`,
-      sql`${seats.lastSeenAt} desc nulls last`,
-      desc(seats.createdAt),
-    );
+    .orderBy(sql`${seats.lastSeenAt} desc nulls last`, desc(seats.createdAt));
   return rows.map(
     ({
       runId,

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AgentFilter } from '../agents/agent-filter';
-import { useAgents } from '../agents/agents-data';
+import { useAgents, useEveryonesAgents } from '../agents/agents-data';
 import { useRunEvents } from '../dashboard/plans';
 import { type ApiError, api, asApiError, shortAgo, timeAgo } from '../api';
 import { ApiErrorState } from '../session';
+import { EveryoneSwitch, useEveryone } from '../shell/everyone';
 import { frame, PageHeader } from '../shell/page-header';
 import { t } from '../i18n';
 import { EmptyState, LoadingState } from '../shell/states';
@@ -47,6 +48,7 @@ const columns: [string, string, string][] = [
 /** /runs: every run the person may read, newest first; ?agent, ?task and ?status filter it. */
 export function RunsPage() {
   const [params, setParams] = useSearchParams();
+  const everyone = useEveryone();
   const [list, setList] = useState<RunList>();
   const [error, setError] = useState<ApiError>();
   const [more, setMore] = useState<'idle' | 'loading' | ApiError>('idle');
@@ -63,6 +65,8 @@ export function RunsPage() {
     if (value) filters.set(name, value);
   }
   if (view !== 'all') filters.set('status', view);
+  if (everyone) filters.set('all', 'true');
+  const narrowed = filters.size > (everyone ? 1 : 0);
   const query = filters.toString();
   const url = (before?: string) => {
     const search = new URLSearchParams(filters);
@@ -115,7 +119,8 @@ export function RunsPage() {
   }, [tick]);
   const running = list?.runs.filter((run) => run.status === 'running') ?? [];
   const events = useRunEvents(
-    running.map((run) => run.id),
+    // Everyone's may be many, each a whole transcript: their cards say the task, not the step.
+    everyone ? [] : running.map((run) => run.id),
     tick,
   );
 
@@ -135,7 +140,9 @@ export function RunsPage() {
     }
   }
 
-  const { agents } = useAgents();
+  const own = useAgents().agents;
+  const everyones = useEveryonesAgents(everyone).agents;
+  const agents = everyones ?? own;
   const agent = params.get('agent') ?? 'all';
   const first = list?.runs[0];
   // An agent the sidebar's list lacks (archived, say) still names itself, from its runs.
@@ -150,13 +157,14 @@ export function RunsPage() {
     else next.set(name, value);
     setParams(next);
   };
-  const showAll = () => setParams({ status: 'all' });
+  const showAll = () => setParams({ status: 'all', ...(everyone && { who: 'all' }) });
 
   return (
     <>
       <PageHeader title="Runs" />
       <div className={cn('pt-4 pb-24', frame.wide)}>
         <div className="mb-4 flex flex-wrap items-center gap-3">
+          <EveryoneSwitch />
           {/* Status first, then agent: the order of the Tasks list. */}
           <Tabs value={view} onValueChange={(value) => setFilter('status', value)}>
             <TabsList aria-label="Runs to show">
@@ -193,7 +201,7 @@ export function RunsPage() {
         ) : !list ? (
           <LoadingState label="Loading runs" />
         ) : list.runs.length === 0 ? (
-          view === 'live' && filters.size === 1 ? (
+          view === 'live' && !params.has('agent') && !params.has('task') ? (
             <EmptyState
               title="Nothing is running"
               preview="rows"
@@ -201,7 +209,7 @@ export function RunsPage() {
             >
               Runs that are queued, running or waiting for an approval show here.
             </EmptyState>
-          ) : filters.size > 0 ? (
+          ) : narrowed ? (
             <EmptyState
               title="No runs match these filters"
               action={<Button onClick={showAll}>Show all runs</Button>}
@@ -227,7 +235,7 @@ export function RunsPage() {
                 ))}
               </div>
             )}
-            <RunsTable list={list} />
+            <RunsTable list={list} showOwners={everyone} />
             {list.nextBefore && (
               <div className="mt-4 flex items-center gap-3">
                 <Button
@@ -250,7 +258,7 @@ export function RunsPage() {
   );
 }
 
-function RunsTable({ list }: { list: RunList }) {
+function RunsTable({ list, showOwners }: { list: RunList; showOwners: boolean }) {
   const now = Date.now();
   return (
     <Table phoneList className="-mx-3 w-[calc(100%+24px)] table-fixed">
@@ -290,8 +298,8 @@ function RunsTable({ list }: { list: RunList }) {
                   {runTitle(run)}
                 </Link>
               </TableCell>
-              <TableCell className={cell(2)}>
-                <AgentCell agent={run.agent} />
+              <TableCell className={cn(cell(2), showOwners && 'md:py-2')}>
+                <AgentCell agent={run.agent} owner={showOwners ? run.owner : undefined} />
               </TableCell>
               <TableCell className={cell(3)}>
                 {run.seat && (

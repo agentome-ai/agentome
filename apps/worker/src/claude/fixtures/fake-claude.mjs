@@ -19,6 +19,7 @@
 //   CLAUDE_FAKE_STDERR           text written to stderr
 //   CLAUDE_FAKE_EXIT             exit code (default 0)
 //   CLAUDE_FAKE_HANG             stay alive after the replay until a signal arrives
+//   CLAUDE_FAKE_HANG_WHILE       a file: while it exists, stay alive if the prompt has its words
 //   CLAUDE_FAKE_IGNORE_SIGTERM   ignore SIGTERM, so that the caller has to escalate to SIGKILL
 //   CLAUDE_FAKE_SPAWN_CHILD      start a grandchild in the same process group
 //   CLAUDE_FAKE_COMMIT           commit a file of this name in the working directory, as an agent
@@ -111,6 +112,11 @@ async function main() {
     if (line.trim() === '') continue;
     process.stdout.write(`${line}\n`);
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+
+  const busy = env.CLAUDE_FAKE_HANG_WHILE;
+  while (busy && existsSync(busy) && stdin.includes(readFileSync(busy, 'utf8'))) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
 
   if (env.CLAUDE_FAKE_STDERR !== undefined) process.stderr.write(`${env.CLAUDE_FAKE_STDERR}\n`);

@@ -91,6 +91,8 @@ export function seatContainers(options: {
   guard: Guard;
   serverUrl: string;
   egress: string | undefined;
+  /** The runs the seat has now: the guard deletes any other container it left. */
+  going?: () => string[];
   /** The seat's container, as Docker named it: its runs carry it. */
   owner?: string;
   /** How a name is found here: the tests' own. */
@@ -118,7 +120,12 @@ export function seatContainers(options: {
   };
   /** Where the run's containers go, and the names they find the app and the proxy by. */
   const where = async (signal?: AbortSignal) => {
-    const asked = await guard('POST', SEAT_RUN_PLACE_PATH, { owner }, signal);
+    const asked = await guard(
+      'POST',
+      SEAT_RUN_PLACE_PATH,
+      { owner, going: options.going?.() ?? [] },
+      signal,
+    );
     if (asked.status !== 200) {
       throw new Error(`The seat could not make the run's containers: ${String(message(asked))}`);
     }

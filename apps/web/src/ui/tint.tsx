@@ -75,15 +75,30 @@ export function PersonAvatar(props: { id: string; name: string; className?: stri
 /** A phone list row's lead: the agent's tile, two lines tall, before the row's words. */
 export const leadTile = 'size-9 rounded-[10px] text-xs';
 
-/** A list's agent cell: tile and name on a wide screen; "· name" after the status on a phone. */
-export function AgentCell({ agent }: { agent: { id: string; name: string } }) {
+/**
+ * A list's agent cell: tile and name on a wide screen; "· name" after the status on a phone.
+ * Among everyone's agents, whose it is under the name.
+ */
+export function AgentCell(props: {
+  agent: { id: string; name: string };
+  owner?: { name: string };
+}) {
+  const { agent, owner } = props;
   return (
     <span className="flex min-w-0 items-center gap-1.5 md:gap-2">
       <span aria-hidden="true" className="text-ink-3 md:hidden">
         ·
       </span>
       <AgentTile id={agent.id} name={agent.name} className="max-md:hidden" />
-      <span className="truncate">{agent.name}</span>
+      <span className="min-w-0 truncate">
+        {agent.name}
+        {owner && (
+          <span className="text-small text-ink-3 md:block md:truncate">
+            <span className="md:hidden">, </span>
+            {owner.name}
+          </span>
+        )}
+      </span>
     </span>
   );
 }

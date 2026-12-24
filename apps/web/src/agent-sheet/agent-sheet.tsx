@@ -53,6 +53,8 @@ export type AgentSheetProps = {
   /** An archived agent: Archive becomes Unarchive. */
   archived?: boolean;
   /** Actions that can't be taken yet, each with the reason shown under its row of buttons. */
+  /** Someone else's agent, read by an admin: only Transfer is offered. */
+  readOnly?: boolean;
   unavailable?: Partial<Record<SheetAction, string>>;
   onAction?: (action: SheetAction) => void;
   /** Placement, e.g. sticky with a max height: the panel then scrolls inside itself. */
@@ -190,11 +192,13 @@ export function AgentSheet(props: AgentSheetProps) {
           </Field>
         </dl>
 
-        <div className="mt-3.5 flex flex-wrap gap-2">
-          {action('run', 'Run', props.unsavedChanges ? undefined : 'primary')}
-          {action('duplicate', 'Duplicate')}
-          {action('export', 'Export')}
-        </div>
+        {!props.readOnly && (
+          <div className="mt-3.5 flex flex-wrap gap-2">
+            {action('run', 'Run', props.unsavedChanges ? undefined : 'primary')}
+            {action('duplicate', 'Duplicate')}
+            {action('export', 'Export')}
+          </div>
+        )}
         {reasonsFor(['run', 'duplicate', 'export'])}
 
         <p className="mt-5.5 mb-2 text-small font-medium text-ink-2">
@@ -306,9 +310,12 @@ export function AgentSheet(props: AgentSheetProps) {
           <Skills skills={skills} />
         </Part>
 
-        <Button className="mt-5.5 flex w-full" onClick={() => onAction?.('preview')}>
-          Preview workspace
-        </Button>
+        {/* The preview shows the agent's memory, which stays its owner's. */}
+        {!props.readOnly && (
+          <Button className="mt-5.5 flex w-full" onClick={() => onAction?.('preview')}>
+            Preview workspace
+          </Button>
+        )}
         <p className="mt-2 text-small text-ink-3">
           {inRun.length > 1
             ? `${inRun.slice(0, -1).join(', ')} and ${inRun.at(-1)} go`
@@ -317,9 +324,10 @@ export function AgentSheet(props: AgentSheetProps) {
         </p>
         <div className="-mx-2.5 mt-3 flex gap-1">
           {action('transfer', 'Transfer ownership', 'quiet')}
-          {props.archived
-            ? action('unarchive', 'Unarchive', 'quiet')
-            : action('archive', 'Archive', 'quiet')}
+          {!props.readOnly &&
+            (props.archived
+              ? action('unarchive', 'Unarchive', 'quiet')
+              : action('archive', 'Archive', 'quiet'))}
         </div>
         {reasonsFor(['transfer', 'archive', 'unarchive'])}
       </aside>

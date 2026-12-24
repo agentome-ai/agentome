@@ -110,12 +110,14 @@ describe('migrate', () => {
       await old.execute(sql`create table public.projects (id uuid primary key)`);
       await old.execute(sql`create table public.project_connections (id uuid primary key)`);
       await old.execute(sql`create table public.pairing_codes (id uuid primary key)`);
-      await old.execute(sql`create table public.runs (id uuid primary key)`);
+      await old.execute(
+        sql`create table public.runs (id uuid primary key, agent_id uuid, task_id uuid)`,
+      );
       await old.execute(sql`create table public.installation (id integer primary key)`);
       await old.execute(sql`create table public.tasks (id uuid primary key)`);
       await old.execute(sql`create table public.catalog_items (id uuid primary key)`);
       await old.execute(sql`create table public.agents (id uuid primary key)`);
-      await old.execute(sql`create table public.teams (id uuid primary key)`);
+      await old.execute(sql`create table public.teams (id uuid primary key, lead_agent_id uuid)`);
       await old.execute(
         sql`create table public.task_comments (id uuid primary key, created_at timestamptz)`,
       );

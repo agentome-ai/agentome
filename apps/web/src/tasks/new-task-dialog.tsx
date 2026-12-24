@@ -35,8 +35,6 @@ export function NewTaskDialog(props: {
   agentId?: string;
   project?: { id: string; intake: 'auto' | 'manual' };
   trigger?: ReactNode;
-  /** The title typed before the dialog opened, as on Team's composer. */
-  title?: string;
 }) {
   // While the task is on its way the dialog stays open: it then shows where the task went.
   const [pending, setPending] = useState(false);
@@ -62,7 +60,6 @@ export function NewTaskDialog(props: {
         <NewTaskForm
           agentId={props.agentId}
           project={props.project}
-          title={props.title}
           pending={pending}
           setPending={setPending}
           onCreated={() => props.onOpenChange(false)}
@@ -74,7 +71,6 @@ export function NewTaskDialog(props: {
 
 function NewTaskForm(props: {
   agentId?: string;
-  title?: string;
   project?: { id: string; intake: 'auto' | 'manual' };
   pending: boolean;
   setPending: (pending: boolean) => void;
@@ -98,7 +94,7 @@ function NewTaskForm(props: {
   // The projects of the agent the dialog opened for: the first one is chosen for the person.
   const [wantedOn, setWantedOn] = useState<string[]>();
   const [project, setProject] = useState<ProjectView>();
-  const [title, setTitle] = useState(props.title ?? '');
+  const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [repository, setRepository] = useState('');
   // A project whose lead takes its tasks runs them; one that waits for a person, waits.

@@ -10,6 +10,7 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   modelConnections,
   projectAgents,
@@ -33,6 +34,7 @@ import { reportsOf, teamOfLead } from './team.js';
 import { skillsOf } from '../library/skills.js';
 import { currentMemory } from '../memory/service.js';
 import { remoteToolName, serversOf } from '../library/mcp.js';
+import { enginesOf } from '../models/connections.js';
 import { TOOLS } from '../mcp/tools.js';
 import { ALLOWED_TOOLS } from '../runs/launch.js';
 import { agentMonth } from '../budgets/service.js';
@@ -79,6 +81,16 @@ export async function agentFor(db: Db, agentId: string, userId: string): Promise
   return agent;
 }
 
+/** Any agent, for an admin to read: whether the person may also change it comes with it. */
+export async function agentForAdmin(db: Db, agentId: string, userId: string) {
+  const [row] = await db
+    .select({ agent: agents, canEdit: sql<boolean>`${grantedTo(userId)}` })
+    .from(agents)
+    .where(eq(agents.id, agentId));
+  if (!row) throw new AppError('not_found', 'Agent not found');
+  return row;
+}
+
 const runFields = {
   id: runs.id,
   taskId: runs.taskId,
@@ -118,7 +130,8 @@ export async function listAgents(
   const last = db
     .select(runFields)
     .from(runs)
-    .where(eq(runs.agentId, agents.id))
+    // Tasks only, here and in the week: answers in team chats are counted in the chat.
+    .where(and(eq(runs.agentId, agents.id), isNotNull(runs.taskId)))
     .orderBy(desc(runs.createdAt))
     .limit(1)
     .as('last_run');
@@ -139,10 +152,10 @@ export async function listAgents(
         string | null
       >`(select ${projects.name} from ${tasks} join ${projects} on ${projects.id} = ${tasks.projectId} where ${tasks.id} = ${last.taskId})`,
       // The dashboard's week: the runs queued in the last seven days and what they cost.
-      weekRuns: sql<number>`(select count(*)::int from ${runs} where ${runs.agentId} = ${agents.id} and ${runs.createdAt} > now() - interval '7 days')`,
+      weekRuns: sql<number>`(select count(*)::int from ${runs} where ${runs.agentId} = ${agents.id} and ${runs.taskId} is not null and ${runs.createdAt} > now() - interval '7 days')`,
       weekUsd: sql<
         string | null
-      >`(select sum(${costEvents.usd})::text from ${costEvents} where ${costEvents.agentId} = ${agents.id} and ${costEvents.createdAt} > now() - interval '7 days')`,
+      >`(select sum(${costEvents.usd})::text from ${costEvents} join ${runs} on ${runs.id} = ${costEvents.runId} where ${costEvents.agentId} = ${agents.id} and ${runs.taskId} is not null and ${costEvents.createdAt} > now() - interval '7 days')`,
       // The agent's card: of the week's runs, how many ended and how many of those were
       // done, the median run, and the runs of each of the seven days, oldest first.
       weekStats: sql<{
@@ -159,6 +172,7 @@ export async function listAgents(
             select array_agg((
               select count(*) from ${runs} as day_run
               where day_run.agent_id = ${agents.id}
+                and day_run.task_id is not null
                 and day_run.created_at > now() - (day + 1) * interval '1 day'
                 and day_run.created_at <= now() - day * interval '1 day'
             ) order by day desc)
@@ -166,7 +180,7 @@ export async function listAgents(
           )
         )
         from ${runs}
-        where ${runs.agentId} = ${agents.id} and ${runs.createdAt} > now() - interval '7 days'
+        where ${runs.agentId} = ${agents.id} and ${runs.taskId} is not null and ${runs.createdAt} > now() - interval '7 days'
       )`,
     })
     .from(agents)
@@ -244,7 +258,7 @@ export async function agentView(db: Db, agent: AgentRow, runDefaults: LimitDefau
       db
         .select(runFields)
         .from(runs)
-        .where(eq(runs.agentId, agent.id))
+        .where(and(eq(runs.agentId, agent.id), isNotNull(runs.taskId)))
         .orderBy(desc(runs.createdAt))
         .limit(1),
       // Runs go to the owner's computer: the one seen most recently. A seat runs one
@@ -259,7 +273,11 @@ export async function agentView(db: Db, agent: AgentRow, runDefaults: LimitDefau
         .from(seats)
         .leftJoin(
           runs,
-          and(eq(runs.seatId, seats.id), inArray(runs.status, [...LIVE_RUN_STATUSES])),
+          and(
+            eq(runs.seatId, seats.id),
+            inArray(runs.status, [...LIVE_RUN_STATUSES]),
+            isNotNull(runs.taskId),
+          ),
         )
         .where(and(eq(seats.ownerUserId, agent.ownerUserId), eq(seats.status, 'active')))
         .orderBy(sql`${seats.lastSeenAt} desc nulls last`, desc(seats.createdAt))
@@ -485,8 +503,9 @@ export function teamPolicy(agent: AgentRow, team: { mode: 'auto' | 'manual' } | 
 }
 
 /**
- * A server agent's model is a Claude model its connection listed: Claude Code runs
- * nothing else. Checked when the agent is saved, so a run never starts on a model it cannot use.
+ * A server agent's model is one its connection listed, for an engine that can run it there
+ * (enginesOf, the rule the editor offers models by). Checked when the agent is saved, so a run
+ * never starts on a model it cannot use.
  */
 export async function checkServerModel(
   db: Db,
@@ -506,21 +525,15 @@ export async function checkServerModel(
     .where(eq(modelConnections.id, agent.modelConnectionId));
   if (!connection) throw new AppError('not_found', 'No such model connection');
   const model = agent.modelPref ?? '';
-  const claude = /claude/i.test(model);
-  if (agent.engine === 'claude-code' && (!claude || !connection.models.includes(model))) {
-    throw new AppError(
-      'bad_request',
-      `Pick a Claude model of ${connection.name}: Claude Code runs Claude models only`,
-    );
+  if (!connection.models.includes(model)) {
+    throw new AppError('bad_request', `Pick a model of ${connection.name}`);
   }
-  // Codex speaks OpenAI's format: an OpenAI connection or a gateway, and not a Claude model.
-  if (
-    agent.engine === 'codex' &&
-    (connection.kind === 'anthropic' || claude || !connection.models.includes(model))
-  ) {
+  if (!enginesOf(connection.kind, model).includes(agent.engine)) {
     throw new AppError(
       'bad_request',
-      `Pick a model of ${connection.name} that is not Claude's: Codex runs the others`,
+      agent.engine === 'claude-code'
+        ? `Claude Code does not run ${model} of ${connection.name}: pick a Claude model, or a gateway connection`
+        : `Codex does not run ${model} of ${connection.name}: pick an OpenAI model, or a gateway connection`,
     );
   }
 }

@@ -86,37 +86,8 @@ export const admin = {
     'Добавьте ключ лицензии ниже или вернитесь в рамки Free: архивируйте агентов, удалите команды, перенесите агентов на компьютеры их владельцев, уберите месячные бюджеты. Agentome сразу заработает снова.',
   ],
   'admin.license.about': [
-    'Without a key Agentome is Free, with no end: up to {count} active agents and one team, on people’s computers, without monthly budgets. A key adds Keycloak sign-in, agents on the server, monthly budgets and analytics. A bought key works 14 more days after its end, a trial key none; then an installation over Free turns read-only. To buy a key, send the installation ID to hello@agentome.ai.',
-    'Без ключа Agentome работает на Free бессрочно: до {count} активных агентов и одна команда, на компьютерах людей, без месячных бюджетов. Ключ добавляет вход через Keycloak, агентов на сервере, месячные бюджеты и аналитику. Купленный ключ после окончания работает ещё 14 дней, пробный — нет; затем установка сверх Free становится доступной только для чтения. Чтобы купить ключ, отправьте ID установки на hello@agentome.ai.',
-  ],
-  'admin.license.trial': ['Trial: everything in Enterprise', 'Пробный период: всё из Enterprise'],
-  'admin.license.trialEnded': ['Free: the trial has ended', 'Free: пробный период закончился'],
-  'admin.license.trialFor': ['Trial for {company}', 'Пробный период для {company}'],
-  'admin.license.trialEnds': ['Trial ends', 'Пробный период до'],
-  'admin.trial.title': ['Try Enterprise for 30 days', 'Попробуйте Enterprise 30 дней'],
-  'admin.trial.text': [
-    'A free trial key comes by email, made out to this installation. One trial per company.',
-    'Бесплатный пробный ключ придёт на почту, выписанный на эту установку. Один пробный период на компанию.',
-  ],
-  'admin.trial.news': ['Email me news about Agentome', 'Присылать новости об Agentome'],
-  'admin.trial.newsHint': [
-    'A few times a year. Unsubscribe from any email.',
-    'Несколько раз в год. Отписаться можно из любого письма.',
-  ],
-  'admin.trial.send': ['Email me a trial key', 'Прислать пробный ключ'],
-  'admin.trial.sending': ['Sending…', 'Отправляем…'],
-  'admin.trial.sent': [
-    'The key is on its way to {email}. Select {activate} in the email, or paste the key below.',
-    'Ключ отправлен на {email}. Нажмите {activate} в письме или вставьте ключ ниже.',
-  ],
-  'admin.trial.activate': ['Activate the trial', 'Activate the trial'],
-  'admin.trial.unreachable': [
-    "agentome.ai can't be reached from this browser. Ask for a key from a computer with internet access, or write to hello@agentome.ai with the installation ID.",
-    'Из этого браузера agentome.ai недоступен. Запросите ключ с компьютера с доступом в интернет или напишите на hello@agentome.ai, указав ID установки.',
-  ],
-  'admin.trial.failed': [
-    'The trial key could not be sent. Try again in a minute.',
-    'Не удалось отправить пробный ключ. Попробуйте через минуту.',
+    'Without a key Agentome is Free, with no end: up to {count} active agents and one team, on people’s computers, without monthly budgets. A key adds Keycloak sign-in, agents on the server, monthly budgets and analytics. After its end it works 14 more days; then an installation over Free turns read-only. To get a key, send the installation ID to hello@agentome.ai.',
+    'Без ключа Agentome работает на Free бессрочно: до {count} активных агентов и одна команда, на компьютерах людей, без месячных бюджетов. Ключ добавляет вход через Keycloak, агентов на сервере, месячные бюджеты и аналитику. После окончания ключ работает ещё 14 дней; затем установка сверх Free становится доступной только для чтения. Чтобы получить ключ, отправьте ID установки на hello@agentome.ai.',
   ],
   'admin.license.newKey': ['New license key', 'Новый ключ лицензии'],
   'admin.license.key': ['License key', 'Ключ лицензии'],
@@ -598,10 +569,8 @@ export const admin = {
     'Your agents run in your place on the server.',
     'Ваши агенты работают в вашем месте на сервере.',
   ],
-  'admin.seats.revoked': ['Revoked', 'Отозван'],
   'admin.seats.waitingAdmin': ['Waiting for an admin', 'Ждёт администратора'],
   'admin.seats.outdated': ['Worker out of date', 'Воркер устарел'],
-  'admin.seats.removeFromList': ['Remove from the list', 'Убрать из списка'],
   'admin.seats.update': ['Update the worker', 'Обновить воркер'],
   'admin.seats.stopNoSandbox': ['Stop runs without a sandbox', 'Запретить запуски без песочницы'],
   'admin.seats.allowNoSandbox': ['Allow runs without a sandbox', 'Разрешить запуски без песочницы'],
@@ -611,8 +580,8 @@ export const admin = {
     'Выполните эту команду в терминале на компьютере, который хотите подключить. Нужны Node.js 20 или новее и Claude Code или Codex, в которые вы вошли со своей подпиской.',
   ],
   'admin.seats.connectServerText': [
-    'Run this command on the machine that runs Agentome. The server seat runs agents set to the server, on a model connection.',
-    'Выполните эту команду на машине, где работает Agentome. Серверное место запускает агентов, настроенных на сервер, через подключение моделей.',
+    'Run these commands on the machine that runs Agentome, in the folder with compose.yaml. The server seat runs agents set to the server, on a model connection.',
+    'Выполните эти команды на машине, где работает Agentome, в папке с compose.yaml. Серверное место запускает агентов, настроенных на сервер, через подключение моделей.',
   ],
   'admin.seats.creatingCode': ['Creating a code…', 'Создаём код…'],
   'admin.seats.codeFailed': ["Couldn't create a code", 'Не удалось создать код'],
@@ -630,6 +599,10 @@ export const admin = {
   'admin.seats.orServer': [
     'Or connect the server seat with it, on the machine that runs Agentome:',
     'Или подключите им серверное место на машине, где работает Agentome:',
+  ],
+  'admin.seats.thenStart': [
+    'Then start it. Without the first command it has no connection and takes no runs:',
+    'Затем запустите его. Без первой команды у него нет подключения и оно не берёт запуски:',
   ],
   'admin.seats.nameMissing': ['Enter a name for this computer.', 'Введите название компьютера.'],
   'admin.seats.idleRange': [
@@ -678,12 +651,6 @@ export const admin = {
   ],
   'admin.seats.stopRuns': ['Stop runs', 'Запретить запуски'],
   'admin.seats.allowRuns': ['Allow runs', 'Разрешить запуски'],
-  'admin.seats.removeQ': ['Remove {name} from the list?', 'Убрать {name} из списка?'],
-  'admin.seats.removeText': [
-    'It was revoked already and cannot come back. Its past runs keep its name.',
-    'Оно уже отозвано и не может вернуться. Прошлые запуски сохранят его название.',
-  ],
-  'admin.seats.remove': ['Remove', 'Убрать'],
   'admin.seats.revokeQ': ['Revoke {name}?', 'Отозвать {name}?'],
   'admin.seats.revokeRun': [
     'The computer stops taking runs at once, and its run of {agent} is cancelled. To use it again, connect it with a new code.',

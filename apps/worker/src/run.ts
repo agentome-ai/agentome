@@ -84,6 +84,10 @@ export interface RunDeps {
   spawn?: typeof spawn;
   /** Set for the run by `executeRun`: its CLI container's way out and where its sandbox is. */
   split?: Split;
+  /** An answer in a team's chat, which may go beside a task. */
+  chat?: boolean;
+  /** Whether another run goes beside this one now, with the same sign-in folders. */
+  beside?: () => boolean;
   /** A Codex run in a place: its executor's address, on its CLI container's loopback. */
   execServer?: string;
   /** With `execServer`: the environment a command gets in the run's sandbox. */
@@ -113,6 +117,8 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
   const { client, log } = deps;
   const { id } = launch.run;
   // A run in containers of its own: in a person's place, or on a server seat with its guard.
+  // On a computer an answer in a chat has its folder apart from the task's (workspace.ts).
+  const ownRoot = deps.chat === true && deps.server !== true && deps.place !== true;
   const placeRun = deps.place === true && deps.signInHome !== undefined;
   const seatRun = deps.server === true && deps.containers !== undefined;
   const inContainer = placeRun || seatRun;
@@ -310,6 +316,7 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
         timeout: left(),
         server: deps.server === true,
         place: deps.place === true,
+        chat: ownRoot,
       };
       const local = deps.server === true || deps.place === true;
       const skillFiles = await skillFilesFor(deps.home, launch, (skillId) =>
@@ -350,7 +357,11 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
         // The run's own containers: the CLI and what it starts run there, with this run's folders
         // (and in a place the sign-in), and go with them at the end.
         if (placeRun && deps.signInHome) {
-          readySignIn(deps.signInHome, (text) => log('info', `run ${id}: ${text}`));
+          readySignIn(
+            deps.signInHome,
+            (text) => log('info', `run ${id}: ${text}`),
+            deps.beside?.(),
+          );
         }
         const folder = relative(deps.home, workspace.repo).split(sep).join('/');
         // What the sandbox mounts of the run's folder, made for a run without a git proxy, or with a
@@ -493,7 +504,11 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
     // place's check of the sign-in, the person's CLI in its terminal, the next run.
     if (deps.signInHome) {
       try {
-        readySignIn(deps.signInHome, (text) => log('info', `run ${id}: after it, ${text}`));
+        readySignIn(
+          deps.signInHome,
+          (text) => log('info', `run ${id}: after it, ${text}`),
+          deps.beside?.(),
+        );
       } catch (error) {
         log('warn', `run ${id}: the sign-in folders could not be cleared (${describe(error)})`);
       }
@@ -531,7 +546,7 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
     clearInterval(heartbeat);
     if (!deps.keepWorkspace) {
       try {
-        removeRun(deps.home, id, deps.env ?? process.env);
+        removeRun(deps.home, id, deps.env ?? process.env, ownRoot);
       } catch (error) {
         log('error', `run ${id}: its folder could not be removed (${describe(error)})`);
       }

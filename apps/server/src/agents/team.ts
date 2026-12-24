@@ -285,19 +285,34 @@ People follow this task's thread, and your members write there to each other and
 `;
 
 /**
- * What the lead does in a run for its team's chat (beta): it reads every message, so it answers
- * small talk itself and starts a task only for work, which then runs as any task does.
+ * What the lead does in a run for its team's chat (beta): it answers what is written to no one
+ * else, and starts a task only for work, which then runs as any task does.
  */
 export function chatLeadSection(teamName: string): string {
   return `
 ## The team chat
 
-You lead ${teamName.replace(/\s+/g, ' ').trim()}, and people write to the team in its chat. You read every message; this run is for the new ones below. Nobody in the chat reads your reply at the end of the run, only what you post with Agentome's tools:
+You lead ${teamName.replace(/\s+/g, ' ').trim()}, and people write to the team in its chat. This run is for the ones below marked new: they are to you, or to nobody by name. You may be working on a task at the same time, in another run: do not wait for it. Nobody in the chat reads your reply at the end of the run, only what you post with Agentome's tools:
 
 - Small talk and questions: answer in a few lines with chat_reply, in the person's language. No task.
 - Real work: start it with chat_create_task. Its title is short and says what the work is, in the person's language, as a task list shows it; never their whole message. Its body is their request as they wrote it, with what the team needs from the chat. Then say in one line with chat_reply who is on it. The task runs on its own: do not do the work in this run.
-- A message to one of your members (marked "to" a member): give it to that member with the Agent tool, and post its answer with chat_reply, \`as\` set to its key, so that the chat shows it as theirs. Write as a member only what that member said.
-- Read new messages with chat_read before you end, and answer those too.
+- A message marked "to" a member: that member reads and answers it itself. Leave it to them.
+- A question you need a member for: ask it with the Agent tool, and post its answer with chat_reply, \`as\` set to its key, so that the chat shows it as theirs. Write as a member only what that member said.
+- Read new messages with chat_read before you end, and answer those marked forYou too.
+`;
+}
+
+/** What a member does in a run for the messages written to it by name in its team's chat (beta). */
+export function chatMemberSection(teamName: string): string {
+  return `
+## The team chat
+
+You are in ${teamName.replace(/\s+/g, ' ').trim()}, and people write to the team in its chat. This run is for the messages to you below marked new. You may be working on a task at the same time, in another run: do not wait for it. Nobody in the chat reads your reply at the end of the run, only what you post with Agentome's tools:
+
+- Small talk and questions: answer in a few lines with chat_reply, in the person's language. No task.
+- Real work: start it for yourself with chat_create_task. Its title is short and says what the work is, in the person's language, as a task list shows it; never their whole message. Its body is their request as they wrote it, with what you need from the chat. Then say in one line with chat_reply that you are on it. The task runs on its own: do not do the work in this run.
+- Messages to the others, or to nobody by name, are theirs or the lead's to answer.
+- Read new messages with chat_read before you end, and answer those marked forYou too.
 `;
 }
 
@@ -340,6 +355,15 @@ function reportsSection(reports: { name: string; roleTitle: string }[]): string 
   return `\n## Teams under you\n\nThese agents lead teams of their own. Hand them work with Agentome's assign_task tool, naming the agent, never with the Agent tool: each gets its own task and run with its team, and you do not wait for it. Write each assignment so it stands alone: the goal, what to hand back and the limits. Once you have assigned, say in your reply what went to whom and end your turn. When every task you assigned has ended, Agentome runs you again on this task with their reports.\n\n${lines.join('\n')}\n`;
 }
 
+/** Members the owner put in no step: the steps never open for them, so the owner approves each. */
+function outsideOrder(team: NonNullable<LaunchPackage['team']>): string {
+  const outside = team.members
+    .map((member) => member.key)
+    .filter((key) => !team.steps.some((step) => step.members.includes(key)));
+  if (outside.length === 0) return '';
+  return `\n\nOutside these steps: ${outside.join(', ')}. You may give them work at any point; each assignment waits for your owner's approval.`;
+}
+
 function teamSection(team: NonNullable<LaunchPackage['team']>): string {
   const members = team.members.map(
     (member) => `- **${member.key}**: ${member.name}, ${member.description}`,
@@ -352,6 +376,6 @@ function teamSection(team: NonNullable<LaunchPackage['team']>): string {
             (step, index) =>
               `${index + 1}. ${step.members.join(', ')}${step.note ? `. Done when: ${step.note}` : ''}`,
           )
-          .join('\n')}`;
+          .join('\n')}${outsideOrder(team)}`;
   return `\n## Your team\n\nYou lead these agents on this task. Give one work with the Agent tool, \`subagent_type\` set to its key. They do not see this conversation: each assignment names the goal, what to hand back (files, commits on this branch) and the limits. An assignment returns the agent's report; give several in one message and they work at the same time, so split the work by files when they share the branch. When Agentome refuses an assignment, do not retry it: read why and do what it says.\n\n${members.join('\n')}\n\n${order}\n`;
 }

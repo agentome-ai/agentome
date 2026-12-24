@@ -50,12 +50,14 @@ its own list only:
 
 - **The CLI** reaches the model vendors and Agentome.
 - **Commands** reach Agentome and the hosts the task's project allows, which an admin lists:
-  the company's GitLab, Jira, a package mirror. Not the model vendors.
+  the company's GitLab, Jira, a package mirror. Not the model vendors. An admin can also set the
+  project's **Network mode** to **Open**, which lets its commands reach any public host on any port,
+  over HTTPS or plain HTTP; the default is **Closed**.
 - **A project's services**, such as its database, are reached by name from the sandbox and reach
   nothing outside.
 
-The proxy takes only HTTPS through `CONNECT`, to the name that was asked for, on port 443 unless
-the list names another. It checks the address a name resolves to, never connects to the
+Unless the project's network is open, the proxy lets a host through on port 443 only, or on the port
+the list names. A `CONNECT` tunnel must be HTTPS to the name that was asked for. It checks the address a name resolves to, never connects to the
 server's own machine, to link-local addresses or to a cloud's metadata service, and reaches
 the company's private networks only for a host an admin listed by its full name. It reads the server name of each connection and
 nothing inside it. Every connection it lets through is in the run's log as it ends, with the
@@ -104,7 +106,8 @@ A change request is opened by a tool, under the agent's policies, and merged by 
 - People sign in with a password or, on Enterprise, through Keycloak, where groups of the realm can
   say who may come in and who is an admin. An admin who signs in with a password also gives a code
   from an authenticator app; through Keycloak, the realm's own second factor applies.
-- An agent belongs to a person, and others reach it only through grants. A project's runs reach
+- An agent belongs to a person, and other members reach it only through grants. An admin can read
+  everyone's agents, tasks and runs, but not change them or read an agent's memory. A project's runs reach
   only that project's connections and hosts.
 - An admin may disable a person, which puts their place to sleep, and delete a place with its
   sign-in.

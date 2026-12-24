@@ -1,5 +1,5 @@
 import { backoff, seatClient, sleep, Unauthorized } from './client.js';
-import type { LaunchPackage } from './client.js';
+import type { Lane, LaunchPackage } from './client.js';
 import { alive, describe, readState, writeState } from './config.js';
 import type { Connection, Log, Settings, WorkerState } from './config.js';
 import { claudeSignIn, probe } from './claude/launcher.js';
@@ -12,8 +12,9 @@ import { shippingLog } from './shipping.js';
 import { removeRuns } from './workspace.js';
 import { guardAt, seatContainers } from './seat-runs.js';
 
-// The seat: ask the server for a run, execute it, ask again — one run at a time, and only while
-// somebody is at the computer. An outage is waited out; a refused seat token ends the
+// The seat: ask the server for a run, execute it, ask again, one task at a time, and only while
+// somebody is at the computer. Beside the task it answers in team chats, one answer at a time, so
+// that nobody waits for an agent's work to end to hear from it. An outage is waited out; a refused seat token ends the
 // loop, because no amount of waiting brings a revoked seat back.
 
 /** The engines as people call them, and what signs each in. */
@@ -120,9 +121,21 @@ async function work(
   // The plan each signed-in engine names, `claude-code:max`, for the person's page.
   let plans: string[] = [];
   let askedAt = 0;
-  const askSignIn = async () => {
-    if (settings.server || Date.now() - askedAt < (options.signInEveryMs ?? 60_000)) return;
-    askedAt = Date.now();
+  // The runs of both lanes now.
+  const going = new Set<string>();
+  // Both lanes wait for one question's answer, rather than claim before it is in.
+  let asking = Promise.resolve();
+  const askSignIn = () => {
+    // In a place the CLIs that are asked read the folders a run writes to, beside the seat's
+    // token: never while one goes. The last answer stands until it ends.
+    if (settings.signInHome && going.size > 0) return asking.catch(() => undefined);
+    if (!settings.server && Date.now() - askedAt >= (options.signInEveryMs ?? 60_000)) {
+      askedAt = Date.now();
+      asking = askEngines();
+    }
+    return asking;
+  };
+  const askEngines = async () => {
     const cli = { env: options.run?.env };
     const out: string[] = [];
     const named: string[] = [];
@@ -157,109 +170,133 @@ async function work(
   let idleMinutes = settings.idleMinutes;
   let waitingForOwner = false;
   let waitingForServices = false;
-  let failures = 0;
-  while (!signal.aborted) {
-    // An idle time that cannot be read counts as somebody being there (presence.ts).
-    const idleFor = await idle().catch(() => 0);
-    if (idleFor > idleMinutes * 60_000) {
-      if (state.awaySince === undefined) {
-        log('info', `nobody at the computer for ${idleMinutes} min; taking no runs`);
-        save({ awaySince: new Date().toISOString() });
+  // A server seat without its guard has no containers to keep two runs apart: one at a time.
+  const lanes: (Lane | undefined)[] =
+    settings.server && !settings.seatGuard ? [undefined] : ['tasks', 'chat'];
+  // When one lane ends, the other claims nothing more, and the run it has goes on to its end.
+  const ending = new AbortController();
+  const claiming = AbortSignal.any([signal, ending.signal]);
+  const take = async (lane: Lane | undefined): Promise<'stopped' | 'disconnected'> => {
+    let failures = 0;
+    while (!claiming.aborted) {
+      // An idle time that cannot be read counts as somebody being there (presence.ts).
+      const idleFor = await idle().catch(() => 0);
+      if (idleFor > idleMinutes * 60_000) {
+        if (state.awaySince === undefined) {
+          log('info', `nobody at the computer for ${idleMinutes} min; taking no runs`);
+          save({ awaySince: new Date().toISOString() });
+        }
+        await sleep(options.awayPauseMs ?? 60_000, claiming);
+        continue;
       }
-      await sleep(options.awayPauseMs ?? 60_000, signal);
-      continue;
-    }
-    if (state.awaySince !== undefined) {
-      log('info', 'somebody is at the computer again; taking runs');
-      save({ awaySince: undefined });
-    }
+      if (state.awaySince !== undefined) {
+        log('info', 'somebody is at the computer again; taking runs');
+        save({ awaySince: undefined });
+      }
 
-    let launch: LaunchPackage | undefined;
-    try {
-      await askSignIn();
-      const answer = await client.claim(signal, engines, options.build, signedOut, plans);
-      launch = answer.launch;
-      if ((answer.waitsForOwner === true) !== waitingForOwner) {
-        waitingForOwner = answer.waitsForOwner === true;
-        if (waitingForOwner) log('info', WAITS_FOR_OWNER);
-        else log('info', 'its owner is at work again; taking runs');
+      let launch: LaunchPackage | undefined;
+      try {
+        await askSignIn();
+        const answer = await client.claim(claiming, engines, options.build, signedOut, plans, lane);
+        launch = answer.launch;
+        if ((answer.waitsForOwner === true) !== waitingForOwner) {
+          waitingForOwner = answer.waitsForOwner === true;
+          if (waitingForOwner) log('info', WAITS_FOR_OWNER);
+          else log('info', 'its owner is at work again; taking runs');
+        }
+        // No answer in a chat waits for services: that lane knows nothing of them.
+        if (lane !== 'chat' && (answer.waitsForServices === true) !== waitingForServices) {
+          waitingForServices = answer.waitsForServices === true;
+          if (waitingForServices) log('info', "the next run's services are starting beside it");
+        }
+        if ((answer.waitsForSandbox === true) !== (state.waitsForSandbox === true)) {
+          if (answer.waitsForSandbox) log('warn', WAITS_FOR_SANDBOX);
+          save({ waitsForSandbox: answer.waitsForSandbox });
+        }
+        if (answer.idleMinutes !== undefined && answer.idleMinutes !== idleMinutes) {
+          log('info', `idle time is now ${answer.idleMinutes} min, as set on the platform`);
+          idleMinutes = answer.idleMinutes;
+        }
+        failures = 0;
+        save({ lastClaimAt: new Date().toISOString() });
+      } catch (error) {
+        if (claiming.aborted) break;
+        if (error instanceof Unauthorized) {
+          return 'disconnected';
+        }
+        log('warn', `the claim failed (${describe(error)}); trying again`);
+        await sleep(delay(failures++), claiming);
+        continue;
       }
-      if ((answer.waitsForServices === true) !== waitingForServices) {
-        waitingForServices = answer.waitsForServices === true;
-        if (waitingForServices) log('info', "the next run's services are starting beside it");
-      }
-      if ((answer.waitsForSandbox === true) !== (state.waitsForSandbox === true)) {
-        if (answer.waitsForSandbox) log('warn', WAITS_FOR_SANDBOX);
-        save({ waitsForSandbox: answer.waitsForSandbox });
-      }
-      if (answer.idleMinutes !== undefined && answer.idleMinutes !== idleMinutes) {
-        log('info', `idle time is now ${answer.idleMinutes} min, as set on the platform`);
-        idleMinutes = answer.idleMinutes;
-      }
-      failures = 0;
-      save({ lastClaimAt: new Date().toISOString() });
-    } catch (error) {
-      if (signal.aborted) break;
-      if (error instanceof Unauthorized) {
-        log('error', DISCONNECTED);
-        save({ pid: undefined });
-        return 'disconnected';
-      }
-      log('warn', `the claim failed (${describe(error)}); trying again`);
-      await sleep(delay(failures++), signal);
-      continue;
-    }
-    if (launch === undefined) continue;
+      if (launch === undefined) continue;
 
-    const { run, agent, task } = launch;
-    log('info', `run ${run.id} claimed: ${agent.name}${task ? `, "${task.title}"` : ''}`);
-    const startedAt = new Date().toISOString();
-    save({ activeRun: { id: run.id, agent: agent.name, task: task?.title, startedAt } });
-    const containers =
-      settings.server && settings.seatGuard
-        ? seatContainers({
-            guard: guardAt(settings.seatGuard),
-            serverUrl: client.serverUrl,
-            egress: (options.run?.env ?? process.env).AGENTOME_PLACE_EGRESS,
-          })
-        : undefined;
-    const deps = {
-      client,
-      log,
-      signal,
-      home,
-      keepWorkspace,
-      server: settings.server,
-      place: settings.place,
-      // In a person's place each run's CLI runs in a container of its own, with the
-      // sign-in folders of the place's home.
-      ...(settings.place && settings.signInHome && { signInHome: settings.signInHome }),
-      // On a server seat with its guard, each run's CLI and commands in containers of their own.
-      ...(containers && { containers }),
-      // Each agent's folders in a volume of its own: in a place through the server, which has
-      // the launcher make the folder's container; on a server seat through its guard.
-      ...(settings.agentVolumes && {
-        volumes: {
-          diskBytes: settings.agentVolumes.diskBytes,
-          ...(containers?.startFolder && containers.endFolder
-            ? { startFolder: containers.startFolder, endFolder: containers.endFolder }
-            : {
-                startFolder: (runId: string, _agentId: string, stop?: AbortSignal) =>
-                  client.startFolder(runId, stop),
-                endFolder: (runId: string) => client.endFolder(runId),
-              }),
-        },
-      }),
-      ...options.run,
-    };
-    const status = await executeRun(launch, deps);
-    save({ activeRun: undefined });
-    log('info', `run ${run.id} finished: ${status}`);
-    // A sign-in that ended during the run: asked before the next run is taken.
-    if (status === 'failed') askedAt = 0;
-    // A server seat runs one run per container: its compose service starts it again clean, so
-    // nothing of this run, which may be another person's, is left for the next.
-    if (settings.server) break;
+      const { run, agent, task } = launch;
+      log('info', `run ${run.id} claimed: ${agent.name}${task ? `, "${task.title}"` : ''}`);
+      going.add(run.id);
+      // The other lane may be asking about the sign-in: the run starts once that is over.
+      if (settings.signInHome) await asking.catch(() => undefined);
+      const startedAt = new Date().toISOString();
+      // The task it works on, for the person at the computer: a chat shows its own answers.
+      if (lane !== 'chat') {
+        save({ activeRun: { id: run.id, agent: agent.name, task: task?.title, startedAt } });
+      }
+      const containers =
+        settings.server && settings.seatGuard
+          ? seatContainers({
+              guard: guardAt(settings.seatGuard),
+              serverUrl: client.serverUrl,
+              egress: (options.run?.env ?? process.env).AGENTOME_PLACE_EGRESS,
+              going: () => [...going],
+            })
+          : undefined;
+      const deps = {
+        client,
+        log,
+        signal,
+        home,
+        keepWorkspace,
+        server: settings.server,
+        place: settings.place,
+        // In a person's place each run's CLI runs in a container of its own, with the
+        // sign-in folders of the place's home.
+        ...(settings.place && settings.signInHome && { signInHome: settings.signInHome }),
+        chat: lane === 'chat',
+        beside: () => going.size > 1,
+        // On a server seat with its guard, each run's CLI and commands in containers of their own.
+        ...(containers && { containers }),
+        // Each agent's folders in a volume of its own: in a place through the server, which has
+        // the launcher make the folder's container; on a server seat through its guard.
+        ...(settings.agentVolumes && {
+          volumes: {
+            diskBytes: settings.agentVolumes.diskBytes,
+            ...(containers?.startFolder && containers.endFolder
+              ? { startFolder: containers.startFolder, endFolder: containers.endFolder }
+              : {
+                  startFolder: (runId: string, _agentId: string, stop?: AbortSignal) =>
+                    client.startFolder(runId, stop),
+                  endFolder: (runId: string) => client.endFolder(runId),
+                }),
+          },
+        }),
+        ...options.run,
+      };
+      const status = await executeRun(launch, deps).finally(() => going.delete(run.id));
+      if (lane !== 'chat') save({ activeRun: undefined });
+      log('info', `run ${run.id} finished: ${status}`);
+      // A sign-in that ended during the run: asked before the next run is taken.
+      if (status === 'failed') askedAt = 0;
+      // A server seat works on one task per container: its compose service starts it again clean, so
+      // nothing of this run, which may be another person's, is left for the next. An answer in a
+      // chat ran in containers of its own, and does not wait for a new seat each time.
+      if (settings.server && lane !== 'chat') break;
+    }
+    return 'stopped';
+  };
+  const ended = await Promise.all(lanes.map((lane) => take(lane).finally(() => ending.abort())));
+  if (ended.includes('disconnected')) {
+    log('error', DISCONNECTED);
+    save({ pid: undefined });
+    return 'disconnected';
   }
   save({ pid: undefined });
   log('info', 'worker stopped');

@@ -33,6 +33,7 @@ const run: RunDetail = {
   id: 'r1',
   status: 'running',
   agent: { id: 'a1', name: 'Backend developer' },
+  owner: { id: 'u1', name: 'Ann Admin' },
   task: { id: 't1', title: 'Add a README', projectId: null },
   seat: { id: 's1', name: 'maria-mbp', owner: { id: 'u2', name: 'Maria Garcia' } },
   startedBy: { kind: 'user', user: { id: 'u1', name: 'Ann Admin' } },
@@ -360,7 +361,7 @@ describe('the run page', () => {
 
   it('leaves out a report that repeats the final answer, and lists commits kept nowhere', async () => {
     renderRun({
-      'GET /api/runs/r1': { ...changelogRun.run, id: 'r1' } as RunDetail,
+      'GET /api/runs/r1': { ...changelogRun.run, owner: run.owner, id: 'r1' } as RunDetail,
     });
     const artifacts = await screen.findByRole('region', { name: 'Artifacts' });
     const source = latest();
@@ -415,6 +416,7 @@ describe('the run page', () => {
     renderRun({
       'GET /api/runs/r1': {
         ...changelogRun.run,
+        owner: run.owner,
         id: 'r1',
         artifacts: [pushed, report],
       } as RunDetail,
@@ -426,7 +428,9 @@ describe('the run page', () => {
   });
 
   it('shows the report itself when the transcript cannot load, and keeps it on a retry', async () => {
-    renderRun({ 'GET /api/runs/r1': { ...instructionsRun.run, id: 'r1' } as RunDetail });
+    renderRun({
+      'GET /api/runs/r1': { ...instructionsRun.run, owner: run.owner, id: 'r1' } as RunDetail,
+    });
     const artifacts = await screen.findByRole('region', { name: 'Artifacts' });
     latest().emit('error');
     await act(() => vi.advanceTimersByTimeAsync(1000));

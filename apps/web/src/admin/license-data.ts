@@ -10,8 +10,6 @@ export type License = {
   /** free: no key, within Free; valid, grace: a key; read_only: over Free without one. */
   status: 'free' | 'valid' | 'grace' | 'read_only';
   enterprise: boolean;
-  /** The key is a 30-day trial from agentome.ai, which ends without grace. */
-  trial: boolean;
   installationId: string;
   id: string | null;
   company: string | null;

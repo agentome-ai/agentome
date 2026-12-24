@@ -118,6 +118,23 @@ describe('the team hook', () => {
     expect(ask).toHaveBeenLastCalledWith(3, ['qa'], 'Work for qa');
   });
 
+  it('lets a manual member in no step work when the owner approves each assignment', async () => {
+    setUp({ keys: ['po', 'backend', 'qa'], steps: [['po', 'qa']] });
+    const ask = vi
+      .fn<(step: number | null, members: string[]) => Promise<{ deny: string } | undefined>>()
+      .mockResolvedValue(undefined);
+    // Before the order starts, while it runs and after it ended: asked each time, never refused.
+    expect(await decide(run, assign('backend'), ask)).toBeUndefined();
+    expect(ask).toHaveBeenLastCalledWith(null, ['backend'], 'Work for backend');
+    await decide(run, assign('po'), ask);
+    await decide(run, reported('po'), ask);
+    await decide(run, reported('qa'), ask);
+    ask.mockResolvedValueOnce({ deny: 'Not now.' });
+    expect(await decide(run, assign('backend'), ask)).toEqual({ deny: 'Not now.' });
+    expect(await decide(run, assign('backend'), ask)).toBeUndefined();
+    expect(ask).toHaveBeenCalledTimes(4);
+  });
+
   it('asks again after the owner turned a step down', async () => {
     setUp({});
     const ask = vi

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { resumeBudget } from '../budgets/service.js';
 import {
   agentFor,
+  agentForAdmin,
   agentView,
   type AgentRow,
   checkServerModel,
@@ -20,6 +21,7 @@ import {
   AgentFile,
   AgentFileV2,
   exportAgent,
+  fileName,
   ImportResult,
   importAgent,
 } from '../agents/transfer.js';
@@ -116,6 +118,8 @@ const Quality = QualityNumbers.extend({
 });
 
 const AgentView = AgentSummary.extend({
+  /** False for an admin reading someone else's agent: only its owner changes it. */
+  canEdit: z.boolean(),
   instructions: z.string(),
   engine: z.enum(engineEnum.enumValues),
   modelPref: z.string().nullable(),
@@ -214,38 +218,30 @@ const Changes = z
   })
   .partial();
 
-/** A file name for the export: the agent's name in plain letters. */
-const fileName = (name: string) =>
-  `${
-    name
-      .normalize('NFKD')
-      .replace(/\p{M}/gu, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 60) || 'agent'
-  }.agent.json`;
-
-// Every route needs a session and a grant on the agent; another person's agent is a 404.
+// Every route needs a session and a grant on the agent; another person's agent is a 404, except
+// that an admin reads it.
 export const agentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = async (
   app,
   { db, config },
 ) => {
-  const view = (agent: AgentRow) => agentView(db, agent, config.runLimits);
-  const anyAgent = async (id: string) => {
-    const [row] = await db.select().from(agents).where(eq(agents.id, id));
-    if (!row) throw new AppError('not_found', 'Agent not found');
-    return row;
-  };
+  const view = async (agent: AgentRow, canEdit = true) => ({
+    ...(await agentView(db, agent, config.runLimits)),
+    canEdit,
+  });
   // Changes the agent, and with `also` whatever goes with the change, in one transaction.
-  const update = async (id: string, set: Partial<AgentRow>, also?: (tx: Tx) => Promise<void>) => {
+  const update = async (
+    id: string,
+    set: Partial<AgentRow>,
+    also?: (tx: Tx) => Promise<void>,
+    canEdit = true,
+  ) => {
     const agent = await db.transaction(async (tx) => {
       const [row] = await tx.update(agents).set(set).where(eq(agents.id, id)).returning();
       if (row && also) await also(tx);
       return row;
     });
     if (!agent) throw new AppError('not_found', 'Agent not found');
-    return view(agent);
+    return view(agent, canEdit);
   };
   app.addHook('onRequest', app.requireSession);
 
@@ -319,12 +315,17 @@ export const agentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = as
     '/api/agents/:id',
     {
       schema: {
-        summary: 'Everything the editor and the agent sheet show',
+        summary: 'Everything the editor and the agent sheet show; an admin reads any agent',
         params: IdParams,
         response: { 200: AgentView },
       },
     },
-    async (request) => view(await agentFor(db, request.params.id, request.user.id)),
+    async (request) => {
+      const { id } = request.params;
+      if (request.user.role !== 'admin') return view(await agentFor(db, id, request.user.id));
+      const { agent, canEdit } = await agentForAdmin(db, id, request.user.id);
+      return view(agent, canEdit);
+    },
   );
 
   app.get(
@@ -387,10 +388,10 @@ export const agentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = as
       }
       // The shell is an admin's to allow on anyone's agent, as the server seats are an admin's.
       const onlyShell = Object.keys(request.body).every((key) => key === 'serverShell');
-      const agent =
+      const { agent, canEdit } =
         admin && onlyShell
-          ? await anyAgent(request.params.id)
-          : await agentFor(db, request.params.id, request.user.id);
+          ? await agentForAdmin(db, request.params.id, request.user.id)
+          : { agent: await agentFor(db, request.params.id, request.user.id), canEdit: true };
       if (changes.runsOn === 'server' && agent.runsOn !== 'server') {
         await requireEnterprise(db, 'server_agents');
       }
@@ -408,7 +409,9 @@ export const agentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = as
         budget === undefined
           ? { ...changes, ...shell }
           : { ...changes, ...shell, budget: budget && Object.keys(budget).length ? budget : null };
-      return Object.keys(set).length ? update(agent.id, set) : view(agent);
+      return Object.keys(set).length
+        ? update(agent.id, set, undefined, canEdit)
+        : view(agent, canEdit);
     },
   );
 
@@ -484,7 +487,10 @@ export const agentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = as
     },
     async (request, reply) => {
       const agent = await agentFor(db, request.params.id, request.user.id);
-      reply.header('content-disposition', `attachment; filename="${fileName(agent.name)}"`);
+      reply.header(
+        'content-disposition',
+        `attachment; filename="${fileName(agent.name, 'agent')}"`,
+      );
       return exportAgent(db, agent);
     },
   );

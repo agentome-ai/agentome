@@ -92,7 +92,8 @@ export async function notifyRunEnded(db: Db, runId: string): Promise<string[]> {
     })
     .from(runs)
     .where(eq(runs.id, runId));
-  if (!run || (run.status !== 'done' && run.status !== 'failed')) return [];
+  // An answer in a team's chat has no task: the chat shows it, and that it failed.
+  if (!run?.taskId || (run.status !== 'done' && run.status !== 'failed')) return [];
   const people = run.userId ? [run.userId] : await ownersOf(db, run.agentId);
   if (!people.length) return [];
   const rows = await db

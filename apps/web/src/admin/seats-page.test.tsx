@@ -30,7 +30,6 @@ const idle: Seat = {
   lastSeenAt: seconds(3 * 3600),
   activeRun: null,
 };
-const revoked: Seat = { ...idle, id: 's3', name: 'old-laptop', status: 'revoked' };
 
 type Call = { method: string; url: string; body: unknown };
 
@@ -102,18 +101,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('Admin, Computers', () => {
   it('lists the seats with their state, and shows the busy one in the sidebar', async () => {
-    serve([busy, idle, revoked]);
+    serve([busy, idle]);
     renderSeats();
     expect(await screen.findByRole('heading', { level: 1, name: 'Computers' })).toBeTruthy();
     const rows = await screen.findAllByRole('row');
     const text = rows.map((row) => row.textContent);
     expect(text[1]).toBe('maria-mbp, Person’s computerOnlineJust nowRunning Backend developer');
     expect(text[2]).toBe('build-box, Server seatOffline3 h ago');
-    expect(text[3]).toContain('old-laptop, Server seatRevoked');
-    // A revoked seat keeps one action: to be removed from the list.
-    expect(
-      within(rows[3] as HTMLElement).getByRole('button', { name: 'Actions for old-laptop' }),
-    ).toBeTruthy();
   });
 
   it('tells an admin there is no server seat yet, what it is and how to connect it', async () => {
@@ -123,7 +117,11 @@ describe('Admin, Computers', () => {
     expect(note.textContent).toContain('Not connected');
     expect(note.textContent).toContain('docker compose --profile server-seat up -d');
     await user.click(within(note).getByRole('button', { name: 'Connect the server seat' }));
-    expect(await screen.findByRole('dialog')).toBeTruthy();
+    // It needs no computer: the dialog has the seat's two commands and no computer's.
+    const dialog = await screen.findByRole('dialog', { name: 'Connect the server seat' });
+    expect(await within(dialog).findByText(/seat connect K7QX-M2PH/)).toBeTruthy();
+    expect(within(dialog).getByText('docker compose --profile server-seat up -d')).toBeTruthy();
+    expect(within(dialog).queryByText(INSTALLER)).toBeNull();
   });
 
   it('says nothing of the server seat once one is connected, nor to a member', async () => {
@@ -299,19 +297,6 @@ describe('Admin, Computers', () => {
     expect(screen.queryByRole('menuitem', { name: /without a sandbox/ })).toBeNull();
   });
 
-  it('removes a revoked seat from the list after asking', async () => {
-    const calls = serve([idle, revoked]);
-    const user = renderSeats();
-    await user.click(await screen.findByRole('button', { name: 'Actions for old-laptop' }));
-    expect(screen.queryByRole('menuitem', { name: 'Settings' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'Update the worker' })).toBeNull();
-    await user.click(screen.getByRole('menuitem', { name: 'Remove from the list' }));
-    expect(screen.getByRole('dialog', { name: 'Remove old-laptop from the list?' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Remove' }));
-    expect(calls).toContainEqual({ method: 'POST', url: '/api/seats/s3/remove', body: undefined });
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
   it('changes the name and the idle time of a seat', async () => {
     const calls = serve([idle]);
     const user = renderSeats();
@@ -348,5 +333,30 @@ describe('Admin, Computers', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Revoke seat' }));
     expect(calls).toContainEqual({ method: 'DELETE', url: '/api/seats/s1', body: undefined });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('gives an admin only what the server takes from them for someone else’s', async () => {
+    const place: Seat = {
+      ...idle,
+      id: 's4',
+      name: 'Place on the server',
+      kind: 'subscription-server',
+    };
+    const calls = serve([place, { ...busy, activeRun: null }], INSTALLER, { role: 'admin' });
+    const user = renderSeats();
+    // A person's own computer is theirs: nothing here is the admin's to do.
+    expect(await screen.findByText('maria-mbp')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Actions for maria-mbp' })).toBeNull();
+    // Their place says whose it is, and goes with their sign-in.
+    expect(screen.getByText(/· Maria Garcia/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Actions for Place on the server' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Revoke seat',
+    ]);
+    await user.click(screen.getByRole('menuitem', { name: 'Revoke seat' }));
+    const dialog = screen.getByRole('dialog', { name: 'Revoke Place on the server?' });
+    expect(within(dialog).getByText(/deleted with its volumes: Maria Garcia’s/)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Revoke seat' }));
+    expect(calls).toContainEqual({ method: 'DELETE', url: '/api/seats/s4', body: undefined });
   });
 });

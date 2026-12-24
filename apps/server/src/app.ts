@@ -102,7 +102,6 @@ type BuildOptions = {
   jobs?: Jobs;
   mcpFetch?: FetchLike;
   licenseKey?: KeyObject;
-  trialKey?: KeyObject;
   placeLauncher?: Launcher;
   registryFetch?: FetchLike;
 };
@@ -112,8 +111,8 @@ type BuildOptions = {
  * is the process's pg-boss, which main starts after the migrations; a test starts its own.
  * `mcpFetch` lets a test reach a library MCP server or a model connection on this machine,
  * which the gateway refuses. `placeLauncher` is the place launcher, a test's own or none. `registryFetch` stands
- * in for the image registries a project's services are pinned at. `licenseKey` is the public key a test signs its licenses against,
- * `trialKey` the one it signs trial keys against; never the environment, which would be a way around the license.
+ * in for the image registries a project's services are pinned at. `licenseKey` is the public key a test signs its licenses against;
+ * never the environment, which would be a way around the license.
  */
 /** Calls one address may make to the API in a minute. */
 const API_CALLS_A_MINUTE = 1200;
@@ -125,14 +124,13 @@ export async function buildApp(
     jobs = createJobs(config),
     mcpFetch,
     licenseKey,
-    trialKey,
     registryFetch,
     placeLauncher = config.placeLauncherUrl === undefined
       ? undefined
       : placeLauncherClient(config.placeLauncherUrl, config.secretKey),
   }: BuildOptions = {},
 ) {
-  if (licenseKey) useLicenseKey(licenseKey, trialKey);
+  if (licenseKey) useLicenseKey(licenseKey);
   useInstallation(installationIdOf(config.secretKey));
   // The place launcher reads its key here: derived, never the installation's own.
   writePlacesKey(config.dataDir, config.secretKey);

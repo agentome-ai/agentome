@@ -1962,6 +1962,27 @@ describe('a team run', () => {
     });
     await finish(runId, token);
   });
+
+  it('tells the lead of a manual member in no step, whose work waits for the owner', async () => {
+    const lead = await newAgent('Lead with an extra');
+    const qa = await newAgent('QA');
+    const dev = await newAgent('Dev');
+    await asAdmin('POST', '/api/teams', {
+      name: 'Team',
+      leadId: lead,
+      mode: 'manual',
+      members: [qa, dev],
+      steps: [{ agents: [qa], note: '' }],
+    });
+    const { runId, token, launch } = await liveRun(null, lead);
+    expect(launch.workspace.profile.claudeMd).toContain('Outside these steps: dev.');
+    const asked = teamStep(token, { step: null, members: ['dev'], description: 'Build it' });
+    const pending = await pendingOf(runId);
+    expect(pending.input).toMatchObject({ step: null, members: [{ id: dev, name: 'Dev' }] });
+    await asAdmin('POST', `/api/tool-calls/${pending.id}/approve`);
+    expect((await asked).json()).toMatchObject({ allowed: true });
+    await finish(runId, token);
+  });
 });
 
 describe('a task after its run', () => {

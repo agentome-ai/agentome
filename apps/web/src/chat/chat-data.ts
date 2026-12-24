@@ -2,14 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ApiError, api, asApiError } from '../api';
 import type { TeamSummary } from '../teams/teams-data';
 
-// Team chat (beta) as the pages read it: one conversation of a team. A person writes, the lead
-// reads every message and answers, talks to the members in the open, and starts a task only for
-// work; the comments in those tasks show here too, each with its task.
+// Team chat (beta) as the pages read it: one conversation of a team. A person writes, the agent
+// they name with @ answers, or the lead, also while it works, and starts a task only for work; the comments in those tasks show here too, each with its task.
 
 /** An agent of the team as the chat names it: `key` is what the lead calls it by. */
 export type ChatAgent = { id: string; key: string; name: string };
 
-export type ChatTeam = { id: string; name: string; lead: ChatAgent; members: ChatAgent[] };
+export type ChatTeam = {
+  id: string;
+  name: string;
+  lead: ChatAgent;
+  members: ChatAgent[];
+  owner: { id: string; name: string };
+  /** False for an admin reading someone else's chat; absent from an older server. */
+  canEdit?: boolean;
+};
 
 export type ChatMessage = {
   id: string;
@@ -21,8 +28,10 @@ export type ChatMessage = {
   body: string;
   createdAt: string;
   task: { id: string; title: string; status: string } | null;
-  /** A person's message: waiting until the lead (or a task's run) reads it, then delivered. */
+  /** A person's message: waiting until the agent it is for (or a task's run) reads it, then delivered. */
   delivery: 'waiting' | 'delivered' | null;
+  /** The lead reads it, also when it is to a member: one archived, or not the writer's to use. */
+  forLead: boolean;
 };
 
 export type ChatView = {
@@ -30,8 +39,14 @@ export type ChatView = {
   /** Oldest first within the page; the API pages newest first. */
   messages: ChatMessage[];
   nextBefore: string | null;
-  /** Who is preparing an answer now: the lead, and the agent of each task at work. */
+  /** Who is preparing an answer now, the lead first, and the agent of each task at work. */
   typing: { agentId: string; name: string }[];
+  /** Whose last answer failed, with its run, which says why, when the person may see it. */
+  failed: { agentId: string; name: string; runId: string | null }[];
+  /** The answers going now that the person may stop: their own agents'. */
+  stoppable: { agentId: string; name: string; runId: string }[];
+  /** What the answers cost this month, in dollars; the tasks count apart. */
+  spentThisMonth: number;
 };
 
 /**
@@ -130,6 +145,7 @@ export function useChatRoom(teamId: string) {
 
   const live =
     (view?.typing.length ?? 0) > 0 ||
+    (view?.stoppable.length ?? 0) > 0 ||
     (view?.messages.some((message) => message.delivery === 'waiting') ?? false);
   useEffect(() => {
     if (!live) return;

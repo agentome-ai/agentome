@@ -596,6 +596,7 @@ const said = (
   createdAt: ago(minutes),
   task: null,
   delivery: author.kind === 'person' ? 'delivered' : null,
+  forLead: author.kind === 'person',
   ...more,
 });
 export const teamChat = {
@@ -648,6 +649,9 @@ export const teamChat = {
   ],
   nextBefore: null,
   typing: [{ agentId: 'a1', name: 'Payments backend' }],
+  failed: [{ agentId: 'a2', name: 'Checkout QA', runId: 'r1' }],
+  stoppable: [{ agentId: 'a1', name: 'Payments backend', runId: 'r3' }],
+  spentThisMonth: 1.84,
 };
 
 export const api: Record<string, unknown> = {
@@ -1331,7 +1335,6 @@ export const api: Record<string, unknown> = {
   'GET /api/license': {
     status: 'valid',
     enterprise: true,
-    trial: false,
     installationId: '3f2a-91c0-7be4-55d1',
     id: '6f1c2a4e-9b7d-4e21-8c3a-5d0f9e7b1a2c',
     company: 'Acme',

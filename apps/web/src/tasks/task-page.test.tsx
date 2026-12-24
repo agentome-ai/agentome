@@ -22,6 +22,7 @@ const task: Task = {
   id: 'k1',
   title: 'Add a README',
   agent: { id: 'a1', name: 'Payments backend', status: 'active' },
+  owner: { id: 'u1', name: 'Ann Admin' },
   status: 'open',
   source: 'manual',
   repository: '~/code/test-repo',

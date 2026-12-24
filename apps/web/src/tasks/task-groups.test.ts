@@ -7,6 +7,7 @@ const task = (status: TaskSummary['status'], run: string | null): TaskSummary =>
   id: 't1',
   title: 'Task',
   agent: { id: 'a1', name: 'Agent' },
+  owner: { id: 'u1', name: 'Ann' },
   status,
   source: 'manual',
   repository: null,
@@ -42,6 +43,10 @@ describe('where a task stands', () => {
     expect(stateOf(task('open', null))).toBe('queue');
     expect(stateOf(task('review', 'done'))).toBe('needs');
     expect(stateOf(task('done', 'done'))).toBe('done');
+    // Someone else's, as an admin reads it: its owner's to review, not theirs.
+    const theirs = { ...task('review', 'done'), canEdit: false };
+    expect(needOf(theirs)).toBeUndefined();
+    expect(stateOf(theirs)).toBe('owner');
   });
 
   it('files the waiting calls under their tasks', () => {

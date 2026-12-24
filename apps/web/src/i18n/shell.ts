@@ -113,15 +113,6 @@ export const shell = {
     'Добавьте ключ лицензии или сократите использование',
   ],
   'shell.license.addNew': ['Add a new license key', 'Добавьте новый ключ лицензии'],
-  'shell.license.add': ['Add a license key', 'Добавьте ключ лицензии'],
-  'shell.license.trial': [
-    'Agentome is on a trial of Enterprise until {ends}. Then it goes back to Free.',
-    'Пробный период Enterprise идёт до {ends}. Затем Agentome вернётся на Free.',
-  ],
-  'shell.license.trialOver': [
-    'Agentome is on a trial of Enterprise until {ends}. Then it turns read-only, being over Free.',
-    'Пробный период Enterprise идёт до {ends}. Затем Agentome станет доступен только для чтения: использование превышает Free.',
-  ],
   'shell.license.askAdmin': ['Ask an admin.', 'Обратитесь к администратору.'],
   'shell.license.readOnly': ['Agentome is read-only.', 'Agentome доступен только для чтения.'],
   'shell.license.readOnlyText': [

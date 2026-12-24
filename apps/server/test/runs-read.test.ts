@@ -374,7 +374,7 @@ describe('GET /api/runs/:id', () => {
     ]);
   });
 
-  it("is not found for someone else's run, unless an admin asks for all", async () => {
+  it("is not found for someone else's run, unless an admin reads it", async () => {
     const owner = await person();
     const { task } = await agentWithTask(owner.id);
     const run = await enqueueRun(db, task.id, owner.id);
@@ -384,8 +384,7 @@ describe('GET /api/runs/:id', () => {
       expect(response.statusCode).toBe(404);
       expect(response.json()).toMatchObject({ error: { code: 'not_found' } });
     }
-    expect((await get(`/api/runs/${run.id}`, adminCookie)).statusCode).toBe(404);
-    const admin = await get(`/api/runs/${run.id}?all=true`, adminCookie);
+    const admin = await get(`/api/runs/${run.id}`, adminCookie);
     expect(admin.json()).toMatchObject({ id: run.id, status: 'queued', cost: { rows: [] } });
     expect((await get(`/api/runs/${run.id}?all=true`, stranger.cookie)).statusCode).toBe(403);
   });

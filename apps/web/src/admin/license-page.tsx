@@ -1,5 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { type FormEvent, useState } from 'react';
 import { api, asApiError } from '../api';
 import { type Key, t } from '../i18n';
 import { frame, PageHeader } from '../shell/page-header';
@@ -9,9 +8,7 @@ import { cn } from '../ui/cn';
 import { FormError } from '../ui/field';
 import { Textarea } from '../ui/input';
 import { Properties, Property } from '../ui/properties';
-import { useMe } from '../session';
 import { FREE_AGENTS, type License, licenseDay, overWords, useLicense } from './license-data';
-import { TrialForm } from './trial';
 
 // Admin → License: Free or whom Agentome is licensed to and until when, the
 // agents, where the installation is over Free, the installation's ID a key can be made out to,
@@ -56,46 +53,28 @@ function Agents({ license }: { license: License }) {
 }
 
 export function LicensePage() {
-  const me = useMe();
   const { license, setLicense } = useLicense();
-  const [params, setParams] = useSearchParams();
   const [key, setKey] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [applied, setApplied] = useState(false);
 
-  async function applyKey(value: string) {
+  async function apply(event: FormEvent) {
+    event.preventDefault();
+    if (!key.trim() || pending) return;
     setPending(true);
     setError(undefined);
     setApplied(false);
     try {
-      setLicense(await api<License>('/api/admin/license', { method: 'PUT', body: { key: value } }));
+      setLicense(await api<License>('/api/admin/license', { method: 'PUT', body: { key } }));
       setKey('');
       setApplied(true);
     } catch (caught) {
-      setKey(value);
       setError(asApiError(caught).message);
     } finally {
       setPending(false);
     }
   }
-
-  function apply(event: FormEvent) {
-    event.preventDefault();
-    if (!key.trim() || pending) return;
-    void applyKey(key);
-  }
-
-  // The trial email's Activate button: the key comes in the address and goes in at once.
-  const fromLink = params.get('key');
-  const taken = useRef(false);
-  useEffect(() => {
-    if (!fromLink || taken.current) return;
-    taken.current = true;
-    setParams({}, { replace: true });
-    // applyKey changes on every render; the link is taken once.
-    void applyKey(fromLink);
-  }, [fromLink, setParams]);
 
   return (
     <>
@@ -109,13 +88,9 @@ export function LicensePage() {
         ) : (
           <section aria-labelledby="license-terms" className="grid gap-4">
             <h2 id="license-terms" className="text-section">
-              {license.trial
-                ? license.enterprise
-                  ? t('admin.license.trialFor', { company: license.company ?? '' })
-                  : t('admin.license.free')
-                : license.company
-                  ? t('admin.license.to', { company: license.company })
-                  : t('admin.license.free')}
+              {license.company
+                ? t('admin.license.to', { company: license.company })
+                : t('admin.license.free')}
             </h2>
             <Properties className="grid-cols-[140px_minmax(0,1fr)]">
               <Property label={t('admin.license.state')}>
@@ -126,17 +101,11 @@ export function LicensePage() {
                     license.status === 'read_only' && 'text-failed',
                   )}
                 >
-                  {license.trial && license.status === 'valid'
-                    ? t('admin.license.trial')
-                    : license.trial && license.status !== 'read_only'
-                      ? t('admin.license.trialEnded')
-                      : t(stateWords[license.status])}
+                  {t(stateWords[license.status])}
                 </span>
               </Property>
               {license.expiresAt && (
-                <Property
-                  label={t(license.trial ? 'admin.license.trialEnds' : 'admin.license.validUntil')}
-                >
+                <Property label={t('admin.license.validUntil')}>
                   {licenseDay(license.expiresAt)}
                 </Property>
               )}
@@ -174,14 +143,6 @@ export function LicensePage() {
               {t('admin.license.about', { count: FREE_AGENTS })}
             </p>
           </section>
-        )}
-
-        {license && !license.enterprise && !license.trial && (
-          <TrialForm
-            email={me.email}
-            company={license.company ?? ''}
-            installation={license.installationId}
-          />
         )}
 
         <form

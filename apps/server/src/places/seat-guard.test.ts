@@ -419,6 +419,24 @@ describe('the seat guard on its socket', () => {
     expect(containers.size).toBe(0);
   });
 
+  it('leaves the runs the seat names as going, of its own alone', async () => {
+    const [task, old, gone] = ['5', '6', '7'].map(
+      (n) => `11111111-2222-4333-8444-${n.repeat(12)}`,
+    ) as [string, string, string];
+    for (const [run, by] of [
+      [task, SEAT],
+      [old, SEAT],
+      [gone, 'ffffffffffff'],
+    ] as const) {
+      containers.set(seatRunName(run, 'cli'), {
+        labels: { [SEAT_RUN_LABEL]: run, [SEAT_OWNER_LABEL]: by },
+        state: 'running',
+      });
+    }
+    await ask('POST', '/agentome/seat-run', { owner: SEAT, going: [task, gone] });
+    expect([...containers.keys()]).toEqual([seatRunName(task, 'cli')]);
+  });
+
   it('refuses a seat that is not running', async () => {
     expect((await ask('POST', '/agentome/seat-run', { owner: 'bbbbbbbbbbbb' })).status).toBe(403);
   });

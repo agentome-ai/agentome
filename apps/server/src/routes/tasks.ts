@@ -76,6 +76,10 @@ const TaskSummary = z.object({
   id: z.uuid(),
   title: z.string(),
   agent: Ref,
+  /** Whose task it is: its agent's owner. */
+  owner: Ref,
+  /** False for an admin reading someone else's task: only its agent's owner changes it. */
+  canEdit: z.boolean(),
   status: TaskStatus,
   source: TaskSource,
   repository: z.string().nullable(),
@@ -166,7 +170,8 @@ const ListQuery = z.object({
   all: z.stringbool().default(false),
 });
 
-// Every route needs a session; a task is someone else's when its agent is, and then it is 404.
+// Every route needs a session; a task is someone else's when its agent is, and then it is 404,
+// except that an admin reads it.
 export const taskRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = async (
   app,
   { db, config },
@@ -231,12 +236,13 @@ export const taskRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
     '/api/tasks/:id',
     {
       schema: {
-        summary: 'A task with its description and its runs, newest first',
+        summary: 'A task with its description and its runs, newest first; an admin reads any',
         params: IdParams,
         response: { 200: TaskView },
       },
     },
-    async (request) => taskView(db, request.params.id, request.user.id),
+    async (request) =>
+      taskView(db, request.params.id, request.user.id, request.user.role === 'admin'),
   );
 
   app.get(
@@ -249,7 +255,8 @@ export const taskRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
         response: { 200: TaskChanges },
       },
     },
-    async (request) => taskChanges(db, key, request.params.id, request.user.id),
+    async (request) =>
+      taskChanges(db, key, request.params.id, request.user.id, request.user.role === 'admin'),
   );
 
   app.patch(
