@@ -301,7 +301,15 @@ function RunsTable({ list, showOwners }: { list: RunList; showOwners: boolean })
               <TableCell className={cn(cell(2), showOwners && 'md:py-2')}>
                 <AgentCell agent={run.agent} owner={showOwners ? run.owner : undefined} />
               </TableCell>
-              <TableCell className={cell(3)}>{run.seat?.name}</TableCell>
+              <TableCell className={cell(3)}>
+                {run.seat && (
+                  <>
+                    {run.seat.name}
+                    {/* Whose it is: a place on the server says nothing of that by its name. */}
+                    <span className="text-ink-3"> · {run.seat.owner.name}</span>
+                  </>
+                )}
+              </TableCell>
               <TableCell className={cell(4)}>
                 {run.startedAt && (
                   <span title={formatWhen(run.startedAt)}>

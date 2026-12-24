@@ -39,7 +39,13 @@ let config: ReturnType<typeof loadConfig>;
 let admin: Person;
 
 type Person = { id: string; email: string; name: string; cookie: string };
-type Template = { id: string; name: string; version: number; roleTitle: string };
+type Template = {
+  id: string;
+  name: string;
+  version: number;
+  roleTitle: string;
+  instructions: string;
+};
 type Agent = {
   id: string;
   name: string;
@@ -169,6 +175,8 @@ describe('role templates', () => {
     ]);
     for (const template of all) {
       expect(template).toMatchObject({ version: 1, description: expect.any(String) });
+      // What the New agent dialog shows before the agent is made: the CLAUDE.md it starts with.
+      expect(template.instructions.length).toBeGreaterThan(0);
     }
   });
 

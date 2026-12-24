@@ -142,6 +142,73 @@ export const shell = {
     'Check the link you followed, or pick a page in the sidebar.',
     'Проверьте ссылку или выберите страницу в боковой панели.',
   ],
+  'help.guide': ['The guide', 'Руководство'],
+  'help.guide.start': ['Getting started', 'С чего начать'],
+  'help.guide.start.what': [
+    'From a fresh install to a first run, step by step.',
+    'От установки до первого запуска, шаг за шагом.',
+  ],
+  'help.guide.concepts': ['Concepts', 'Понятия'],
+  'help.guide.concepts.what': [
+    'Every word the app uses and how the things fit together.',
+    'Все слова приложения и как всё связано между собой.',
+  ],
+  'help.guide.control': ['Approvals and control', 'Согласования и контроль'],
+  'help.guide.control.what': [
+    'Policies, approvals, budgets and what an agent can reach.',
+    'Политики, согласования, бюджеты и то, до чего может дотянуться агент.',
+  ],
+  'help.guide.computers': ['Computers', 'Компьютеры'],
+  'help.guide.computers.what': [
+    'Where agents run: a computer, a place or a server seat.',
+    'Где работают агенты: компьютер, место на сервере или серверное место.',
+  ],
+  'help.words': ['Main words', 'Основные слова'],
+  'help.word.agent': ['Agent', 'Агент'],
+  'help.word.agent.what': [
+    'An AI employee with a role, instructions, skills, tools and an owner.',
+    'ИИ-сотрудник с ролью, инструкциями, навыками, инструментами и владельцем.',
+  ],
+  'help.word.project': ['Project', 'Проект'],
+  'help.word.project.what': [
+    'Where tasks are filed, with the repositories its agents work in.',
+    'Где лежат задачи, вместе с репозиториями, в которых работают его агенты.',
+  ],
+  'help.word.task': ['Task', 'Задача'],
+  'help.word.task.what': [
+    'A piece of work for an agent or a team. Each attempt at it is a run.',
+    'Работа для агента или команды. Каждая попытка её сделать — это запуск.',
+  ],
+  'help.word.run': ['Run', 'Запуск'],
+  'help.word.run.what': [
+    'One attempt of an agent at a task, with its plan, transcript and cost.',
+    'Одна попытка агента выполнить задачу, с планом, ходом работы и стоимостью.',
+  ],
+  'help.word.runsOn': ['Runs on', 'Где работает'],
+  'help.word.runsOn.what': [
+    'A computer of yours, your place on the server, or a server seat with an API key.',
+    'Ваш компьютер, ваше место на сервере или серверное место с API-ключом.',
+  ],
+  'help.word.policy': ['Policy', 'Политика'],
+  'help.word.policy.what': [
+    'For each tool, Allow runs it, Ask waits for your approval, Deny refuses it.',
+    'Для каждого инструмента: Allow запускает его, Ask ждёт вашего согласования, Deny запрещает.',
+  ],
+  'help.word.approval': ['Approval', 'Согласование'],
+  'help.word.approval.what': [
+    'A tool call or a question that waits for you in Approvals.',
+    'Вызов инструмента или вопрос, который ждёт вас в разделе «Согласования».',
+  ],
+  'help.word.skill': ['Skill', 'Навык'],
+  'help.word.skill.what': [
+    'Know-how in a SKILL.md that an agent reads when a task needs it.',
+    'Знания в файле SKILL.md, которые агент читает, когда они нужны для задачи.',
+  ],
+  'help.word.cost': ['Cost at API prices', 'Стоимость по ценам API'],
+  'help.word.cost.what': [
+    'What runs would cost with an API key. On a subscription you pay only the subscription.',
+    'Сколько стоили бы запуски с API-ключом. По подписке вы платите только за подписку.',
+  ],
   'help.anywhere': ['Anywhere', 'Везде'],
   'help.search': ['Search and jump to a page', 'Найти и перейти на страницу'],
   'help.sidebar': ['Collapse or expand the sidebar', 'Свернуть или развернуть боковую панель'],

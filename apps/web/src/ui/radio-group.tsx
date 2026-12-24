@@ -41,19 +41,24 @@ function RadioTab({ className, ...props }: ComponentProps<typeof RadioGroupPrimi
 }
 
 /**
- * A radio drawn as one segment of a few side by side, as a phone's segmented control: the
- * chosen one raised. "ask" colours the chosen word in Sign-off, as the dot does.
+ * A radio drawn as one segment of a few side by side, as a phone's segmented control. The chosen
+ * one is framed, not only shaded: a shade alone sits at about 1.2:1 against the page, under the
+ * 3:1 that WCAG 1.4.11 asks of a control's state. Each tone frames it in its own meaning:
+ * "ask" in Sign-off, "deny" in the failed red, as the policies read them (allow stays ink).
  */
 function RadioSegment({
   className,
   tone,
   ...props
-}: ComponentProps<typeof RadioGroupPrimitive.Item> & { tone?: 'ask' }) {
+}: ComponentProps<typeof RadioGroupPrimitive.Item> & { tone?: 'ask' | 'deny' }) {
   return (
     <RadioGroupPrimitive.Item
       className={cn(
-        'h-6 rounded-[5px] px-2.5 text-small text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-selected data-[state=checked]:font-medium data-[state=checked]:text-ink',
-        tone === 'ask' && 'data-[state=checked]:text-accent',
+        'inline-flex h-7 items-center gap-1 rounded-[5px] border border-transparent px-2.5 text-small text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-ink data-[state=checked]:bg-selected data-[state=checked]:font-medium data-[state=checked]:text-ink',
+        tone === 'ask' &&
+          'data-[state=checked]:border-accent data-[state=checked]:bg-accent-subtle data-[state=checked]:text-accent-text',
+        tone === 'deny' &&
+          'data-[state=checked]:border-failed data-[state=checked]:bg-raised data-[state=checked]:text-failed',
         className,
       )}
       {...props}
