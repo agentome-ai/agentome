@@ -208,10 +208,12 @@ export function ApprovalsPage() {
 }
 
 /** What a request is, in two words and an icon: a step to approve, or a question to answer. */
+// What kind of request it is, a noun and not a verb: in the list a coloured "Approve" read as a
+// button that was not one.
 function kindOf(call: Approval) {
-  if (call.tool === 'ask_owner') return { icon: MessageCircleQuestion, word: 'Answer' };
-  if (call.tool.startsWith('code_host')) return { icon: GitBranch, word: 'Approve' };
-  return { icon: ShieldCheck, word: 'Approve' };
+  if (call.tool === 'ask_owner') return { icon: MessageCircleQuestion, word: 'Question' };
+  if (call.tool.startsWith('code_host')) return { icon: GitBranch, word: 'Needs approval' };
+  return { icon: ShieldCheck, word: 'Needs approval' };
 }
 
 /** The line a request reads as: an agent's question, or the step in people's words. */
@@ -250,8 +252,9 @@ function Item(props: { call: Approval; current: boolean; onPick: () => void; onD
           <span className="shrink-0 text-small text-ink-3">{timeAgo(call.createdAt)}</span>
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-small text-ink-3">
+          {/* The colour stays on the mark; the word is the row's plain grey. */}
           <kind.icon aria-hidden="true" className="size-3 shrink-0 text-waiting" />
-          <span className="shrink-0 text-waiting">{kind.word}</span>
+          <span className="shrink-0">{kind.word}</span>
           <span className="truncate">
             · {call.agent.name}
             {call.task && ` · ${call.task.title}`}

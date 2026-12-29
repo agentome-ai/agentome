@@ -18,6 +18,7 @@ import {
 import { HostGlyph } from '../ui/host-glyph';
 import { Input } from '../ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
+import { Properties, Property } from '../ui/properties';
 import { tintOf } from '../ui/tint';
 import { NewTaskDialog } from '../tasks/new-task-dialog';
 import { place, type ProjectView, repositoryName } from './projects-data';
@@ -66,13 +67,13 @@ export function ProjectFields(props: {
   const intakes = team && {
     manual: {
       icon: Hand,
-      chip: 'A person starts it',
+      chip: 'A person starts each task',
       title: 'A person starts it',
       text: 'A new task waits for someone to press Run.',
     },
     auto: {
       icon: Zap,
-      chip: 'Lead starts at once',
+      chip: 'The lead starts tasks at once',
       title: 'The lead takes it',
       text: `${team.lead.name} starts on a new task at once, on its owner's computer while it is connected.`,
     },
@@ -81,93 +82,138 @@ export function ProjectFields(props: {
   const teamIcon = (
     <UsersRound aria-hidden="true" className={team ? tintOf(team.id) : 'text-ink-3'} />
   );
+  const code = project.connections.filter((connection) => connection.kind !== 'jira');
+  const jira = project.connections.filter((connection) => connection.kind === 'jira');
+  // Label and value, as the agent sheet sets its facts: a row of chips of seven kinds read as
+  // tags, and a raw Jira filter sat among them.
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {isAdmin ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger className={fieldChip} aria-label={`Team: ${team?.name ?? 'none'}`}>
-            {teamIcon}
-            <span className={cn('truncate', !team && 'text-ink-3')}>{team?.name ?? 'No team'}</span>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuLabel>Team that takes the tasks</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={team?.id ?? NONE}
-              onValueChange={(value) =>
-                void change({ teamId: value === NONE ? null : value }, "Couldn't change the team")
+    <Properties className="grid-cols-[112px_minmax(0,1fr)] items-center">
+      <Property label="Team">
+        <span className="flex flex-wrap gap-1.5">
+          {isAdmin ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                className={fieldChip}
+                aria-label={`Team: ${team?.name ?? 'none'}`}
+              >
+                {teamIcon}
+                <span className={cn('truncate', !team && 'text-ink-3')}>
+                  {team?.name ?? 'No team'}
+                </span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64">
+                <DropdownMenuLabel>Team that takes the tasks</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={team?.id ?? NONE}
+                  onValueChange={(value) =>
+                    void change(
+                      { teamId: value === NONE ? null : value },
+                      "Couldn't change the team",
+                    )
+                  }
+                >
+                  <DropdownMenuRadioItem value={NONE}>No team</DropdownMenuRadioItem>
+                  {teams.map((each) => (
+                    <DropdownMenuRadioItem key={each.id} value={each.id}>
+                      {each.name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : team ? (
+            <Link to={`/teams/${team.id}`} className={fieldChip}>
+              {teamIcon}
+              <span className="truncate">{team.name}</span>
+            </Link>
+          ) : (
+            <span className="text-ink-3">No team</span>
+          )}
+          {intakes && intake && (
+            <IntakeChip
+              intake={intake}
+              disabled={!isAdmin}
+              menu={
+                <DropdownMenuRadioGroup
+                  value={project.intake}
+                  onValueChange={(value) =>
+                    void change({ intake: value as Intake }, "Couldn't change who starts a task")
+                  }
+                >
+                  {(['manual', 'auto'] as const).map((value) => (
+                    <DropdownMenuRadioItem key={value} value={value} className="items-start">
+                      <span className="grid gap-0.5 py-0.5">
+                        <span>{intakes[value].title}</span>
+                        <span className="text-small text-ink-3">{intakes[value].text}</span>
+                      </span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
               }
-            >
-              <DropdownMenuRadioItem value={NONE}>No team</DropdownMenuRadioItem>
-              {teams.map((each) => (
-                <DropdownMenuRadioItem key={each.id} value={each.id}>
-                  {each.name}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : (
-        team && (
-          <Link to={`/teams/${team.id}`} className={fieldChip}>
-            {teamIcon}
-            <span className="truncate">{team.name}</span>
-          </Link>
-        )
-      )}
-      {intakes && intake && (
-        <IntakeChip
-          intake={intake}
-          disabled={!isAdmin}
-          menu={
-            <DropdownMenuRadioGroup
-              value={project.intake}
-              onValueChange={(value) =>
-                void change({ intake: value as Intake }, "Couldn't change who starts a task")
-              }
-            >
-              {(['manual', 'auto'] as const).map((value) => (
-                <DropdownMenuRadioItem key={value} value={value} className="items-start">
-                  <span className="grid gap-0.5 py-0.5">
-                    <span>{intakes[value].title}</span>
-                    <span className="text-small text-ink-3">{intakes[value].text}</span>
-                  </span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          }
-        />
-      )}
-      <BudgetChip
-        budget={project.budget}
-        disabled={!isAdmin}
-        free={free}
-        onSave={(usdPerMonth) => change({ usdPerMonth }, "Couldn't change the monthly limit")}
-      />
-      {main && (
-        <a href={main} target="_blank" rel="noreferrer" className={fieldChip} title={main}>
-          <GitBranch aria-hidden="true" className="text-ink-2" />
-          <span className="truncate">{repositoryName(main)}</span>
-        </a>
-      )}
-      {project.connections.map((connection) => (
-        <span key={connection.id} className={fieldChip}>
-          <HostGlyph host={connection.kind} />
-          <span className="truncate">
-            {connection.kind !== 'jira' && connection.accountLogin ? (
-              <>
-                <span className="text-ink-3">Acts as</span> {connection.accountLogin}
-              </>
-            ) : (
-              place(connection)
-            )}
-            {/* An agent's own token says whose it is. */}
-            {connection.agentName && (
-              <span className="text-ink-3"> for {connection.agentName}</span>
-            )}
-          </span>
+            />
+          )}
         </span>
-      ))}
-    </div>
+      </Property>
+      <Property label="Monthly limit">
+        <BudgetChip
+          budget={project.budget}
+          disabled={!isAdmin}
+          free={free}
+          onSave={(usdPerMonth) => change({ usdPerMonth }, "Couldn't change the monthly limit")}
+        />
+      </Property>
+      {(main || code.length > 0) && (
+        <Property label="Code">
+          <span className="flex flex-wrap gap-1.5">
+            {main && (
+              <a href={main} target="_blank" rel="noreferrer" className={fieldChip} title={main}>
+                <GitBranch aria-hidden="true" className="text-ink-2" />
+                <span className="truncate">{repositoryName(main)}</span>
+              </a>
+            )}
+            {code.map((connection) => (
+              <span key={connection.id} className={fieldChip}>
+                <HostGlyph host={connection.kind} />
+                <span className="truncate">
+                  {connection.accountLogin ? (
+                    <>
+                      <span className="text-ink-3">Acts as</span> {connection.accountLogin}
+                    </>
+                  ) : (
+                    place(connection)
+                  )}
+                  {/* An agent's own token says whose it is. */}
+                  {connection.agentName && (
+                    <span className="text-ink-3"> for {connection.agentName}</span>
+                  )}
+                </span>
+              </span>
+            ))}
+          </span>
+        </Property>
+      )}
+      {jira.length > 0 && (
+        <Property label="Tasks from">
+          <span className="grid gap-1">
+            {jira.map((connection) => (
+              <details key={connection.id} className="group">
+                <summary className="inline-flex cursor-pointer items-center gap-1.5 text-ink-2 hover:text-ink">
+                  <HostGlyph host={connection.kind} />
+                  Jira issues on {connection.host}
+                  {connection.agentName && (
+                    <span className="text-ink-3"> for {connection.agentName}</span>
+                  )}
+                  <span className="text-small text-ink-3 group-open:hidden">· Show filter</span>
+                </summary>
+                <code className="mt-1 block text-small break-all text-ink-3">
+                  {connection.namespace}
+                </code>
+              </details>
+            ))}
+          </span>
+        </Property>
+      )}
+    </Properties>
   );
 }
 

@@ -30,7 +30,7 @@ export function WaitingHere(props: {
     >
       {/* A panel like the dashboard's: the heading over a rule, the calls as rows. */}
       <h2 id="waiting-here" className="border-b border-line px-4 py-3 font-semibold">
-        {waiting.length === 1 ? 'Waiting for you' : `${waiting.length} steps wait for you`}
+        {waiting.length === 1 ? 'Waiting for you' : `${waiting.length} approvals wait for you`}
       </h2>
       <ul className="grid divide-y divide-line px-4">
         {waiting.map((call) =>

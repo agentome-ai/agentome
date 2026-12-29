@@ -158,6 +158,7 @@ const templates = [
   description,
   roleTitle,
   modelPref: 'claude-sonnet-5-5',
+  instructions: `# ${name}\n\n${description}\n\n- Never force-push, push to the main branch or rewrite history.\n`,
 }));
 
 // Tasks of the agents above, newest first: [id, title, agent, status, created and latest run

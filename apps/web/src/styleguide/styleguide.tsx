@@ -28,7 +28,7 @@ const colors: [string, string, string][] = [
   ['Rule', '--line', 'Hairlines between rows and regions'],
   ['Pencil', '--ink-2', 'Secondary text, column headers, done runs'],
   ['Ink', '--ink', 'Text, primary buttons, focus ring'],
-  ['Sign-off', '--accent', 'The approve button, a picked control, ask owner'],
+  ['Sign-off', '--accent', 'The approve button, a picked control, Ask'],
   ['Running', '--running', 'An agent working'],
   ['Waiting', '--waiting', 'An agent waiting for a person; the approvals count'],
   ['Review', '--review', 'A task waiting for review'],

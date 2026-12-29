@@ -11,7 +11,7 @@ describe('AgentSheet', () => {
   it('summarizes tools by policy and connector', () => {
     render(<AgentSheet {...backendDeveloper} />);
     expect(screen.getByRole('heading', { level: 2, name: 'Backend developer' })).toBeTruthy();
-    expect(screen.getByRole('img', { name: '13 tools: 8 can, 3 ask owner, 2 never' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: '13 tools: 8 allow, 3 ask, 2 deny' })).toBeTruthy();
     const jira = screen.getByRole('rowheader', { name: 'Jira' }).closest('tr');
     expect(jira?.textContent).toBe('Jira12');
     expect(screen.getByText('$2.40–$6.10 per task')).toBeTruthy();
