@@ -36,8 +36,14 @@ function makeRoom<K, V>(map: Map<K, V>, max: number) {
 }
 /** What the proxy did goes to the app this often. */
 const REPORT_MS = 5_000;
-/** Lines in one report: past them a run is flooding, and the rest of those seconds go untold. */
+/** Events the app takes at once (egress.ts). */
 const MAX_REPORT = 500;
+/**
+ * What one run or place may have in one report, of connections let out and of refused hosts each.
+ * Past it, it is flooding: a connection adds to its host's first line, and what has no line there
+ * goes untold.
+ */
+const MAX_LINES = 500;
 
 /**
  * One connection the proxy let out, told as it ends, or the refusals of one host for one token
@@ -292,10 +298,17 @@ export function egressProxy(options: {
   const kept = new Map<string, { opened: Opened | undefined; until: number }>();
   // Unknown tokens per address and minute: random tokens from one run cost the app nothing.
   const unknownFrom = new Map<string, { minute: number; count: number }>();
-  // Connections let out, each its own line; refusals, one line a host and reason per report.
-  let connections: EgressEvent[] = [];
-  const refusals = new Map<string, EgressEvent>();
-  let untold = 0;
+  // Connections let out, each its own line; refusals, one line a host and reason per report. Kept
+  // for each token apart, so that a flood of one hides nothing of another's, nor its refusals
+  // where it got through.
+  type Lines = { reached: EgressEvent[]; refused: Map<string, EgressEvent>; untold: number };
+  const lines = new Map<string, Lines>();
+  function linesOf({ kind, id, token }: Pick<EgressEvent, 'kind' | 'id' | 'token'>): Lines {
+    const key = `${kind}\n${id ?? ''}\n${token}`;
+    const own = lines.get(key) ?? { reached: [], refused: new Map(), untold: 0 };
+    lines.set(key, own);
+    return own;
+  }
 
   type Credentials = NonNullable<ReturnType<typeof credentialsOf>>;
   async function openedFor(credentials: Credentials, from: string): Promise<Opened | undefined> {
@@ -341,40 +354,46 @@ export function egressProxy(options: {
     port: number,
     reason: NonNullable<EgressEvent['reason']>,
   ) {
-    const key = `${credentials.kind}\n${credentials.id ?? ''}\n${credentials.token}\n${host}:${port}\n${reason}`;
-    const waiting = refusals.get(key);
-    if (waiting) {
-      waiting.count += 1;
-      return;
-    }
-    if (refusals.size + connections.length >= MAX_REPORT) {
-      untold += 1;
-      return;
-    }
-    refusals.set(key, { ...whose(credentials), host, port, allowed: false, count: 1, reason });
+    const own = linesOf(credentials);
+    const key = `${host}:${port}\n${reason}`;
+    const waiting = own.refused.get(key);
+    if (waiting) waiting.count += 1;
+    else if (own.refused.size >= MAX_LINES) own.untold += 1;
+    else
+      own.refused.set(key, { ...whose(credentials), host, port, allowed: false, count: 1, reason });
   }
 
   /** Notes a connection let out, as it ends. */
   function reached(event: EgressEvent) {
-    if (refusals.size + connections.length >= MAX_REPORT) {
-      untold += 1;
+    const own = linesOf(event);
+    if (own.reached.length < MAX_LINES) {
+      own.reached.push(event);
       return;
     }
-    connections.push(event);
+    const line = own.reached.find(({ host, port }) => host === event.host && port === event.port);
+    if (!line) {
+      own.untold += 1;
+      return;
+    }
+    line.count += event.count;
+    line.sent = (line.sent ?? 0) + (event.sent ?? 0);
+    line.received = (line.received ?? 0) + (event.received ?? 0);
   }
 
   const reporting = setInterval(() => {
-    if (untold > 0) {
-      log(`${untold} connections went untold in ${REPORT_MS / 1000} s: more than ${MAX_REPORT}`);
-      untold = 0;
+    const events: EgressEvent[] = [];
+    let untold = 0;
+    for (const own of lines.values()) {
+      events.push(...own.reached, ...own.refused.values());
+      untold += own.untold;
     }
-    if (connections.length === 0 && refusals.size === 0) return;
-    const events = [...connections, ...refusals.values()];
-    connections = [];
-    refusals.clear();
-    report(events).catch((error: unknown) =>
-      log(`cannot tell the app: ${error instanceof Error ? error.message : String(error)}`),
-    );
+    lines.clear();
+    if (untold > 0) log(`${untold} connections went untold in ${REPORT_MS / 1000} s`);
+    for (let from = 0; from < events.length; from += MAX_REPORT) {
+      report(events.slice(from, from + MAX_REPORT)).catch((error: unknown) =>
+        log(`cannot tell the app: ${error instanceof Error ? error.message : String(error)}`),
+      );
+    }
   }, REPORT_MS);
   reporting.unref();
 

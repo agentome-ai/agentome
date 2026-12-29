@@ -11,7 +11,7 @@ import { IdParams } from '../protocol.js';
 // after: the database keeps its hash.
 
 const Name = z.string().trim().min(1).max(80);
-const Scope = z.enum(['read', 'write']);
+const Scope = z.enum(['read', 'write', 'approve']);
 const Iso = z.iso.datetime();
 const TokenView = z.object({
   id: z.uuid(),
@@ -64,7 +64,9 @@ export const apiTokenRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { d
         summary: 'Creates a token that acts as the person; the token is in this answer only',
         body: z.object({
           name: Name,
-          scope: Scope.default('write').describe('read: the token passes only requests that read'),
+          scope: Scope.default('write').describe(
+            "read: the token passes only requests that read; approve: it also approves the tool calls of the person's agents, one at a time",
+          ),
           expiresInDays: z
             .int()
             .min(1)

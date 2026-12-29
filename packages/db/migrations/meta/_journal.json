@@ -127,6 +127,20 @@
       "when": 1798118372636,
       "tag": "0017_chat_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798547603862,
+      "tag": "0018_session_token_hashes",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798552067058,
+      "tag": "0019_token_approves",
+      "breakpoints": true
     }
   ]
 }

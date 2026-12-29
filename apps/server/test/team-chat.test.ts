@@ -88,6 +88,7 @@ const context = (agentId: string, runId: string): ToolContext => ({
   db,
   agentId,
   runId,
+  projectId: null,
   codeHost: () => Promise.reject(new Error('no code host')),
   jiraIssue: () => Promise.reject(new Error('no Jira')),
 });

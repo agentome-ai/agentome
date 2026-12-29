@@ -780,37 +780,63 @@ export async function reapOrphanedRuns(db: Db, orphanMinutes: number): Promise<s
         relayUsage: runs.relayUsage,
         cancelled: sql<boolean>`${runs.status} = 'cancelled'`,
       });
-    // A closed run's seat never finishes it, so what the relay counted is priced here: the
-    // provider charged for those calls whether the run ended well or not.
-    const costs = [...silent, ...overstayed].flatMap((run) =>
-      relayRows(run.relayUsage).map((usage) => ({
-        runId: run.id,
-        agentId: run.agentId,
-        ...usage,
-        usd: priceUsage(usage).usd,
-      })),
-    );
-    if (costs.length) await tx.insert(costEvents).values(costs);
-    const notes = [
-      ...silent.map(({ id }) => ({ id, note: orphaned(orphanMinutes) })),
-      ...overstayed.map(({ id, cancelled }) => ({ id, note: overstay(cancelled) })),
+    const closed = [
+      ...silent.map((run) => ({ ...run, note: orphaned(orphanMinutes) })),
+      ...overstayed.map((run) => ({ ...run, note: overstay(run.cancelled) })),
     ];
-    for (const { id, note } of notes) {
-      // After the run's last event: the row lock above made any batch in flight finish first.
-      // A transcript already at the largest seq gets no note rather than stopping the reaper.
-      const last = sql`(select coalesce(max(${runEvents.seq}), -1)::bigint from ${runEvents} where ${runEvents.runId} = ${id})`;
-      await tx
-        .insert(runEvents)
-        .values({
-          runId: id,
-          seq: sql`least(${last} + 1, 2147483647)::int`,
-          type: 'error',
-          payload: note,
-        })
-        .onConflictDoNothing();
-    }
-    return notes.map((item) => item.id);
+    await settleClosed(tx, closed);
+    return closed.map((run) => run.id);
   });
+}
+
+/** Ends a run the server stops itself, with why in its transcript; false when it ended before. */
+export async function closeRun(db: Db, id: string, code: string, message: string) {
+  return db.transaction(async (tx) => {
+    const closed = await tx
+      .update(runs)
+      .set({ status: 'failed', endedAt: sql`now()`, errorCode: code, tokenHash: null })
+      .where(and(eq(runs.id, id), isLive()))
+      .returning({ id: runs.id, agentId: runs.agentId, relayUsage: runs.relayUsage });
+    await settleClosed(
+      tx,
+      closed.map((run) => ({ ...run, note: { code, message, fatal: true } })),
+    );
+    return closed.length > 0;
+  });
+}
+
+/** What a run the server closed is owed: its cost, and why it ended as its last event. */
+async function settleClosed(
+  tx: Tx,
+  closed: (Pick<typeof runs.$inferSelect, 'id' | 'agentId' | 'relayUsage'> & {
+    note: ErrorFields;
+  })[],
+) {
+  // A closed run's seat never finishes it, so what the relay counted is priced here: the
+  // provider charged for those calls whether the run ended well or not.
+  const costs = closed.flatMap((run) =>
+    relayRows(run.relayUsage).map((usage) => ({
+      runId: run.id,
+      agentId: run.agentId,
+      ...usage,
+      usd: priceUsage(usage).usd,
+    })),
+  );
+  if (costs.length) await tx.insert(costEvents).values(costs);
+  for (const { id, note } of closed) {
+    // After the run's last event: the row lock above made any batch in flight finish first.
+    // A transcript already at the largest seq gets no note rather than stopping the reaper.
+    const last = sql`(select coalesce(max(${runEvents.seq}), -1)::bigint from ${runEvents} where ${runEvents.runId} = ${id})`;
+    await tx
+      .insert(runEvents)
+      .values({
+        runId: id,
+        seq: sql`least(${last} + 1, 2147483647)::int`,
+        type: 'error',
+        payload: note,
+      })
+      .onConflictDoNothing();
+  }
 }
 
 // The fields of the shared `error` event: the run page folds the server's events with the

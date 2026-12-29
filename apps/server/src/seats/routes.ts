@@ -16,6 +16,7 @@ import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { requireUser, browserOnly } from '../auth.js';
+import { clientOf, Tally } from '../sign-in-guard.js';
 import type { Config } from '../config.js';
 import { connectCommand, updateCommand } from '../connect.js';
 import { windowsConnectCommand, windowsUpdateCommand } from '../connect.js';
@@ -46,6 +47,8 @@ import { tagLog } from '../logs/context.js';
 import { storeWorkerLines } from '../logs/service.js';
 
 const PAIRING_CODE_MINUTES = 10;
+/** Wrong codes one address may try in a minute. */
+const WRONG_CODES_A_MINUTE = 20;
 // A waiting claim reads the queue this often: a second of latency, one indexed query.
 const CLAIM_POLL_MS = 1000;
 // last_seen_at is for people, so it is written at most this often per seat.
@@ -92,14 +95,18 @@ const SeatView = z.object({
    * Whether it runs the agent's commands without a sandbox (Windows), and since when an admin
    * has allowed that: until then it takes no runs.
    */
-  sandbox: z.object({ none: z.boolean(), allowedAt: z.iso.datetime().nullable() }),
+  sandbox: z.object({
+    none: z.boolean(),
+    allowedAt: z.iso.datetime().nullable(),
+    agreed: z.boolean().describe('Whether the person at the computer agreed to that, on it'),
+  }),
 });
 
 const PairingCode = z.object({
   code: z.string(),
   expiresAt: z.iso.datetime(),
-  // What the person pastes into a terminal on the computer: the one-line installer of
-  // connect.ts, or the worker's own command for a server without the bundle (one run from a
+  // What the person pastes into a terminal on the computer: the `agentome` program
+  // or the one-line installer of connect.ts, or the worker's own command for a server without the bundle (one run from a
   // checkout), which runs in a checkout of the repository. The server cannot know where that
   // is, so there is no `cd`; `checkout` tells which of the two it is.
   command: z.string(),
@@ -123,6 +130,7 @@ export const seatRoutes: FastifyPluginAsyncZod<{
   const shape = placeShaper(db, placeLauncher, app.log);
   const bundled = bundle !== undefined;
   const server = config.publicUrl.replace(/\/+$/, '');
+  const { version } = config.build;
   /** The seats as people see them, each with the command that updates an older worker. */
   const list = async (userId: string | null, seatId?: string) =>
     (await listSeats(db, userId, seatId)).map(({ worker, ...seat }) => ({
@@ -131,8 +139,8 @@ export const seatRoutes: FastifyPluginAsyncZod<{
         ? seat.kind !== 'subscription-laptop'
           ? SEAT_IMAGE_COMMAND
           : seat.platform === 'win32'
-            ? windowsUpdateCommand(server)
-            : updateCommand(server)
+            ? windowsUpdateCommand(server, version)
+            : updateCommand(server, version)
         : null,
     }));
   app.addHook('onSend', noStore);
@@ -161,13 +169,15 @@ export const seatRoutes: FastifyPluginAsyncZod<{
       return reply.code(201).send({
         code,
         expiresAt: expiresAt.toISOString(),
-        command: connectCommand(server, code, bundled),
-        windowsCommand: bundled ? windowsConnectCommand(server, code) : null,
+        command: connectCommand(server, code, bundled, version),
+        windowsCommand: bundled ? windowsConnectCommand(server, code, version) : null,
         checkout: !bundled,
       });
     },
   );
 
+  // Anyone may send a code here. It has 40 random bits and ten minutes, and this many tries.
+  const wrongCodes = new Tally(60_000);
   app.post(
     '/api/seats/pair',
     {
@@ -178,6 +188,11 @@ export const seatRoutes: FastifyPluginAsyncZod<{
       },
     },
     async (request, reply) => {
+      // Counted as wrong until it proves right, so that many sent at once do not all pass.
+      const client = clientOf(request);
+      if (wrongCodes.add(client) > WRONG_CODES_A_MINUTE) {
+        throw new AppError('rate_limited', 'Too many wrong codes from this address: wait a minute');
+      }
       const { code, ...seat } = request.body;
       const codeHash = hashSecret(normalizePairingCode(code));
       const { token, hash } = newToken();
@@ -228,6 +243,7 @@ export const seatRoutes: FastifyPluginAsyncZod<{
         if (!created) throw new Error('The seat was not inserted');
         return created.id;
       });
+      wrongCodes.takeBack(client);
       return reply.code(201).send({ seatId, token });
     },
   );
@@ -246,7 +262,7 @@ export const seatRoutes: FastifyPluginAsyncZod<{
       if (found.kind === 'subscription-laptop' && !config.computers) {
         throw new AppError('forbidden', `${COMPUTERS_OFF}: this computer takes no runs`);
       }
-      const { engines, worker, signedOut = [], plans, platform } = request.query;
+      const { engines, worker, signedOut = [], plans, platform, consent } = request.query;
       const changed = engines !== undefined && !sameSet(engines, found.engines);
       // A worker that names no build is one from before it did: what an earlier one said goes,
       // and so does a sign-in it no longer reports as missing.
@@ -255,9 +271,11 @@ export const seatRoutes: FastifyPluginAsyncZod<{
         signedOut: signedOut.length ? signedOut : undefined,
         ...(plans !== undefined && { plans }),
         ...(platform !== undefined && { platform }),
+        consent,
       };
       const capabilities =
         worker === found.capabilities.worker &&
+        consent === found.capabilities.consent &&
         sameSet(signedOut, found.capabilities.signedOut ?? []) &&
         (plans === undefined || samePlans(plans, found.capabilities.plans ?? {})) &&
         (platform === undefined || platform === found.capabilities.platform)
@@ -272,14 +290,14 @@ export const seatRoutes: FastifyPluginAsyncZod<{
       // A run of an engine that is not signed in would fail at its first request. A Windows
       // computer runs the agent's commands without a sandbox: nothing until an admin allows it.
       const waits = unsandboxed({ ...found, capabilities: capabilities ?? found.capabilities })
-        ? found.sandboxWaivedAt === null
+        ? found.sandboxWaivedAt === null || consent === 'no'
         : false;
       const usable = waits
         ? []
         : (engines ?? found.engines).filter((engine) => !signedOut.includes(engine));
       const seat = { ...found, engines: usable };
       reply.header(IDLE_MINUTES_HEADER, String(seat.idleMinutes));
-      if (waits) reply.header(WAITING_HEADER, 'sandbox');
+      if (waits && found.sandboxWaivedAt === null) reply.header(WAITING_HEADER, 'sandbox');
       // A person's place on the server says why it waits; claimRun itself refuses it a run.
       else if (seat.kind === 'subscription-server' && !(await placeMayRun(db, seat))) {
         reply.header(WAITING_HEADER, 'presence');
@@ -639,7 +657,11 @@ async function listSeats(db: Db, userId: string | null, seatId?: string) {
       worker: capabilities.worker,
       signedOut: capabilities.signedOut ?? [],
       platform: capabilities.platform ?? null,
-      sandbox: { none: unsandboxed({ ...seat, capabilities }), allowedAt: iso(sandboxWaivedAt) },
+      sandbox: {
+        none: unsandboxed({ ...seat, capabilities }),
+        allowedAt: iso(sandboxWaivedAt),
+        agreed: capabilities.consent !== 'no',
+      },
     }),
   );
 }

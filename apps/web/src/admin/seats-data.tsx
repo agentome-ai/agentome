@@ -23,12 +23,16 @@ export type Seat = {
    * `none`: it runs the agent's commands without a sandbox (Windows); `allowedAt`: since when an
    * admin has allowed that. Until then it takes no runs.
    */
-  sandbox: { none: boolean; allowedAt: string | null };
+  sandbox: { none: boolean; allowedAt: string | null; agreed: boolean };
 };
 
 /** A Windows computer that takes no runs until an admin allows it to run without a sandbox. */
 export const waitsForSandbox = (seat: Pick<Seat, 'status' | 'sandbox'>) =>
   seat.status === 'active' && seat.sandbox.none && seat.sandbox.allowedAt === null;
+
+/** One whose own person has yet to agree to that, on the computer itself. */
+export const waitsForConsent = (seat: Pick<Seat, 'status' | 'sandbox'>) =>
+  seat.status === 'active' && seat.sandbox.none && !seat.sandbox.agreed;
 
 export class ApiError extends Error {
   constructor(

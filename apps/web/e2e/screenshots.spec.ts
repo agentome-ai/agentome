@@ -177,7 +177,7 @@ async function fakeSeatsApi(page: Page) {
     updateCommand: null,
     signedOut: [],
     platform: null,
-    sandbox: { none: false, allowedAt: null },
+    sandbox: { none: false, allowedAt: null, agreed: true },
   };
   await page.route('**/api/seats', (route) =>
     route.fulfill({

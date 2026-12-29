@@ -51,8 +51,10 @@ its own list only:
 - **The CLI** reaches the model vendors and Agentome.
 - **Commands** reach Agentome and the hosts the task's project allows, which an admin lists:
   the company's GitLab, Jira, a package mirror. Not the model vendors. An admin can also set the
-  project's **Network mode** to **Open**, which lets its commands reach any public host on any port,
-  over HTTPS or plain HTTP; the default is **Closed**.
+  project's **Network mode** to **Development**, which adds GitHub, GitHub Container Registry, Docker
+  Hub, PyPI and npm, or to **Open**, which lets its commands reach any public host on any port,
+  over HTTPS or plain HTTP. The default is **Closed**: keep it for a project whose code must not
+  leave, since anyone can have an account on GitHub or npm to send it to.
 - **A project's services**, such as its database, are reached by name from the sandbox and reach
   nothing outside.
 
@@ -109,14 +111,22 @@ A change request is opened by a tool, under the agent's policies, and merged by 
 - An agent belongs to a person, and other members reach it only through grants. An admin can read
   everyone's agents, tasks and runs, but not change them or read an agent's memory. A project's runs reach
   only that project's connections and hosts.
-- An admin may disable a person, which puts their place to sleep, and delete a place with its
-  sign-in.
+- An account that takes wrong passwords makes the address they come from wait, and a code from an
+  authenticator app opens one session. The database keeps only hashes of passwords, sessions,
+  tokens and links for a new password.
+- An agent's call is approved in the browser, or with a personal API token made for that; the usual
+  token can only deny, so an assistant that reads an agent's words cannot be talked into approving. A
+  tool is allowed to run without asking, and an agent's new instructions approved, in the browser only.
+- An admin may disable a person, which puts their place to sleep, revokes their API tokens and
+  disconnects their computers, and delete a place with its sign-in.
 
 ## What you install
 
 Each release's images are signed and carry their build provenance and a software bill of
-materials; the `agentome` package on npm names the workflow run that published it; `install.sh`
-and `compose.yaml` come with signed checksums. A release goes out only when its tree holds no
+materials; the `agentome` package on npm names the workflow run that published it; the files an
+install takes come with signed checksums. The installers and `agentome update` check all of that and
+start nothing that does not pass ([What an install
+checks](../../deploy/OPERATIONS.md#what-an-install-checks)). A release goes out only when its tree holds no
 secret and neither image has a critical vulnerability that already has a fix. How to check each
 of these is in [Checking an image](../../deploy/OPERATIONS.md#checking-an-image).
 
@@ -130,6 +140,10 @@ of these is in [Checking an image](../../deploy/OPERATIONS.md#checking-an-image)
   what the CLI sends its model is between the person's subscription and the vendor.
 - **Whoever is root on the server reads everything**: the sign-ins on the places' volumes, the
   database and the key. Treat the server as you treat the code host.
+- **The server cannot replace the worker on a person's computer, but it gives it its work.** The
+  connect command takes only the worker that the release published. Whoever takes the server over can
+  still send runs to the computer; they run in the CLI's sandbox there, and on Windows, which has
+  none, only where the person at the computer agreed to it.
 - **A person's computer gets less.** An agent that runs on someone's computer works inside the
   CLI's own sandbox on that machine, with the person's key and token folders closed to it, but
   on the person's kernel and network. For a company, places on the server are the way.

@@ -1,12 +1,12 @@
 import { normalizeUsage } from '@agentome/costs';
-import { AGENT_HOME, RUN_CANCELLED_CODE } from '@agentome/shared';
+import { AGENT_HOME, DISK_FULL, RUN_CANCELLED_CODE } from '@agentome/shared';
 import type { RunEvent } from '@agentome/shared';
 
 import type { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 
-import { placeRefusal, probe, runClaude } from './claude/launcher.js';
+import { versionRefusal, probe, runClaude } from './claude/launcher.js';
 import { type CodexBilling, probeCodex, runCodex } from './codex/launcher.js';
 import type { ClaudeBilling, ClaudeRunOutcome, RunEventSink } from './claude/launcher.js';
 import { backoff, isRetryable, sleep, Unauthorized } from './client.js';
@@ -318,6 +318,13 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
         place: deps.place === true,
         chat: ownRoot,
       };
+      // On a computer the same holds of the person's own files: an old version runs no agent. In a
+      // container of the run it is asked below, once the sign-in is ready.
+      if (!inContainer && launch.agent.engine !== 'codex') {
+        const found = await probe({ cliPath: deps.cliPath, env: deps.env ?? process.env });
+        const refused = found.installed ? versionRefusal(found.version, 'computer') : undefined;
+        if (refused) throw new CanaryRefused(refused);
+      }
       const local = deps.server === true || deps.place === true;
       const skillFiles = await skillFilesFor(deps.home, launch, (skillId) =>
         client.skillFiles(id, token, skillId, signal),
@@ -373,7 +380,7 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
         if (placeRun && launch.agent.engine !== 'codex') {
           const found = await probe({ cliPath: deps.cliPath, env: deps.env ?? process.env });
           // A missing CLI is told as such when the run starts it.
-          const refused = found.installed ? placeRefusal(found.version) : undefined;
+          const refused = found.installed ? versionRefusal(found.version, 'place') : undefined;
           if (refused) throw new CanaryRefused(refused);
         }
         // Ended at the end even if only one of a seat's two was made.
@@ -408,7 +415,8 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
             at: new Date().toISOString(),
           });
         }
-        await serverReady(at.cli);
+        // Both: on a cluster the sandbox is a pod of its own, which may come up after the CLI's.
+        await Promise.all([serverReady(at.cli), serverReady(at.sandbox)]);
         // The CLI container's bash and git pass every command to the sandbox, with the run's way out.
         const base = deps.env ?? process.env;
         const sandbox = {
@@ -427,6 +435,10 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
             { cwd: workspace.repo, env: sandbox.env },
           );
           // Read by no one, what it says would pile up here as long as the sandbox writes.
+          // One that never starts is told by the tunnel below, which waits for it.
+          executor.on('error', (error) =>
+            log('warn', `run ${id}: Codex's executor did not start (${describe(error)})`),
+          );
           executor.stdout?.resume();
           executor.stderr?.resume();
           await tunnelReady(at.sandbox, EXEC_PORT);
@@ -496,10 +508,14 @@ export async function executeRun(launch: LaunchPackage, deps: RunDeps): Promise<
   clearInterval(ticker);
   // Whatever the run left running goes with its container, before its commits are read.
   if (container) {
-    await (seatRun && deps.containers ? deps.containers.end(id) : client.endContainer(id)).catch(
-      (error: unknown) =>
-        log('warn', `run ${id}: its container could not be deleted (${describe(error)})`),
-    );
+    const why = await (
+      seatRun && deps.containers ? deps.containers.end(id) : client.endContainer(id)
+    ).catch((error: unknown) => {
+      log('warn', `run ${id}: its container could not be deleted (${describe(error)})`);
+      return undefined;
+    });
+    // The seat's guard stopped it: the engine saw only its containers go.
+    if (why) outcome = end(DISK_FULL, why);
     // What the run wrote into the sign-in folders goes before anything reads them again: the
     // place's check of the sign-in, the person's CLI in its terminal, the next run.
     if (deps.signInHome) {

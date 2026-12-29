@@ -12,12 +12,16 @@
 # It downloads compose.yaml, .env.example and deploy/Caddyfile of the release it names, writes
 # .env, turns gVisor on for places when Docker has it, pulls the images, starts them and prints
 # the address of the first-run setup. Run again in the same folder, it backs the database up into
-# backups/, updates to its release and keeps .env and the Caddyfile. AGENTOME_INSTALL_BASE replaces
-# where the files come from, for a mirror.
+# backups/, updates to its release and keeps .env and the Caddyfile.
+#
+# Nothing it downloads is taken on trust: the files must be the ones the release signed, and so
+# must Agentome's images, checked by cosign in a container of its own. What does not pass, or
+# cannot be checked, is not started; --no-verify goes on without. AGENTOME_INSTALL_BASE replaces
+# where the files, SHA256SUMS and its signature come from, for a mirror.
 set -eu
 
 # The release this script installs; the release commit sets it with compose.yaml's.
-RELEASE=0.5.1
+RELEASE=0.5.2
 
 usage() {
   cat <<'EOF'
@@ -31,6 +35,7 @@ Usage: curl -fsSL https://agentome.ai/install.sh | sh -s -- [options]
   --no-places         no places: agents run on people's computers or the server seat
   --version <x.y.z>   another release than this script's
   --no-backup         update without the backup that comes first
+  --no-verify         do not check the release's signatures: only where you checked them yourself
   --yes               ask nothing; what no flag says takes its default
   --help              this text
 
@@ -47,9 +52,130 @@ say() {
   printf '%s\n' "$1"
 }
 
-download() {
-  curl -fsSL "$base/$1" -o "$1.download" || fail "cannot download $base/$1"
-  mv "$1.download" "$1"
+# What checks a signature, the same here and in the agentome command, which is written with it.
+verifier() {
+  cat <<'EOF'
+# cosign by its digest, so that no registry chooses what does the checking. It asks sigstore for
+# its keys, through the machine's proxy where there is one.
+COSIGN=gcr.io/projectsigstore/cosign@sha256:b29487e48205d875c324c79583e2806d9d269c0fa299e0861bbec023d8430c8b
+WORKFLOW=https://github.com/agentome-ai/agentome/.github/workflows/release.yml
+ISSUER=https://token.actions.githubusercontent.com
+RELEASES=https://github.com/agentome-ai/agentome/releases
+
+# Whether SHA256SUMS in a folder was signed by the release workflow; the rest names the tag.
+signed_sums() {
+  folder=$1
+  shift
+  chmod 644 "$folder/SHA256SUMS" "$folder/SHA256SUMS.sigstore.json"
+  # Copied in rather than mounted: a mount needs the folder where Docker runs, and readable there.
+  checker=$(docker create -e HTTPS_PROXY -e HTTP_PROXY -e NO_PROXY "$COSIGN" verify-blob \
+    /tmp/SHA256SUMS --bundle /tmp/SHA256SUMS.sigstore.json --certificate-oidc-issuer "$ISSUER" "$@") ||
+    return 1
+  said=$(docker cp "$folder/SHA256SUMS" "$checker:/tmp/SHA256SUMS" 2>&1 &&
+    docker cp "$folder/SHA256SUMS.sigstore.json" "$checker:/tmp/SHA256SUMS.sigstore.json" 2>&1 &&
+    docker start -a "$checker" 2>&1) && passed=0 || passed=1
+  docker rm -f "$checker" >/dev/null 2>&1 || true
+  [ "$passed" = 0 ] || printf '%s\n' "$said" >&2
+  return "$passed"
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1"
+  else
+    shasum -a 256 "$1"
+  fi | cut -d ' ' -f 1
+}
+
+# Whether a file is the one a folder's SHA256SUMS names.
+is_signed() {
+  expected=$(awk -v name="$2" '$2 == name { print $1 }' "$1/SHA256SUMS")
+  [ -n "$expected" ] && [ "$(sha256_of "$1/$2")" = "$expected" ]
+}
+EOF
+}
+eval "$(verifier)"
+
+# The release's files, into .release until they are checked: what runs stays as it was if they
+# do not pass.
+get_release() {
+  rm -rf .release
+  mkdir -p .release/deploy .release/before
+  chmod 700 .release
+  [ ! -f compose.yaml ] || cp -p compose.yaml .release/before/
+  [ ! -f .env ] || cp -p .env .release/before/
+  files='compose.yaml .env.example'
+  if [ -f deploy/Caddyfile ]; then
+    say 'Keeping deploy/Caddyfile as it is.'
+  else
+    files="$files deploy/Caddyfile"
+  fi
+  for file in $files; do
+    from=$base
+    # The release's own compose.yaml, not the tag's: it names the seat's image by its digest.
+    if [ "$file" = compose.yaml ] && [ "$verify" = 1 ]; then from=$sums; fi
+    curl -fsSL "$from/$file" -o ".release/$file" || fail "cannot download $from/$file"
+  done
+  if [ "$verify" = 1 ]; then
+    for file in SHA256SUMS SHA256SUMS.sigstore.json; do
+      curl -fsSL "$sums/$file" -o ".release/$file" || fail "cannot download $sums/$file"
+    done
+    signed_sums .release --certificate-identity "$WORKFLOW@refs/tags/v$version" ||
+      fail "cannot verify the signature of release $version, so nothing was changed. The words above
+say why: a signature that does not match, or a machine that does not reach gcr.io and
+tuf-repo-cdn.sigstore.dev. If you checked the release yourself, add --no-verify"
+    for file in $files; do
+      is_signed .release "$file" && continue
+      # Releases up to 0.5.1 sign compose.yaml alone. The example is only read, once .env exists.
+      if ! awk -v name="$file" '$2 == name { found = 1 } END { exit !found }' .release/SHA256SUMS; then
+        if [ "$file" = .env.example ] && [ -f .env ]; then
+          rm .release/.env.example
+          continue
+        fi
+        fail "release $version did not sign $file, so nothing was changed. If you checked the release
+yourself, add --no-verify"
+      fi
+      fail "$file is not the one release $version signed, so nothing was changed"
+    done
+  fi
+  for file in $files; do
+    [ ! -f ".release/$file" ] || mv ".release/$file" "$file"
+  done
+}
+
+# Agentome's images as they were pulled, each against the release's signature. PostgreSQL and
+# Caddy are named by their digests in compose.yaml, which is signed.
+check_images() {
+  for image in $(docker compose config --images | sort -u); do
+    case $image in
+      docker.io/agentome/agentome:* | docker.io/agentome/agentome@*) name=docker.io/agentome/agentome ;;
+      docker.io/agentome/agentome-seat:* | docker.io/agentome/agentome-seat@*) name=docker.io/agentome/agentome-seat ;;
+      *@sha256:*) continue ;;
+      *) say "Not checked: $image, which is not this release's own name."; continue ;;
+    esac
+    digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" |
+      sed -n "s#^\(docker\.io/\)\{0,1\}${name#docker.io/}@##p" | head -n 1)
+    if [ -z "$digest" ] || ! said=$(docker run --rm -e HTTPS_PROXY -e HTTP_PROXY -e NO_PROXY \
+      "$COSIGN" verify "$name@$digest" --certificate-identity "$WORKFLOW@refs/tags/v$version" \
+      --certificate-oidc-issuer "$ISSUER" 2>&1); then
+      printf '%s\n' "${said:-}" >&2
+      put_back
+      docker image rm "$image" >/dev/null 2>&1 || true
+      fail "$image does not have the signature of release $version, so it was not started and the
+folder is as it was. If you checked the image yourself, add --no-verify"
+    fi
+  done
+}
+
+# The folder as it was before this run; a first install is left with nothing to start.
+put_back() {
+  for file in compose.yaml .env; do
+    if [ -f ".release/before/$file" ]; then
+      mv ".release/before/$file" "$file"
+    else
+      rm -f "$file"
+    fi
+  done
 }
 
 # The mark on its plate, one character a pixel: a to x are the 24 greys of the terminal's 256-colour
@@ -226,9 +352,9 @@ Usage: agentome <command>
   status                  what runs, the version and the address
   start | stop | restart  the server and its services
   logs [service]          follow the server's log (app by default)
-  update [--version x.y.z] [--no-backup]
+  update [--version x.y.z] [--no-backup] [--no-verify]
                           a backup into the server's backups/, then the latest release, or the
-                          one named; .env keeps your settings
+                          one named, its signatures checked; .env keeps your settings
   backup [file]           the database, to agentome-<time>.tar.gz here or the file named
   restore <file>          the database from a backup; the server stops meanwhile
   setup-code              the code the first admin types at /setup
@@ -250,6 +376,9 @@ from_here() {
     *) printf '%s/%s' "$here" "$1" ;;
   esac
 }
+EOF
+    verifier
+    cat <<'EOF'
 command=${1:-help}
 [ $# -eq 0 ] || shift
 case $command in
@@ -268,7 +397,25 @@ case $command in
     docker compose logs -f --tail 200 "$@"
     ;;
   update)
-    curl -fsSL "${AGENTOME_INSTALL_URL:-https://agentome.ai/install.sh}" | sh -s -- --yes "$@"
+    # The latest release's own script, run only when that release signed it.
+    url=${AGENTOME_INSTALL_URL:-$RELEASES/latest/download/install.sh}
+    fetched=$(mktemp -d)
+    trap 'rm -rf "$fetched"' EXIT
+    trap 'exit 1' INT TERM HUP
+    curl -fsSL "$url" -o "$fetched/install.sh" || fail "cannot download $url"
+    case " $* " in
+      *' --no-verify '*) ;;
+      *)
+        for file in SHA256SUMS SHA256SUMS.sigstore.json; do
+          curl -fsSL "${url%/*}/$file" -o "$fetched/$file" || fail "cannot download ${url%/*}/$file"
+        done
+        signed_sums "$fetched" --certificate-identity-regexp '^https://github\.com/agentome-ai/agentome/\.github/workflows/release\.yml@refs/tags/v[0-9.]+$' ||
+          fail 'cannot verify the signature of the release, so nothing was updated: the words above say why'
+        is_signed "$fetched" install.sh ||
+          fail 'install.sh is not the one the release signed, so nothing was updated'
+        ;;
+    esac
+    sh "$fetched/install.sh" --yes "$@"
     ;;
   backup)
     file=$(from_here "${1:-agentome-$(date +%F-%H%M%S).tar.gz}")
@@ -351,10 +498,72 @@ set_up() {
     .then((r) => r.json()).then((s) => console.log(s.completed))" </dev/null 2>/dev/null)" = true ]
 }
 
+# Who the port answers. Without HTTPS this machine only: passwords and sessions would cross the
+# network as they are. A server that people open at an address of its own, with no proxy of ours,
+# had its port open to them, or to a proxy of theirs, and keeps it.
+settle_port() {
+  address=$(env_value AGENTOME_PUBLIC_URL)
+  was=$(env_value AGENTOME_HTTP_PORT)
+  outside=0
+  case $address in
+    '' | http://localhost | http://localhost[:/]* | http://127.* | 'http://[::1]'*) ;;
+    *) [ -n "$(env_value AGENTOME_PROXY_HOST)" ] || outside=1 ;;
+  esac
+  if [ "$outside" = 1 ]; then
+    if [ -n "$port" ]; then
+      set_env AGENTOME_HTTP_PORT "0.0.0.0:$port"
+    elif [ -z "$was" ]; then
+      set_env AGENTOME_HTTP_PORT 0.0.0.0:3000
+      say "Port 3000 stays open to the network, for $address: AGENTOME_HTTP_PORT=0.0.0.0:3000 in .env."
+      say 'Where the HTTPS proxy runs on this machine, 127.0.0.1:3000 closes it.'
+    fi
+    return
+  fi
+  case ${port:-$was} in
+    '' | *[!0-9]*) return ;;
+  esac
+  set_env AGENTOME_HTTP_PORT "127.0.0.1:${port:-$was}"
+  [ -n "$(env_value AGENTOME_PROXY_HOST)" ] ||
+    set_env AGENTOME_PUBLIC_URL "http://localhost:${port:-$was}"
+  [ -n "$port" ] || say "Port $was answers this machine only now. To open it to the network:
+AGENTOME_HTTP_PORT=0.0.0.0:$was in .env."
+}
+
+# A server seat that ran on this machine's kernel goes on: its guard no longer does that unasked.
+settle_seat() {
+  [ "$updating" = 1 ] && [ "$gvisor" = 0 ] && [ -z "$(env_value AGENTOME_SEAT_RUNTIME)" ] || return 0
+  case ",$(env_value COMPOSE_PROFILES)," in
+    *,server-seat,*) ;;
+    *) [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
+      --filter label=com.docker.compose.service=seat 2>/dev/null)" ] || return 0 ;;
+  esac
+  set_env AGENTOME_SEAT_RUNTIME runc
+  say "The server seat runs agents on this machine's kernel, as before: AGENTOME_SEAT_RUNTIME=runc in .env."
+  say 'With gVisor each run has a kernel of its own: install it, then remove that line.'
+}
+
+# A database made with the default password gets one of its own, over the socket inside its own
+# container, which asks for none. .env is ready before the change and moves into place right after.
+own_password() {
+  [ "$updating" = 1 ] && [ -z "$(env_value AGENTOME_POSTGRES_PASSWORD)" ] || return 0
+  [ -n "$(docker compose ps -q postgres 2>/dev/null)" ] || return 0
+  password=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
+  cp .env .env.before
+  set_env AGENTOME_POSTGRES_PASSWORD "$password"
+  if printf "ALTER USER agentome PASSWORD '%s';\n" "$password" |
+    docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U agentome -d agentome >/dev/null 2>&1; then
+    rm .env.before
+    say 'The database had the default password: it has one of its own now, in .env.'
+  else
+    mv .env.before .env
+    say 'The database keeps its default password: it could not be changed now. The next update tries again.'
+  fi
+}
+
 # Called on the last line: under `curl | sh` nothing runs before the whole script is in, and
 # no command reads the rest of the script from the pipe.
 main() {
-  dir='' domain='' local=0 port='' places='' version=$RELEASE yes=0 backup=1 named=''
+  dir='' domain='' local=0 port='' places='' version=$RELEASE yes=0 backup=1 verify=1 named=''
   while [ $# -gt 0 ]; do
     case $1 in
       --dir) [ $# -ge 2 ] || fail '--dir needs a folder'; dir=$2; shift ;;
@@ -365,6 +574,7 @@ main() {
       --no-places) places=n ;;
       --version) [ $# -ge 2 ] || fail '--version needs a release, such as 0.3.0'; version=$2; shift ;;
       --no-backup) backup=0 ;;
+      --no-verify) verify=0 ;;
       --yes | -y) yes=1 ;;
       --help | -h) usage; exit 0 ;;
       *) usage >&2; fail "unknown option $1" ;;
@@ -375,12 +585,21 @@ main() {
     *[!0-9.]* | '' ) fail "$version is not a release, such as 0.3.0" ;;
   esac
   base="${AGENTOME_INSTALL_BASE:-https://raw.githubusercontent.com/agentome-ai/agentome/v$version}"
+  sums="${AGENTOME_INSTALL_BASE:-$RELEASES/download/v$version}"
 
   banner
   command -v curl >/dev/null 2>&1 || fail 'curl is not installed'
   command -v docker >/dev/null 2>&1 || fail 'Docker is not installed: https://docs.docker.com/engine/install/'
   docker compose version >/dev/null 2>&1 || fail 'the Docker Compose plugin is missing: https://docs.docker.com/compose/install/'
   docker info >/dev/null 2>&1 || fail 'cannot reach Docker: start it, or run this as a user of the docker group'
+  # Only from 28 on can a network be closed to the host as well: compose.yaml asks for it, and an
+  # older Docker either refuses it or, worse, says nothing and leaves the host open.
+  engine=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)
+  case ${engine%%.*} in
+    '' | *[!0-9]*) ;;
+    *) [ "${engine%%.*}" -ge 28 ] || fail "Docker Engine $engine is too old: Agentome needs 28 or later, which can close
+the agents' networks to this machine. Update Docker, then run this again; nothing was changed" ;;
+  esac
 
   # A folder that has a .env already is an installation to update: its settings stay, unless a
   # flag changes one. Run in the installation's own folder, or beside it in ./agentome.
@@ -470,14 +689,7 @@ main() {
   fi
 
   say "Downloading Agentome $version into $dir"
-  download compose.yaml
-  download .env.example
-  if [ -f deploy/Caddyfile ]; then
-    say 'Keeping deploy/Caddyfile as it is.'
-  else
-    download deploy/Caddyfile
-  fi
-
+  get_release
   umask 077
   [ -f .env ] || cp .env.example .env
   set_env AGENTOME_VERSION "$version"
@@ -486,7 +698,8 @@ main() {
     set_env AGENTOME_PUBLIC_URL "https://$domain"
     add_profile proxy
   fi
-  [ -z "$port" ] || set_env AGENTOME_HTTP_PORT "$port"
+  settle_port
+  settle_seat
   if [ "$places" = y ]; then
     set_env AGENTOME_PLACE_LAUNCHER_URL http://place-launcher:8080
     add_profile places
@@ -511,8 +724,18 @@ main() {
     say 'Made a password for the database, in .env.'
   fi
 
-  docker compose pull || fail 'cannot pull the images from Docker Hub; check that this machine
+  docker compose pull || {
+    put_back
+    fail 'cannot pull the images from Docker Hub; check that this machine
   reaches docker.io, or set --version to a release that exists'
+  }
+  if [ "$verify" = 1 ]; then
+    check_images
+  else
+    say 'The signatures were not checked, as you chose.'
+  fi
+  rm -rf .release
+  own_password
   docker compose up -d --wait --wait-timeout 180 ||
     fail "not healthy after three minutes: see docker compose logs app${archive:+
 The backup is $archive}${back:+

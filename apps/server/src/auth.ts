@@ -14,7 +14,7 @@ import {
   users,
   verifications,
 } from '@agentome/db';
-import { betterAuth } from 'better-auth';
+import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError } from 'better-auth/api';
 import { genericOAuth, keycloak } from 'better-auth/plugins/generic-oauth';
@@ -27,6 +27,8 @@ import { bearerToken, hashSecret } from './tokens.js';
 import { licenseRequired } from './license/service.js';
 import { afterPasswordReset } from './password-reset.js';
 import { mayComeIn, setRoleFromGroup } from './roles.js';
+import { hashingSessionTokens } from './session-tokens.js';
+import { signInGuard, useCode } from './sign-in-guard.js';
 
 // better-auth takes the client address, for its rate limit and the session record, from this
 // header only. The server sets it from request.ip and drops a value the client sent.
@@ -58,6 +60,10 @@ export function createAuth(
     userGroup: config.keycloak?.userGroup,
     passwordSignIn: config.passwordSignIn,
   });
+  const adapter = drizzleAdapter(db, {
+    provider: 'pg',
+    schema: { users, sessions, accounts, verifications, twoFactors },
+  });
   return betterAuth({
     appName: 'Agentome',
     // The origin only: the server answers at /api/auth even behind a proxy that adds a path.
@@ -65,10 +71,7 @@ export function createAuth(
     basePath: '/api/auth',
     secret: deriveKey(config.secretKey, 'better-auth'),
     trustedOrigins: [origin],
-    database: drizzleAdapter(db, {
-      provider: 'pg',
-      schema: { users, sessions, accounts, verifications, twoFactors },
-    }),
+    database: (options: BetterAuthOptions) => hashingSessionTokens(adapter(options)),
     user: {
       modelName: 'users',
       additionalFields: {
@@ -98,7 +101,8 @@ export function createAuth(
       // a realm user who set someone else's address unverified cannot take over their account.
       accountLinking: { enabled: true },
     },
-    verification: { modelName: 'verifications' },
+    // A link for a new password is one of these: the database keeps its hash only.
+    verification: { modelName: 'verifications', storeIdentifier: 'hashed' },
     emailAndPassword: {
       // Off, only Keycloak signs people in, with its second factor.
       enabled: config.passwordSignIn,
@@ -115,8 +119,8 @@ export function createAuth(
     },
     // People join through /setup and invitations, which create their accounts themselves.
     disabledPaths: ['/sign-up/email'],
-    // In memory, per instance; sign-in allows 3 attempts in 10 s per address.
-    rateLimit: { enabled: true, storage: 'memory' },
+    // sign-in-guard.ts counts instead, by account as well as by address.
+    rateLimit: { enabled: false },
     advanced: {
       cookiePrefix: 'agentome',
       useSecureCookies: secure,
@@ -399,13 +403,38 @@ const exposed = new Set([
   '/api/auth/reset-password',
 ]);
 
+// Those that ask a signed-in person's password again: a session left open must not become a way
+// to guess it.
+const asksPassword = new Set([
+  '/api/auth/two-factor/enable',
+  '/api/auth/two-factor/disable',
+  '/api/auth/two-factor/generate-backup-codes',
+  '/api/auth/change-password',
+]);
+
 /** better-auth's sign-in, sign-out and password change, behind the Fastify router. */
 export const authRoutes: FastifyPluginAsyncZod<{
+  db: Db;
   auth: Auth;
   publicUrl: string;
   /** Whether Keycloak may sign anyone in: a license matter. */
   keycloakAllowed: () => Promise<boolean>;
-}> = async (app, { auth, publicUrl, keycloakAllowed }) => {
+}> = async (app, { db, auth, publicUrl, keycloakAllowed }) => {
+  const guard = signInGuard(async (email, address) => {
+    const [found] = await db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .innerJoin(users, eq(users.id, sessions.userId))
+      .where(
+        and(
+          eq(users.email, email),
+          eq(sessions.ipAddress, address),
+          gt(sessions.expiresAt, new Date()),
+        ),
+      )
+      .limit(1);
+    return found !== undefined;
+  });
   app.post('/api/auth/*', { schema: { hide: true } }, async (request, reply) => {
     const url = new URL(request.url, publicUrl);
     if (!exposed.has(url.pathname))
@@ -418,17 +447,28 @@ export const authRoutes: FastifyPluginAsyncZod<{
     if (url.pathname === '/api/auth/sign-in/social' && !(await keycloakAllowed())) {
       throw licenseRequired('keycloak');
     }
+    if (url.pathname !== '/api/auth/sign-out') guard.address(request);
     const headers = webHeaders(request);
+    if (asksPassword.has(url.pathname)) {
+      const session = await auth.api.getSession({ headers, query: { disableRefresh: true } });
+      if (session) guard.person(session.user.id);
+    }
+    const email = url.pathname === '/api/auth/sign-in/email' ? textOf(request.body, 'email') : '';
+    const tried = email ? await guard.password(request, email) : undefined;
     // Fastify has parsed the JSON already; better-auth reads it again from the body.
     headers.set('content-type', 'application/json');
     const body = JSON.stringify(request.body ?? {});
     const response = await auth.handler(new Request(url, { method: 'POST', headers, body }));
+    if (response.status !== 401) tried?.right();
+    const text = await response.text();
+    if (url.pathname === '/api/auth/two-factor/verify-totp' && response.ok) {
+      await onlyOnce(db, request, response, text);
+    }
     response.headers.forEach((value, key) => {
       if (key !== 'set-cookie' && key !== 'content-length') reply.header(key, value);
     });
     forwardCookies(response.headers, reply);
     reply.status(response.status);
-    const text = await response.text();
     if (response.ok) return reply.send(text);
     return reply.type('application/json').send({ error: authError(response, text) });
   });
@@ -448,6 +488,20 @@ export const authRoutes: FastifyPluginAsyncZod<{
   });
 };
 
+// better-auth takes the same code again while its half minute lasts, so someone who watched it
+// typed could sign in with it too. The session it just opened for them is ended here.
+async function onlyOnce(db: Db, request: FastifyRequest, response: Response, text: string) {
+  const { user, token } = parseJson(text);
+  const userId = textOf(user, 'id');
+  if (useCode(userId, textOf(request.body, 'code'))) return;
+  // No new cookie: a person who is signed in confirmed a code, and nothing was opened.
+  if (response.headers.getSetCookie().length === 0) return;
+  await db
+    .delete(sessions)
+    .where(and(eq(sessions.userId, userId), eq(sessions.token, hashSecret(String(token)))));
+  throw new AppError('invalid_code', 'This code was used already. Enter the next one.');
+}
+
 // better-auth answers errors as { code: 'INVALID_EMAIL_OR_PASSWORD', message }; the API
 // answers every error as { error: { code, message } } with a lower-case code.
 function authError(response: Response, body: string) {
@@ -458,6 +512,14 @@ function authError(response: Response, body: string) {
     code: typeof code === 'string' ? code.toLowerCase() : fallback,
     message: typeof message === 'string' ? message : response.statusText,
   };
+}
+
+function textOf(body: unknown, field: string): string {
+  const value =
+    typeof body === 'object' && body !== null
+      ? (body as Record<string, unknown>)[field]
+      : undefined;
+  return typeof value === 'string' ? value : '';
 }
 
 const hasIdToken = (body: unknown) =>

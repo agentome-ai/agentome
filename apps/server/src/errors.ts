@@ -13,6 +13,7 @@ const statusByCode = {
   pairing_code_expired: 400,
   // better-auth's code for a wrong current password (change-password), and ours too.
   invalid_password: 400,
+  invalid_code: 401,
   invalid_license: 400,
   unauthorized: 401,
   forbidden: 403,

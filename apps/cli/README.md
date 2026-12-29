@@ -12,7 +12,7 @@ Or without installing it, with `npx agentome …`. Node.js 20 or later.
 
 ## Install the server
 
-On a Linux or macOS machine with Docker Engine 25 or later and its Compose plugin:
+On a Linux or macOS machine with Docker Engine 28 or later and its Compose plugin:
 
 ```sh
 agentome install
@@ -20,7 +20,8 @@ agentome install
 
 It asks for the folder, the address people will open (a domain for HTTPS, or this machine only)
 and whether people get their own places on the server, where their agents run with nothing
-installed on their computers. Then it downloads the release's `compose.yaml`, makes a database
+installed on their computers. Then it downloads the release's `compose.yaml` and images, checks
+that the release signed them (`--no-verify` leaves that out), makes a database
 password of its own, starts the server and prints the address of the first-run setup with its
 code. The same without questions:
 
@@ -48,7 +49,8 @@ agentome connect <code> <server>
 ```
 
 The code comes from Admin, Computers, in your company's Agentome. The program downloads the
-worker from your server, checks it against its checksum, connects it and starts it as a service of
+worker from your server and takes it only when it is the one that server's release published on
+GitHub (`--trust-server` takes it on the server's word), connects it and starts it as a service of
 your session on macOS, Linux or Windows. `agentome connect status` says what it is doing;
 `agentome connect update` puts in the worker of the server's current release.
 

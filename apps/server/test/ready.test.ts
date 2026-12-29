@@ -54,9 +54,7 @@ describe('the server on a real database', () => {
   });
 
   it('documents the routes in the OpenAPI document', async () => {
-    const response = await app.inject({ method: 'GET', url: '/openapi.json' });
-    expect(response.statusCode).toBe(200);
-    const document: { openapi: string; paths: Record<string, unknown> } = response.json();
+    const document = app.swagger() as { openapi: string; paths: Record<string, unknown> };
     expect(document.openapi).toMatch(/^3\./);
     expect(Object.keys(document.paths)).toEqual(
       expect.arrayContaining([

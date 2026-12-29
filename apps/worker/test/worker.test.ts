@@ -18,6 +18,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { main } from '../src/cli.js';
 import type { LaunchPackage } from '../src/client.js';
+import { readConnection, writeConnection } from '../src/config.js';
 import type { Connection, Log } from '../src/config.js';
 import { DISCONNECTED, runWorker } from '../src/loop.js';
 import type { WorkerOptions } from '../src/loop.js';
@@ -154,6 +155,16 @@ describe('the seat', () => {
     const claimed = fake.logLines.find((line) => line.message.includes('claimed'));
     expect(claimed).toMatchObject({ level: 'info', runId: run.launch.run.id });
     expect(fake.logLines.map((line) => line.message)).toContain('worker stopped');
+  });
+
+  it('runs no agent with a Claude Code too old to be kept from the files around the clone', async () => {
+    const run = fake.enqueue(launchPackage({ repository: origin }));
+    const worker = start({ CLAUDE_FAKE_VERSION: '2.1.279 (Claude Code)' });
+    await waitFor(() => run.finish !== undefined);
+    worker.stop();
+    await worker.done;
+    expect(run.finish).toMatchObject({ status: 'failed', errorCode: 'sandbox_unavailable' });
+    expect(JSON.stringify(transcript(run))).toContain('claude update');
   });
 
   it('claims a run, works in a clone, reports the transcript, the commits and the usage, and cleans up', async () => {
@@ -443,6 +454,35 @@ describe('the seat', () => {
     expect(fake.claims).toBeLessThanOrEqual(2);
     worker.stop();
     await worker.done;
+  });
+
+  it('takes no run on Windows until the person there agrees, whatever the server sends', async () => {
+    const real = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const launch = launchPackage();
+      fake.enqueue(launch);
+      const worker = start();
+      await waitFor(() =>
+        worker.logs.some((line) => line.includes(`run ${launch.run.id} not started`)),
+      );
+      expect(fake.claimQuery?.get('consent')).toBe('no');
+      expect(existsSync(record)).toBe(false);
+      worker.stop();
+      await worker.done;
+      const env = { AGENTOME_WORKER_HOME: home };
+      writeConnection(home, connection);
+      expect(await main(['allow-without-sandbox'], env)).toBe(0);
+      expect(readConnection(home)).toEqual({ ...connection, withoutSandbox: true });
+      const after = start();
+      await waitFor(() => fake.claimQuery?.get('consent') === null);
+      after.stop();
+      await after.done;
+      expect(await main(['allow-without-sandbox', '--off'], env)).toBe(0);
+      expect(readConnection(home)).toEqual(connection);
+    } finally {
+      if (real) Object.defineProperty(process, 'platform', real);
+    }
   });
 
   it('answers in a chat while it works on a task, one answer after another', async () => {

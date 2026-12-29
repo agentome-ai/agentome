@@ -12,6 +12,7 @@ import {
 import { Link } from 'react-router';
 import { type Key, t, tn } from '../i18n';
 import { frame, PageHeader } from '../shell/page-header';
+import { Button } from '../ui/button';
 import { cn } from '../ui/cn';
 import { buildLabel, HOW_TO_UPDATE, useVersion } from './version';
 
@@ -83,7 +84,7 @@ const groups: {
  * hairline between its rows on a desk, the phone's raised groups on a phone.
  */
 export function AdminPage() {
-  const { build, newer, checked } = useVersion();
+  const { build, newer, checked, unanswered, checking, check } = useVersion();
   const link = 'font-medium text-ink underline underline-offset-2';
   return (
     <>
@@ -150,6 +151,11 @@ export function AdminPage() {
                     <span className="block text-ink-2 max-md:text-small max-md:text-ink-3">
                       {buildLabel(build)}
                     </span>
+                    {unanswered && (
+                      <span role="status" className="block text-small text-ink-3">
+                        {t('admin.checkUnanswered')}
+                      </span>
+                    )}
                   </span>
                   {newer ? (
                     <a
@@ -160,9 +166,15 @@ export function AdminPage() {
                     >
                       {t('admin.isOut', { version: newer.version })}
                     </a>
+                  ) : checked ? (
+                    <span role="status" className="shrink-0 text-small text-ink-3">
+                      {t('admin.upToDate')}
+                    </span>
                   ) : (
-                    checked && (
-                      <span className="shrink-0 text-small text-ink-3">{t('admin.upToDate')}</span>
+                    check && (
+                      <Button variant="secondary" disabled={checking} onClick={() => void check()}>
+                        {t(checking ? 'admin.checking' : 'admin.checkUpdates')}
+                      </Button>
                     )
                   )}
                 </li>

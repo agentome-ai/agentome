@@ -105,7 +105,7 @@ const DESCRIPTION = `Everything the Agentome web app does goes through this API,
 tasks, follow runs, decide approvals, set up agents and projects.
 
 **Address.** Your installation's address with the paths below, such as
-\`https://agentome.example.com/api/agents\`. Each server describes its own API at \`/openapi.json\`.
+\`https://agentome.example.com/api/agents\`. Each server describes its own API at \`/openapi.json\`, to the same token.
 
 **Signing in.** Make a token in Agentome under your name, **API tokens**, and send it in the
 \`Authorization\` header: \`Authorization: Bearer <token>\`. The token acts as you and can do what you

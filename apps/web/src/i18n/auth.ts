@@ -7,8 +7,8 @@ export const auth = {
     'Неверный email или пароль. Проверьте оба поля и попробуйте ещё раз.',
   ],
   'auth.error.rateLimited': [
-    'Too many attempts. Wait 10 seconds, then try again.',
-    'Слишком много попыток. Подождите 10 секунд и попробуйте ещё раз.',
+    'Too many attempts. Wait a few minutes, then try again.',
+    'Слишком много попыток. Подождите несколько минут и попробуйте ещё раз.',
   ],
   'auth.error.code': [
     'That code is wrong or has expired. Enter the one your app shows now.',

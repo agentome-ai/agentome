@@ -182,8 +182,17 @@ export async function syncDue(db: Db, key: Buffer, minutes: number): Promise<voi
 }
 
 /** The documents of an agent's projects: only these are its to search and read. */
-const ofAgent = (agentId: string) =>
-  and(eq(projectAgents.projectId, knowledgeSources.projectId), eq(projectAgents.agentId, agentId));
+/** Whose documents a call may read: the run's agent, and its task's project when it has one. */
+export type Reader = { agentId: string; projectId: string | null };
+
+// Of the project the run works on, no other of the agent's: what one project's repository tells an
+// agent must not have it carry another's documents out. A run of no project reads all of them.
+const readableBy = ({ agentId, projectId }: Reader) =>
+  and(
+    eq(projectAgents.projectId, knowledgeSources.projectId),
+    eq(projectAgents.agentId, agentId),
+    projectId === null ? undefined : eq(projectAgents.projectId, projectId),
+  );
 
 const fields = {
   id: knowledgeDocuments.id,
@@ -192,7 +201,7 @@ const fields = {
   title: knowledgeDocuments.title,
 };
 
-export async function searchKnowledge(db: Db, agentId: string, query: string, limit: number) {
+export async function searchKnowledge(db: Db, reader: Reader, query: string, limit: number) {
   // As the column is built (schema.ts): word forms of Russian and English; quotes, "or" and a
   // minus work as in a web search.
   const q = sql`websearch_to_tsquery('russian', ${query})`;
@@ -203,18 +212,18 @@ export async function searchKnowledge(db: Db, agentId: string, query: string, li
     })
     .from(knowledgeDocuments)
     .innerJoin(knowledgeSources, eq(knowledgeSources.id, knowledgeDocuments.sourceId))
-    .innerJoin(projectAgents, ofAgent(agentId))
+    .innerJoin(projectAgents, readableBy(reader))
     .where(sql`${knowledgeDocuments.tsv} @@ ${q}`)
     .orderBy(desc(sql`ts_rank(${knowledgeDocuments.tsv}, ${q})`))
     .limit(limit);
 }
 
-export async function readKnowledge(db: Db, agentId: string, id: string) {
+export async function readKnowledge(db: Db, reader: Reader, id: string) {
   const [found] = await db
     .select({ ...fields, content: knowledgeDocuments.content })
     .from(knowledgeDocuments)
     .innerJoin(knowledgeSources, eq(knowledgeSources.id, knowledgeDocuments.sourceId))
-    .innerJoin(projectAgents, ofAgent(agentId))
+    .innerJoin(projectAgents, readableBy(reader))
     .where(eq(knowledgeDocuments.id, id));
   return found ?? null;
 }

@@ -7,12 +7,14 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   accounts,
+  apiTokens,
   createDb,
   type Db,
   eq,
   installation,
   invitations,
   migrate,
+  seats,
   sessions,
   users,
 } from '@agentome/db';
@@ -23,6 +25,8 @@ import { buildApp } from '../src/app.js';
 import { ConfigError, loadConfig } from '../src/config.js';
 import { setupCode } from '../src/setup-code.js';
 import { passwordResetLink } from '../src/password-reset.js';
+import { usedCodes } from '../src/sign-in-guard.js';
+import { hashSecret, newToken } from '../src/tokens.js';
 import { prepareInstallation } from '../src/setup.js';
 
 const publicUrl = 'http://agentome.test';
@@ -128,6 +132,8 @@ async function signIn(email: string, password: string) {
   }
   const secret = secrets.get(email.toLowerCase());
   if (!secret) throw new Error(`${email} has no authenticator secret in this suite`);
+  // One code opens one session; these tests open many in its half minute.
+  usedCodes.forget();
   const verify = await call('POST', '/api/auth/two-factor/verify-totp', {
     cookie: cookieOf(response),
     body: { code: totp(secret) },
@@ -157,9 +163,10 @@ describe('before the setup', () => {
       keycloak: false,
       password: true,
     });
-    for (const url of ['/health', '/ready', '/openapi.json']) {
+    for (const url of ['/health', '/ready']) {
       expect((await call('GET', url)).statusCode).toBe(200);
     }
+    expect((await call('GET', '/openapi.json')).statusCode).toBe(401);
   });
 
   it('refuses a password shorter than 12 characters', async () => {
@@ -304,6 +311,7 @@ describe('signing in', () => {
       headers,
     });
     expect(password.statusCode).toBe(200);
+    usedCodes.forget();
     const response = await server.inject({
       method: 'POST',
       url: '/api/auth/two-factor/verify-totp',
@@ -328,7 +336,7 @@ describe('signing in', () => {
         const [session] = await db
           .select({ ipAddress: sessions.ipAddress })
           .from(sessions)
-          .where(eq(sessions.token, response.json<{ token: string }>().token));
+          .where(eq(sessions.token, hashSecret(response.json<{ token: string }>().token)));
         expect(session?.ipAddress).toBe(address);
       }
     } finally {
@@ -350,28 +358,12 @@ describe('signing in', () => {
         const [session] = await db
           .select({ ipAddress: sessions.ipAddress })
           .from(sessions)
-          .where(eq(sessions.token, response.json<{ token: string }>().token));
+          .where(eq(sessions.token, hashSecret(response.json<{ token: string }>().token)));
         expect(session?.ipAddress).toBe(address);
       }
     } finally {
       await proxied.close();
     }
-  });
-
-  it('limits sign-in attempts from one address, whatever it claims to be', async () => {
-    const address = nextAddress();
-    const statuses: number[] = [];
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const response = await app.inject({
-        method: 'POST',
-        url: '/api/auth/sign-in/email',
-        payload: { email: 'ann@example.com', password: 'wrong password!!' },
-        remoteAddress: address,
-        headers: { origin: publicUrl, 'x-agentome-client-ip': `192.0.2.${attempt}` },
-      });
-      statuses.push(response.statusCode);
-    }
-    expect(statuses).toEqual([401, 401, 401, 429]);
   });
 });
 
@@ -495,6 +487,14 @@ describe('a disabled person', () => {
       expiresAt: new Date(Date.now() + 60_000),
     });
 
+    const userId = bob?.id ?? '';
+    await db.insert(apiTokens).values({ userId, name: 'ci', tokenHash: newToken().hash });
+    const computer = { ownerUserId: userId, engines: ['claude-code' as const], name: 'mac' };
+    await db.insert(seats).values([
+      { ...computer, kind: 'subscription-laptop', tokenHash: newToken().hash },
+      { ...computer, kind: 'subscription-server', tokenHash: newToken().hash },
+    ]);
+
     const disabled = await call('PATCH', `/api/users/${bob?.id}`, {
       cookie: adminCookie,
       body: { disabled: true },
@@ -529,6 +529,15 @@ describe('a disabled person', () => {
       body: { disabled: false },
     });
     await signIn(member.email, member.password);
+    // What Bob held outside the server stays dead; his place on it wakes with him.
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, userId))).toMatchObject([
+      { revokedAt: expect.any(Date) },
+    ]);
+    const theirs = await db.select().from(seats).where(eq(seats.ownerUserId, userId));
+    expect(theirs.map(({ kind, status }) => `${kind} ${status}`).sort()).toEqual([
+      'subscription-laptop revoked',
+      'subscription-server active',
+    ]);
   });
 
   it('cannot be the admin themselves, whatever the case of the id', async () => {
@@ -695,6 +704,27 @@ describe('the account', () => {
     await signIn('carol.diaz@example.com', carol.password);
   });
 
+  it('answers a change of nothing with the person as they are', async () => {
+    const same = await call('PATCH', '/api/me', { cookie, body: {} });
+    expect(same.statusCode).toBe(200);
+    expect(same.json()).toMatchObject({ email: 'carol.diaz@example.com' });
+  });
+
+  it('lets nobody guess the password by changing the email', async () => {
+    const { token } = await invite(await signIn(admin.email, admin.password));
+    const dave = { name: 'Dave', email: 'dave@example.com', password: 'dave long password' };
+    const daves = cookieOf(await call('POST', `/api/invitations/${token}/accept`, { body: dave }));
+    const guess = async () => {
+      const body = { email: 'dave.new@example.com', currentPassword: 'a guess' };
+      return (await call('PATCH', '/api/me', { cookie: daves, body })).statusCode;
+    };
+    for (let n = 0; n < 10; n++) expect(await guess()).toBe(400);
+    expect(await guess()).toBe(429);
+    // What takes no password is not held up.
+    const renamed = await call('PATCH', '/api/me', { cookie: daves, body: { name: 'David' } });
+    expect(renamed.statusCode).toBe(200);
+  });
+
   it('changes the password with the current one and signs the other devices out', async () => {
     const other = await signIn('carol.diaz@example.com', carol.password);
     const wrong = await call('POST', '/api/auth/change-password', {
@@ -774,12 +804,39 @@ describe('the second step', () => {
     });
     expect(wrong.statusCode).toBe(401);
     expect(wrong.json()).toMatchObject({ error: { code: 'invalid_code' } });
+    usedCodes.forget();
     const right = await call('POST', '/api/auth/two-factor/verify-totp', {
       cookie: pending,
       body: { code: totp(secrets.get(eve.email) ?? '') },
     });
     expect(right.statusCode).toBe(200);
     expect((await call('GET', '/api/me', { cookie: cookieOf(right) })).statusCode).toBe(200);
+  });
+
+  it('opens one session with one code, though the code lasts longer', async () => {
+    usedCodes.forget();
+    const [row] = await db.select({ id: users.id }).from(users).where(eq(users.email, eve.email));
+    const code = totp(secrets.get(eve.email) ?? '');
+    const open = () => db.$count(sessions, eq(sessions.userId, row?.id ?? ''));
+    const before = await open();
+    const answers = [];
+    for (let time = 0; time < 2; time++) {
+      const password = await call('POST', '/api/auth/sign-in/email', {
+        body: { email: eve.email, password: eve.password },
+      });
+      answers.push(
+        await call('POST', '/api/auth/two-factor/verify-totp', {
+          cookie: cookieOf(password),
+          body: { code },
+        }),
+      );
+    }
+    const [first, second] = answers;
+    expect(first?.statusCode).toBe(200);
+    expect(second?.statusCode).toBe(401);
+    expect(second?.json()).toMatchObject({ error: { code: 'invalid_code' } });
+    expect(second?.headers['set-cookie']).toBeUndefined();
+    expect(await open()).toBe(before + 1);
   });
 
   it('takes a backup code once, instead of the app', async () => {
@@ -963,6 +1020,86 @@ describe('a forgotten password', () => {
     });
     expect(refused.statusCode).toBe(403);
     await db.update(users).set({ disabledAt: null }).where(eq(users.email, dana.email));
+  });
+});
+
+describe('guessing at a password', () => {
+  const guess = (address: string, email: string, headers: Record<string, string> = {}) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/auth/sign-in/email',
+      payload: { email, password: 'wrong password!!' },
+      remoteAddress: address,
+      headers: { origin: publicUrl, ...headers },
+    });
+
+  it('stops wrong passwords for one account from one address, whatever it claims to be', async () => {
+    const address = nextAddress();
+    const statuses = await Promise.all(
+      Array.from({ length: 12 }, (_, attempt) =>
+        guess(address, attempt % 2 ? 'ann@example.com' : 'ANN@example.com', {
+          'x-agentome-client-ip': `192.0.2.${attempt}`,
+        }),
+      ),
+    ).then((responses) => responses.map(({ statusCode }) => statusCode).sort());
+    expect(statuses).toEqual([...Array.from({ length: 10 }, () => 401), 429, 429]);
+    // The right password waits there as well, and works elsewhere.
+    const right = await call('POST', '/api/auth/sign-in/email', { body: admin, address });
+    expect(right.statusCode).toBe(429);
+    await signIn(admin.email, admin.password);
+  });
+
+  it('stops one address that tries many accounts, but not everyone behind an unnamed proxy', async () => {
+    const codes = async (headers?: Record<string, string>) => {
+      const address = nextAddress();
+      const answers: number[] = [];
+      for (let n = 0; n < 21; n++) {
+        answers.push((await guess(address, `nobody${n}@example.com`, headers)).statusCode);
+      }
+      return answers;
+    };
+    expect((await codes()).at(-1)).toBe(429);
+    expect(await codes({ 'x-forwarded-for': '203.0.113.7' })).not.toContain(429);
+  }, 30_000);
+
+  it('keeps an account that many addresses guess at for those who know it', async () => {
+    const home = nextAddress();
+    const email = 'crowd@example.com';
+    const password = 'the crowd wants this';
+    const { token } = await invite(await signIn(admin.email, admin.password));
+    await call('POST', `/api/invitations/${token}/accept`, {
+      body: { name: 'Cro', email, password },
+      address: home,
+    });
+    await Promise.all(Array.from({ length: 100 }, () => guess(nextAddress(), email)));
+    const from = (address: string) =>
+      call('POST', '/api/auth/sign-in/email', { body: { email, password }, address });
+    expect((await from(nextAddress())).statusCode).toBe(429);
+    expect((await from(home)).statusCode).toBe(200);
+  }, 60_000);
+
+  it('keeps only the hash of a session token, and the session goes on after half its life', async () => {
+    const hal = { name: 'Hal', email: 'hal@example.com', password: 'hal long password' };
+    const invited = await invite(await signIn(admin.email, admin.password));
+    await call('POST', `/api/invitations/${invited.token}/accept`, { body: hal });
+    const response = await call('POST', '/api/auth/sign-in/email', { body: hal });
+    const { token } = response.json<{ token: string }>();
+    expect(await db.select().from(sessions).where(eq(sessions.token, token))).toEqual([]);
+    const mine = eq(sessions.token, hashSecret(token));
+    // Old enough to be extended: the cookie is signed anew, with the token and not its hash.
+    await db
+      .update(sessions)
+      .set({ expiresAt: new Date(Date.now() + 86_400_000) })
+      .where(mine);
+    const me = await call('GET', '/api/me', { cookie: cookieOf(response) });
+    expect(me.statusCode).toBe(200);
+    expect(cookieOf(me)).toContain(token);
+    const again = await call('GET', '/api/me', { cookie: cookieOf(me) });
+    expect(again.statusCode).toBe(200);
+    // What the database holds signs nobody in, even with the installation's key.
+    const [, signed = ''] = cookieOf(response).split('=');
+    const stolen = cookieOf(response).replace(signed, signed.replace(token, hashSecret(token)));
+    expect((await call('GET', '/api/me', { cookie: stolen })).statusCode).toBe(401);
   });
 });
 

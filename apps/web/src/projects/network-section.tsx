@@ -47,7 +47,7 @@ const MODES: { value: NetworkMode; label: string; says: string }[] = [
   {
     value: 'development',
     label: 'Development',
-    says: 'Runs also reach PyPI, npm, GitHub, GitHub Container Registry and Docker Hub, at public addresses.',
+    says: 'Runs also reach PyPI, npm, GitHub, GitHub Container Registry and Docker Hub, where anyone can have an account: a run could send code there.',
   },
   {
     value: 'open',
@@ -93,8 +93,9 @@ export function NetworkSection(props: {
   const [busy, setBusy] = useState(false);
   // The refused host an admin is about to allow: asked first, its whole name shown.
   const [allowing, setAllowing] = useState<Refused>();
-  // Open lets a run send what it read anywhere: asked first.
+  // Both lead to accounts that are not the company's, where a run could send what it read: asked first.
   const [opening, setOpening] = useState(false);
+  const [wider, setWider] = useState<'development' | 'open'>('open');
   const mode = MODES.find((one) => one.value === project.networkMode) ?? MODES[0];
 
   const loadRefused = useCallback(async () => {
@@ -141,12 +142,14 @@ export function NetworkSection(props: {
               value={project.networkMode}
               disabled={busy}
               onValueChange={(value) => {
-                if (value === 'open') setOpening(true);
-                else
-                  void save(
-                    { networkMode: value as NetworkMode },
-                    'Couldn’t change the network mode',
-                  );
+                const next = value as NetworkMode;
+                // From Open, Development takes hosts away: nothing to ask.
+                if (next === 'closed' || project.networkMode === 'open') {
+                  void save({ networkMode: next }, 'Couldn’t change the network mode');
+                } else {
+                  setWider(next);
+                  setOpening(true);
+                }
               }}
               className="inline-flex rounded-md border border-line-strong p-0.5"
             >
@@ -282,11 +285,15 @@ export function NetworkSection(props: {
       </D.Dialog>
       <D.Dialog open={opening} onOpenChange={setOpening}>
         <D.DialogContent>
-          <D.DialogTitle>Open the network to any host?</D.DialogTitle>
+          <D.DialogTitle>
+            {wider === 'development'
+              ? 'Open the network to public registries?'
+              : 'Open the network to any host?'}
+          </D.DialogTitle>
           <D.DialogDescription>
-            Runs of this project will reach any public host on any port, over HTTPS or plain HTTP. A
-            command an agent runs could then send the code and data it read anywhere, and the egress
-            proxy would let it through. Development opens only package registries and code hosts.
+            {wider === 'development'
+              ? 'Runs of this project will reach PyPI, npm, GitHub, GitHub Container Registry and Docker Hub. A command an agent runs could then send the code and data it read to anyone’s account there. To keep them in, stay on Closed and add the company’s own package mirror as a host.'
+              : 'Runs of this project will reach any public host on any port, over HTTPS or plain HTTP. A command an agent runs could then send the code and data it read anywhere, and the egress proxy would let it through. Development opens only package registries and code hosts.'}
           </D.DialogDescription>
           <D.DialogFooter>
             <D.DialogClose asChild>
@@ -298,7 +305,7 @@ export function NetworkSection(props: {
               variant="primary"
               disabled={busy}
               onClick={() =>
-                void save({ networkMode: 'open' }, 'Couldn’t open the network').then(
+                void save({ networkMode: wider }, 'Couldn’t open the network').then(
                   (saved) => saved && setOpening(false),
                 )
               }

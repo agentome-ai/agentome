@@ -8,7 +8,7 @@ setting is in [Configuration](../../deploy/CONFIG.md).
 
 ## What the server needs
 
-- **Linux** on x86-64 or arm64, inside the company's network, with **Docker Engine 26 or newer**
+- **Linux** on x86-64 or arm64, inside the company's network, with **Docker Engine 28 or newer**
   and the Compose plugin, or a Kubernetes cluster.
 - **gVisor** (`runsc`), so that every place and every run has a kernel of its own instead of the
   host's. Install it from [gvisor.dev](https://gvisor.dev/docs/user_guide/install/).

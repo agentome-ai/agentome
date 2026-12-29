@@ -10,7 +10,7 @@ The words used here, such as run, seat and policy, are explained in [Concepts](c
 
 You need:
 
-- A Linux or macOS machine in your network with Docker Engine 26 or newer and the Docker Compose
+- A Linux or macOS machine in your network with Docker Engine 28 or newer and the Docker Compose
   plugin (`docker compose version` answers). This machine runs the Agentome server.
 - One of these, for the agents to run on:
   - a work machine with Node.js 20 or later and Claude Code installed and signed in with your Claude
@@ -34,7 +34,7 @@ The script asks three things: the folder for the server (`./agentome`), the doma
 (for HTTPS with a Let's Encrypt certificate; Enter keeps the server on this machine only), and
 whether people's agents run here, in places on the server. With places, it turns gVisor on when
 Docker has it. It then downloads the release's `compose.yaml`, writes `.env`, pulls the images
-from Docker Hub and starts everything. When the server is healthy it prints a line like this:
+from Docker Hub, checks that the release signed all of it and starts everything. When the server is healthy it prints a line like this:
 
 ```text
 Agentome is running. Open http://localhost:3000/setup to create the administrator, with the setup code <code>
@@ -143,7 +143,7 @@ An agent needs somewhere to run. Choose one:
 4. Paste the command into a terminal on your computer and run it. It looks like this:
 
    ```sh
-   curl -fsSL https://agentome.example.com/connect | sh -s -- K7QX-M2PH
+   npx -y agentome@latest connect K7QX-M2PH https://agentome.example.com
    ```
 
    The script checks for Node.js and Claude Code, downloads the worker into `~/.agentome/bin`,

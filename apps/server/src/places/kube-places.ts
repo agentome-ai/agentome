@@ -45,7 +45,11 @@ export interface KubePlaceSettings extends PlaceNetwork {
 const NAME = 'agentome-place-';
 const LABEL = 'ai.agentome.place';
 const RUN = 'ai.agentome.run';
-const runName = (runId: string) => `agentome-run-${runId}`;
+/** Which of a run's two pods: the policies tell them apart by it. */
+const ROLE = 'ai.agentome.role';
+type Role = 'cli' | 'sandbox';
+const runName = (runId: string, role: Role = 'cli') =>
+  `agentome-run-${runId}${role === 'cli' ? '' : '-sandbox'}`;
 /** The handlers gVisor's RuntimeClass has: runsc as containerd names it, gvisor on GKE. */
 const GVISOR_HANDLERS = ['runsc', 'gvisor'];
 const names = (id: string) => ({
@@ -94,19 +98,21 @@ function serviceContainer(shape: Shape, service: ServiceSpec) {
 }
 
 /**
- * A run's own pod, on the node of its place, whose volumes it mounts: its run's
- * folder, its agent's folder for the repository and the CLI read-only, the person's sign-in
- * folders; the rest of the home is its own. The project's services run beside it, at its own
- * address, as they did beside the worker: the run's pod is gone with them when the run ends.
- * Its label is a place's, so the places' network policy holds it.
+ * A run's two pods, on the node of its place, whose volumes they mount. The CLI's has the run's
+ * folder, its agent's folder for the repository, the CLI read-only and the person's sign-in
+ * folders; the rest of the home is its own. The sandbox's runs every command of the agent, without
+ * the sign-in and the CLI, and the project's services beside it, at its own address. Two pods and
+ * not two containers of one: each has a kernel of its own under gVisor and a network of its own, so
+ * a command that breaks out of its container is not beside the subscription. Their label is a
+ * place's, so the places' network policy holds them.
  */
-export function runPod(
+export function runPods(
   settings: KubePlaceSettings,
   id: string,
   runId: string,
   run: RunSpec,
   nodeName: string | undefined,
-  keys: { cli: string; sandbox: string },
+  keys: Record<Role, string>,
 ) {
   const n = names(id);
   const services = run.shape?.services ?? [];
@@ -117,9 +123,7 @@ export function runPod(
     subPath: mount.subPath,
     readOnly: mount.readOnly,
   });
-  // One pod, so one sandbox under gVisor and one network: the CLI container finds the sandbox on
-  // localhost, and the services are the pod's too. Their files are each their own.
-  const container = (role: 'cli' | 'sandbox', volumeMounts: object[]) => ({
+  const container = (role: Role, volumeMounts: object[]) => ({
     name: role,
     image: settings.image,
     imagePullPolicy: 'IfNotPresent',
@@ -143,18 +147,22 @@ export function runPod(
       limits: { cpu: '2', memory: '8Gi' },
     },
     volumeMounts: [
-      { name: `${role}-home`, mountPath: '/home/node' },
-      // Each its own: a command leaves nothing where the CLI reads.
-      { name: `${role}-tmp`, mountPath: '/tmp' },
+      { name: 'run-home', mountPath: '/home/node' },
+      { name: 'tmp', mountPath: '/tmp' },
       ...volumeMounts,
     ],
   });
-  return {
+  const pod = (role: Role, containers: object[], volumes: object[]) => ({
     apiVersion: 'v1',
     kind: 'Pod',
     metadata: {
-      name: runName(runId),
-      labels: { [LABEL]: id, [RUN]: runId, 'app.kubernetes.io/name': 'agentome-place' },
+      name: runName(runId, role),
+      labels: {
+        [LABEL]: id,
+        [RUN]: runId,
+        [ROLE]: role,
+        'app.kubernetes.io/name': 'agentome-place',
+      },
     },
     spec: {
       restartPolicy: 'Never',
@@ -168,11 +176,23 @@ export function runPod(
       dnsConfig: { nameservers: ['127.0.0.1'] },
       hostAliases: [
         ...(settings.aliases ?? []),
-        ...(services.length > 0
+        ...(role === 'sandbox' && services.length > 0
           ? [{ ip: '127.0.0.1', hostnames: services.map((service) => service.name) }]
           : []),
       ],
-      containers: [
+      containers,
+      volumes: [
+        { name: 'seat', persistentVolumeClaim: { claimName: n.seat } },
+        { name: 'run-home', emptyDir: { sizeLimit: '2Gi' } },
+        { name: 'tmp', emptyDir: { sizeLimit: '2Gi' } },
+        ...volumes,
+      ],
+    },
+  });
+  return {
+    cli: pod(
+      'cli',
+      [
         container('cli', [
           // A Codex run's CLI container: the CLI and the sign-in, its working folders empty.
           ...(run.engine === 'codex'
@@ -192,6 +212,21 @@ export function runPod(
           // Its mark, read-only: its bash and git pass every command to the sandbox.
           { name: 'cli-mark', mountPath: CLI_MARK, readOnly: true },
         ]),
+      ],
+      [
+        { name: 'home', persistentVolumeClaim: { claimName: n.home } },
+        { name: 'cli-mark', emptyDir: { medium: 'Memory', sizeLimit: '1Ki' } },
+        ...(run.engine === 'codex'
+          ? codexCliFolders(runId, run.folder).map((_, i) => ({
+              name: `codex-folder-${i}`,
+              emptyDir: { medium: 'Memory', sizeLimit: '1Mi' },
+            }))
+          : []),
+      ],
+    ),
+    sandbox: pod(
+      'sandbox',
+      [
         // No CLI, no sign-in, the run's folder only to read.
         container(
           'sandbox',
@@ -205,22 +240,8 @@ export function runPod(
           ? services.map((service) => serviceContainer(run.shape as Shape, service))
           : []),
       ],
-      volumes: [
-        { name: 'home', persistentVolumeClaim: { claimName: n.home } },
-        { name: 'seat', persistentVolumeClaim: { claimName: n.seat } },
-        { name: 'cli-home', emptyDir: { sizeLimit: '2Gi' } },
-        { name: 'sandbox-home', emptyDir: { sizeLimit: '2Gi' } },
-        { name: 'cli-tmp', emptyDir: { sizeLimit: '2Gi' } },
-        { name: 'sandbox-tmp', emptyDir: { sizeLimit: '2Gi' } },
-        { name: 'cli-mark', emptyDir: { medium: 'Memory', sizeLimit: '1Ki' } },
-        ...(run.engine === 'codex'
-          ? codexCliFolders(runId, run.folder).map((_, i) => ({
-              name: `codex-folder-${i}`,
-              emptyDir: { medium: 'Memory', sizeLimit: '1Mi' },
-            }))
-          : []),
-      ],
-    },
+      [],
+    ),
   };
 }
 
@@ -347,39 +368,70 @@ export function kubePlaces(settings: KubePlaceSettings): Places {
   };
 
   /**
-   * Only the run's own place reaches its CLI container: the namespace lets no pod connect to
-   * another, and this lets the place's pods in, to the CLI's port. Owned by the run's pod, it
-   * goes with it.
+   * Who reaches a run: the namespace lets no pod connect to another but by these. Its place's
+   * worker reaches both pods, the CLI's reaches its own sandbox, and the sandbox, where the
+   * agent's commands run, reaches neither. Owned by the run's pods, they go with them.
    */
-  async function admitPlace(id: string, runId: string, pod: { name: string; uid: string }) {
+  async function admit(id: string, runId: string, uids: Record<Role, string>) {
     const path = `/apis/networking.k8s.io/v1/namespaces/{namespace}/networkpolicies`;
-    const name = runName(runId);
-    // What an earlier pod of the same run left, its owner gone but not yet collected.
-    const old = await kube('DELETE', `${path}/${name}`);
-    if (old.status !== 200 && old.status !== 404) {
-      throw kubeError(old, 'clear the run’s network policy');
+    const run = (role: Role) => ({ matchLabels: { [RUN]: runId, [ROLE]: role } });
+    // The person's place itself, and none of their runs.
+    const place = {
+      matchLabels: { [LABEL]: id },
+      matchExpressions: [{ key: RUN, operator: 'DoesNotExist' }],
+    };
+    const at = (...pods: object[]) => pods.map((podSelector) => ({ podSelector }));
+    const port = (role: Role) => [{ port: RUN_PORTS[role], protocol: 'TCP' }];
+    const policies = [
+      {
+        name: runName(runId),
+        owner: 'cli',
+        spec: {
+          podSelector: run('cli'),
+          policyTypes: ['Ingress', 'Egress'],
+          ingress: [{ from: at(place), ports: port('cli') }],
+          egress: [{ to: at(run('sandbox')), ports: port('sandbox') }],
+        },
+      },
+      {
+        name: runName(runId, 'sandbox'),
+        owner: 'sandbox',
+        spec: {
+          podSelector: run('sandbox'),
+          policyTypes: ['Ingress'],
+          ingress: [{ from: at(place, run('cli')), ports: port('sandbox') }],
+        },
+      },
+      {
+        name: `${runName(runId)}-place`,
+        owner: 'sandbox',
+        spec: {
+          podSelector: place,
+          policyTypes: ['Egress'],
+          egress: [{ to: at(run('sandbox')), ports: port('sandbox') }],
+        },
+      },
+    ] as const;
+    for (const { name, owner, spec } of policies) {
+      // What an earlier pod of the same run left, its owner gone but not yet collected.
+      const old = await kube('DELETE', `${path}/${name}`);
+      if (old.status !== 200 && old.status !== 404) {
+        throw kubeError(old, 'clear the run’s network policy');
+      }
+      const made = await kube('POST', path, {
+        apiVersion: 'networking.k8s.io/v1',
+        kind: 'NetworkPolicy',
+        metadata: {
+          name,
+          labels: { [LABEL]: id, [RUN]: runId },
+          ownerReferences: [
+            { apiVersion: 'v1', kind: 'Pod', name: runName(runId, owner), uid: uids[owner] },
+          ],
+        },
+        spec,
+      });
+      if (made.status !== 201) throw kubeError(made, 'let the place reach its run');
     }
-    const made = await kube('POST', path, {
-      apiVersion: 'networking.k8s.io/v1',
-      kind: 'NetworkPolicy',
-      metadata: {
-        name,
-        labels: { [LABEL]: id, [RUN]: runId },
-        ownerReferences: [{ apiVersion: 'v1', kind: 'Pod', name: pod.name, uid: pod.uid }],
-      },
-      spec: {
-        podSelector: { matchLabels: { [RUN]: runId } },
-        policyTypes: ['Ingress'],
-        ingress: [
-          {
-            // The person's own pods: their place's, whose worker drives the run.
-            from: [{ podSelector: { matchLabels: { [LABEL]: id } } }],
-            ports: [{ port: RUN_PORTS.cli, protocol: 'TCP' }],
-          },
-        ],
-      },
-    });
-    if (made.status !== 201) throw kubeError(made, 'let the place reach its run');
   }
   const { kube } = settings;
   const patience = settings.patience ?? { tries: 170, everyMs: 1000 };
@@ -596,29 +648,37 @@ export function kubePlaces(settings: KubePlaceSettings): Places {
       await runtimeChecked();
       const keeper = await readPod(names(id).pod);
       if (!alive(keeper)) throw new Refusal(409, 'The place is not awake');
-      const name = runName(runId);
-      await removePod(name, 0);
+      const roles = ['cli', 'sandbox'] as const;
+      await Promise.all(roles.map((role) => removePod(runName(runId, role), 0)));
       const keys = { cli: newRunKey(), sandbox: newRunKey() };
-      const made = await kube(
-        'POST',
-        '/pods',
-        runPod(settings, id, runId, run, keeper?.spec?.nodeName, keys),
-      );
-      if (made.status !== 201) throw kubeError(made, 'make the run’s pod');
-      const uid = (made.body as Pod | undefined)?.metadata?.uid;
-      if (!uid) throw new Error('Kubernetes made the run’s pod without its id');
-      await admitPlace(id, runId, { name, uid });
-      await ready(name, 2 + (run.shape?.services.length ?? 0));
-      const host = (await readPod(name))?.status?.podIP;
-      if (!host) throw new Error('The run’s pod has no address');
-      return {
-        cli: { host, port: RUN_PORTS.cli, key: keys.cli },
-        sandbox: { host: '127.0.0.1', port: RUN_PORTS.sandbox, key: keys.sandbox },
+      const pods = runPods(settings, id, runId, run, keeper?.spec?.nodeName, keys);
+      const make = async (role: Role) => {
+        const made = await kube('POST', '/pods', pods[role]);
+        if (made.status !== 201) throw kubeError(made, 'make the run’s pod');
+        const uid = (made.body as Pod | undefined)?.metadata?.uid;
+        if (!uid) throw new Error('Kubernetes made the run’s pod without its id');
+        return uid;
       };
+      const hostOf = async (role: Role) => {
+        const name = runName(runId, role);
+        await ready(name, pods[role].spec.containers.length);
+        const host = (await readPod(name))?.status?.podIP;
+        if (!host) throw new Error('The run’s pod has no address');
+        return { host, port: RUN_PORTS[role], key: keys[role] };
+      };
+      try {
+        await admit(id, runId, { cli: await make('cli'), sandbox: await make('sandbox') });
+        const [cli, sandbox] = await Promise.all([hostOf('cli'), hostOf('sandbox')]);
+        return { cli, sandbox };
+      } catch (error) {
+        // Neither is left without the other, holding the sign-in for a run that never began.
+        await Promise.allSettled(roles.map((role) => removePod(runName(runId, role), 0)));
+        throw error;
+      }
     },
 
     async endRun(_id, runId) {
-      await removePod(runName(runId), 0);
+      await Promise.all([removePod(runName(runId), 0), removePod(runName(runId, 'sandbox'), 0)]);
     },
 
     async shell(id) {

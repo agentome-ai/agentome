@@ -50,6 +50,8 @@ export interface ToolContext {
   readonly db: Db;
   readonly agentId: string;
   readonly runId: string;
+  /** The project of the run's task; none for a task of no project or an answer in a chat. */
+  readonly projectId: string | null;
   /** The task's repository on its code host; throws a ToolRefusal when there is none. */
   codeHost(): Promise<{ host: CodeHost; repository: RepositoryRef }>;
   /** The Jira issue the task came from; throws a ToolRefusal for a task from anywhere else. */
@@ -409,7 +411,7 @@ export const TOOLS: Tool[] = [
     name: 'knowledge_search',
     title: 'Search the knowledge',
     description:
-      'Searches the documentation of your projects (markdown from their repositories, as of the last sync) by words, best matches first, each with a snippet. Read a whole document with knowledge_read and its id.',
+      "Searches the documentation of this task's project, or of your projects when it has none (markdown from their repositories, as of the last sync) by words, best matches first, each with a snippet. Read a whole document with knowledge_read and its id.",
     input: {
       query: z
         .string()
@@ -420,8 +422,8 @@ export const TOOLS: Tool[] = [
       limit: z.int().min(1).max(20).optional().describe('How many results; 10 when not given'),
     },
     readOnly: true,
-    async run({ db, agentId }, args) {
-      const found = await searchKnowledge(db, agentId, args.query, args.limit ?? 10);
+    async run({ db, agentId, projectId }, args) {
+      const found = await searchKnowledge(db, { agentId, projectId }, args.query, args.limit ?? 10);
       return {
         text: json(found),
         summary: `${found.length} found for ${args.query}`,
@@ -433,13 +435,14 @@ export const TOOLS: Tool[] = [
     connector: 'Knowledge',
     name: 'knowledge_read',
     title: 'Read a knowledge document',
-    description:
-      'One document of your projects’ knowledge, whole, by the id knowledge_search gave.',
+    description: 'One document of the knowledge base, whole, by the id knowledge_search gave.',
     input: { id: z.uuid().describe('The id from knowledge_search') },
     readOnly: true,
-    async run({ db, agentId }, args) {
-      const found = await readKnowledge(db, agentId, args.id);
-      if (!found) throw new ToolRefusal('No document of your projects has this id. Search again.');
+    async run({ db, agentId, projectId }, args) {
+      const found = await readKnowledge(db, { agentId, projectId }, args.id);
+      if (!found) {
+        throw new ToolRefusal("No document of this task's project has this id. Search again.");
+      }
       return {
         text: json(found),
         summary: `${found.path} in ${found.repository}`,

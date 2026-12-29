@@ -321,10 +321,10 @@ describe('the routes', () => {
     expect(bundle.headers['cache-control']).toBe('no-store');
     expect(bundle.body).toBe(WORKER);
 
-    // `agentome connect` reads the checksum it checks the worker against from here.
+    // `agentome connect` reads the checksum and the release from here.
     const said = await app.inject({ method: 'GET', url: '/connect/worker.json' });
     expect(said.headers['cache-control']).toBe('no-store');
-    expect(said.json()).toEqual({ sha256 });
+    expect(said.json()).toEqual({ sha256, version: null });
   });
 
   it('are a JSON 404 on a server without the bundle', async () => {

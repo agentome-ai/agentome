@@ -163,10 +163,25 @@ describe('the docker guard', () => {
     expect(
       allowed('POST', `/containers/${place}/exec`, { User: '1000:1000', Privileged: true }),
     ).toBe(false);
-    expect(allowed('POST', '/networks/create', { Name: `${place}-n`, Internal: false })).toBe(
-      false,
-    );
-    expect(allowed('POST', '/networks/create', { Name: 'bridge2', Internal: true })).toBe(false);
+    const closed = {
+      Internal: true,
+      Options: {
+        'com.docker.network.bridge.gateway_mode_ipv4': 'isolated',
+        'com.docker.network.bridge.gateway_mode_ipv6': 'isolated',
+      },
+    };
+    const network = (body: Record<string, unknown>) =>
+      allowed('POST', '/networks/create', { Name: `${place}-n`, ...body });
+    expect(network({ ...closed, Internal: false })).toBe(false);
+    // On an internal bridge the host itself still answers, at the gateway's address.
+    expect(network({ Internal: true })).toBe(false);
+    expect(
+      network({
+        Internal: true,
+        Options: { ...closed.Options, 'com.docker.network.bridge.name': 'docker0' },
+      }),
+    ).toBe(false);
+    expect(network({ ...closed, Name: 'bridge2' })).toBe(false);
     expect(allowed('POST', '/networks/agentome-places/connect', { Container: place })).toBe(false);
     expect(allowed('DELETE', '/volumes/agentome-data')).toBe(false);
     expect(allowed('POST', '/swarm/init')).toBe(false);
@@ -176,7 +191,7 @@ describe('the docker guard', () => {
     expect(allowed('POST', `/containers/${place}/exec`, { User: '1000:1000', Cmd: ['bash'] })).toBe(
       true,
     );
-    expect(allowed('POST', '/networks/create', { Name: `${place}-n`, Internal: true })).toBe(true);
+    expect(network(closed)).toBe(true);
     expect(allowed('POST', '/volumes/create', { Name: 'agentome-run-9e8d-docker' })).toBe(true);
   });
 

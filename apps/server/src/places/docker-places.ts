@@ -1,4 +1,9 @@
-import { AGENT_VOLUME_LABEL, agentMount, agentVolumeName } from '@agentome/shared';
+import {
+  AGENT_VOLUME_LABEL,
+  AGENT_VOLUME_NAME,
+  agentMount,
+  agentVolumeName,
+} from '@agentome/shared';
 import { type Docker, type DockerAttach, dockerError } from './docker.js';
 import type { ServiceSpec } from '../projects/devcontainer.js';
 import {
@@ -424,6 +429,21 @@ export function pullOf(image: string): { from: string; tag: string } {
     : { from: image, tag: 'latest' };
 }
 
+/**
+ * A network with no way out, and none to the host either: an internal bridge alone keeps its
+ * gateway's address on the host, where whatever the host serves on all its addresses answers.
+ * `isolated` (Docker Engine 28) gives the host no address on it.
+ */
+export const CLOSED_NETWORK = {
+  Internal: true,
+  Options: {
+    'com.docker.network.bridge.gateway_mode_ipv4': 'isolated',
+    'com.docker.network.bridge.gateway_mode_ipv6': 'isolated',
+  },
+};
+const closed = (options: Record<string, string> | null | undefined) =>
+  Object.entries(CLOSED_NETWORK.Options).every(([name, value]) => options?.[name] === value);
+
 async function ensureImage(docker: Docker, image: string) {
   if ((await docker('GET', `/images/${encodeURIComponent(image)}/json`)).status === 200) return;
   const { from, tag } = pullOf(image);
@@ -607,7 +627,7 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
     if (found.status === 404) {
       const made = await docker('POST', '/networks/create', {
         Name: name,
-        Internal: true,
+        ...CLOSED_NETWORK,
         Labels: { [LABEL]: id },
       });
       if (made.status !== 201 && made.status !== 409)
@@ -681,7 +701,7 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
     const network = dockerNetwork(runId);
     const madeNet = await docker('POST', '/networks/create', {
       Name: network,
-      Internal: true,
+      ...CLOSED_NETWORK,
       Labels: { [LABEL]: id, [RUN]: runId },
     });
     if (madeNet.status !== 201 && madeNet.status !== 409) {
@@ -741,6 +761,30 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
     if (gone.status !== 204 && gone.status !== 404) throw dockerError(gone, 'remove a network');
   }
 
+  /**
+   * Takes away the networks of a place asleep that an older release made, on which the host
+   * answers at the gateway's address; they are made anew closed. A project's services go with
+   * their network, which they name by its id, and are made again for the next run, their volumes
+   * kept.
+   */
+  async function closeNetworks(id: string) {
+    for (const network of await networksOf(id)) {
+      const found = await docker('GET', `/networks/${network}`);
+      const { Options, Labels } = (found.body ?? {}) as {
+        Options?: Record<string, string> | null;
+        Labels?: Record<string, string> | null;
+      };
+      if (found.status !== 200 || closed(Options)) continue;
+      const project = Labels?.[PROJECT];
+      for (const service of project === undefined ? [] : await servicesOf(id)) {
+        if (service.project === project) {
+          await docker('DELETE', `/containers/${service.name}?force=true`);
+        }
+      }
+      await removeNetwork(network);
+    }
+  }
+
   /** A place's run containers: none outlives the place awake. */
   async function removeRuns(id: string) {
     const found = await docker(
@@ -785,6 +829,7 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
     if (found.status === 404) throw new Refusal(404, 'This person has no place');
     if (found.status !== 200) throw dockerError(found, 'read the place');
     if ((found.body as { State?: { Running?: boolean } }).State?.Running === true) return;
+    await closeNetworks(id);
     const hosts = await ensureNetwork(id);
     const gone = await docker('DELETE', `/containers/${name}?force=true`);
     if (gone.status !== 204 && gone.status !== 404) throw dockerError(gone, 'wake the place');
@@ -813,30 +858,68 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
   }
 
   // Docker's local volumes have no size limit: what each place's hold is read from Docker's own
-  // accounting, at most once a minute for all of them, which may take Docker a while.
-  let usage: { at: number; bytes: Promise<Map<string, number>> } | undefined;
-  function volumeBytes(): Promise<Map<string, number>> {
-    if (usage && Date.now() - usage.at < 60_000) return usage.bytes;
+  // accounting, once for the app's question each minute about all of them: it may take Docker a while.
+  type Held = { byPlace: Map<string, number>; byName: Map<string, number>; at: number };
+  let usage: { at: number; bytes: Promise<Held> } | undefined;
+  function volumeBytes(): Promise<Held> {
+    if (usage && Date.now() - usage.at < 50_000) return usage.bytes;
+    const at = Date.now();
     const bytes = docker('GET', '/system/df?type=volume').then((answer) => {
       if (answer.status !== 200) throw dockerError(answer, 'read how much the volumes hold');
       const volumes =
         (
           answer.body as {
-            Volumes?: { Labels?: Record<string, string> | null; UsageData?: { Size?: number } }[];
+            Volumes?: {
+              Name?: string;
+              Labels?: Record<string, string> | null;
+              UsageData?: { Size?: number };
+            }[];
           }
         ).Volumes ?? [];
       const byPlace = new Map<string, number>();
+      const byName = new Map<string, number>();
       for (const volume of volumes) {
         const place = volume.Labels?.[LABEL];
         const size = volume.UsageData?.Size ?? -1;
         if (place && size > 0) byPlace.set(place, (byPlace.get(place) ?? 0) + size);
+        if (volume.Name && size > 0) byName.set(volume.Name, size);
       }
-      return byPlace;
+      return { byPlace, byName, at };
     });
-    usage = { at: Date.now(), bytes };
+    usage = { at, bytes };
     // A failure is asked again next time, not kept for a minute.
     bytes.catch(() => (usage = undefined));
     return bytes;
+  }
+
+  /**
+   * The place's runs whose agent's volume holds more than it may now, and how much: a run may
+   * write for hours, and the volume is cut to its limit only before the next.
+   */
+  async function overfullRuns(id: string, { byName, at }: Held) {
+    const limit = (settings.agentDiskGb ?? 20) * 1024 ** 3;
+    const over = [...byName].filter(
+      ([name, bytes]) => AGENT_VOLUME_NAME.test(name) && bytes > limit,
+    );
+    if (over.length === 0) return [];
+    const found = await docker(
+      'GET',
+      `/containers/json?all=true&filters=${filters([`${LABEL}=${id}`, `${ROLE}=sandbox`])}`,
+    );
+    if (found.status !== 200) throw dockerError(found, 'list the place’s runs');
+    const running = (found.body ?? []) as {
+      Created?: number;
+      Labels?: Record<string, string>;
+      Mounts?: { Name?: string }[];
+    }[];
+    return over.flatMap(([name, bytes]) =>
+      running
+        .filter((container) => container.Mounts?.some((mount) => mount.Name === name))
+        // Not one that came after the measuring: its volume was cut, or made anew, before it.
+        .filter((container) => ((container.Created ?? 0) + 1) * 1000 <= at)
+        .flatMap((container) => container.Labels?.[RUN] ?? [])
+        .map((runId) => ({ runId, bytes })),
+    );
   }
 
   return {
@@ -857,10 +940,16 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
         const given = body.HostConfig?.ExtraHosts ?? [];
         if ([...given].sort().join() !== [...hosts].sort().join()) await renew(id);
       }
-      const diskBytes = (await volumeBytes()).get(id) ?? 0;
-      return state?.Running === true
-        ? { state: 'awake', diskBytes, ...(state.StartedAt && { startedAt: state.StartedAt }) }
-        : { state: 'asleep', diskBytes };
+      const held = await volumeBytes();
+      const diskBytes = held.byPlace.get(id) ?? 0;
+      if (state?.Running !== true) return { state: 'asleep', diskBytes };
+      const overfull = await overfullRuns(id, held);
+      return {
+        state: 'awake',
+        diskBytes,
+        ...(state.StartedAt && { startedAt: state.StartedAt }),
+        ...(overfull.length > 0 && { overfull }),
+      };
     },
 
     async create(id, code) {
@@ -946,7 +1035,7 @@ export function dockerPlaces(settings: DockerPlaceSettings): Places {
         // Internal: the services reach each other and the agent, and nothing outside.
         const made = await docker('POST', '/networks/create', {
           Name: n.network,
-          Internal: true,
+          ...CLOSED_NETWORK,
           Labels: { [LABEL]: id, [PROJECT]: shape.project },
         });
         if (made.status !== 201) throw dockerError(made, 'make the services’ network');

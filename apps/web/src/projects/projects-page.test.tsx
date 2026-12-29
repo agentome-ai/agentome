@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -345,7 +345,7 @@ describe('a project', () => {
     );
   });
 
-  it('lets an admin switch the network mode, and asks before opening it to any host', async () => {
+  it('lets an admin switch the network mode, and asks before each opening', async () => {
     const { user, calls } = open('/projects/p1', {
       'GET /api/projects/p1': view,
       'PATCH /api/projects/p1': (body) => ({
@@ -357,6 +357,11 @@ describe('a project', () => {
       'true',
     );
     await user.click(within(modes).getByRole('radio', { name: 'Development' }));
+    const registries = await screen.findByRole('dialog', {
+      name: 'Open the network to public registries?',
+    });
+    expect(calls.some((call) => call.route === 'PATCH /api/projects/p1')).toBe(false);
+    await user.click(within(registries).getByRole('button', { name: 'Open network' }));
     expect(calls.find((call) => call.route === 'PATCH /api/projects/p1')?.body).toEqual({
       networkMode: 'development',
     });
@@ -375,6 +380,9 @@ describe('a project', () => {
       networkMode: 'open',
     });
     expect(await screen.findByText(/any public host on any port/)).toBeTruthy();
+    // Back to fewer hosts: at once.
+    await user.click(within(modes).getByRole('radio', { name: 'Development' }));
+    await waitFor(() => expect(patches()).toBe(3));
   });
 
   it('shows a member the hosts, with nothing to change', async () => {

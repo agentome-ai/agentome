@@ -5,6 +5,7 @@ import { hostname } from 'node:os';
 import {
   AGENT_VOLUME_LABEL,
   agentVolumeName,
+  DISK_FULL,
   SEAT_RUN_PLACE_PATH,
   SEAT_RUN_PORTS,
   type SeatRunPlace,
@@ -36,7 +37,8 @@ export interface SeatContainers {
     signal?: AbortSignal,
     agent?: { id: string; folder: string },
   ): Promise<RunContainers>;
-  end(runId: string): Promise<void>;
+  /** Why the guard had stopped the run, when it had. */
+  end(runId: string): Promise<string | undefined>;
   /** The container of the run's folder steps, alone, with the agent's volume, made if new. */
   startFolder?(runId: string, agentId: string, signal?: AbortSignal): Promise<RunServer>;
   endFolder?(runId: string): Promise<void>;
@@ -109,6 +111,7 @@ export function seatContainers(options: {
       (found as { NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } })
         ?.NetworkSettings?.Networks?.[place.network]?.IPAddress || undefined);
   const remove = async (runId: string, roles: readonly SeatRunRole[] = ['cli', 'sandbox']) => {
+    let why: string | undefined;
     for (const role of roles) {
       const gone = await guard('DELETE', `/containers/${seatRunName(runId, role)}?force=true`);
       if (gone.status !== 204 && gone.status !== 404) {
@@ -116,7 +119,10 @@ export function seatContainers(options: {
           `The run's ${role} container could not be deleted: ${String(message(gone))}`,
         );
       }
+      const said = gone.body as { code?: unknown; message?: unknown } | undefined;
+      if (said?.code === DISK_FULL) why = String(said.message);
     }
+    return why;
   };
   /** Where the run's containers go, and the names they find the app and the proxy by. */
   const where = async (signal?: AbortSignal) => {
@@ -192,7 +198,7 @@ export function seatContainers(options: {
       }
       return make(at, runId, 'folder', { id: agentId }, signal);
     },
-    endFolder: (runId) => remove(runId, ['folder']),
+    endFolder: async (runId) => void (await remove(runId, ['folder'])),
     end: (runId) => remove(runId),
   };
 }

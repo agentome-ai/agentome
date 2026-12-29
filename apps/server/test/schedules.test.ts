@@ -76,6 +76,15 @@ describe('schedules', () => {
       time: '09:00',
       timeZone: 'Europe/Moscow',
     };
+    // A repository by the rule of a task's: no password in it, no network share.
+    for (const repository of ['https://ann:secret@example.com/a.git', '//host.example/share']) {
+      const refused = await call('POST', `/api/agents/${agent.id}/schedules`, {
+        ...schedule,
+        projectId: await projectOfAgent(db, agent.id),
+        repository,
+      });
+      expect(refused.statusCode).toBe(400);
+    }
     // Its tasks are filed in a project like any other.
     const unfiled = await call('POST', `/api/agents/${agent.id}/schedules`, schedule);
     expect(unfiled.statusCode).toBe(400);

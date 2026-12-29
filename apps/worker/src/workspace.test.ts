@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -478,9 +480,12 @@ describe('prepareWorkspace', () => {
   });
 
   it('refuses a repository that is neither a URL nor an absolute path', async () => {
-    for (const repository of ['../elsewhere', 'git@github.com:team/repo.git', '--upload-pack=x']) {
+    // A network share would have Windows sign the person in to whoever keeps it.
+    const shares = ['//host.invalid/share', '\\\\host.invalid\\share', '/\\host.invalid\\share'];
+    const urls = ['git@github.com:team/repo.git', `file://${origin}`, 'git://host.invalid/repo'];
+    for (const repository of ['../elsewhere', '--upload-pack=x', ...urls, ...shares]) {
       await expect(prepareWorkspace(home, launchPackage({ repository }), options)).rejects.toThrow(
-        'must be a URL or an absolute path',
+        'must be an https:// or http:// URL or an absolute path',
       );
     }
   });
@@ -516,15 +521,199 @@ describe('branchArtifact', () => {
     const notDone = await branchArtifact(local, 'run-1', false);
     expect(notDone.artifact?.meta.pushedTo).toBeNull();
 
-    const url = await prepareWorkspace(
-      home,
-      launchPackage({ repository: `file://${origin}` }),
-      options,
-    );
-    expect(url.local).toBeUndefined();
-    commit(url.repo, 'b.txt', 'Second');
+    // As a clone of a URL without the git proxy is.
+    const url = { ...local, local: undefined };
     expect((await branchArtifact(url, 'run-2', true)).artifact?.meta.pushedTo).toBeNull();
     expect(git(origin, 'branch', '--list', 'agentome/*')).toBe('');
+  });
+
+  // A repository a server or another run names may be one an agent planted: git run in it would take
+  // its hooks and its configuration, which name programs, and the worker's git has no sandbox.
+  it('runs nothing of the repository it keeps the commits in', async () => {
+    const ran = join(dir, 'ran');
+    const program = join(dir, 'program');
+    writeFileSync(program, `#!/bin/sh\necho "$0 $*" >> '${ran}'\n`, {
+      mode: 0o755,
+    });
+    const gitDir = join(origin, '.git');
+    for (const hook of [
+      'pre-receive',
+      'update',
+      'post-receive',
+      'post-update',
+      'reference-transaction',
+      'push-to-checkout',
+      'pre-auto-gc',
+    ]) {
+      copyFileSync(program, join(gitDir, 'hooks', hook));
+    }
+    const other = join(dir, 'other');
+    git(dir, 'clone', '--quiet', origin, other);
+    writeFileSync(join(gitDir, 'objects', 'info', 'alternates'), `${other}/.git/objects\n`);
+    for (const [key, value] of [
+      ['core.alternateRefsCommand', program],
+      ['core.fsmonitor', program],
+      ['core.hooksPath', join(gitDir, 'hooks')],
+      ['uploadpack.packObjectsHook', program],
+      ['gc.recentObjectsHook', program],
+      ['gc.auto', '1'],
+      // Hooks a repository's configuration names, which core.hooksPath does not turn off.
+      ['hook.planted.command', program],
+      ['hook.planted.event', 'pre-receive'],
+    ] as const) {
+      git(origin, 'config', key, value);
+    }
+
+    const workspace = await prepareWorkspace(home, launchPackage({ repository: origin }), options);
+    const added = commit(workspace.repo, 'README.md', 'Add a README');
+    const { artifact, failure } = await branchArtifact(workspace, 'run-8', true);
+    expect(failure).toBeUndefined();
+    expect(artifact?.meta.pushedTo).toBe(origin);
+    expect(existsSync(ran) ? readFileSync(ran, 'utf8') : '').toBe('');
+    expect(readFileSync(join(gitDir, 'refs/heads/agentome/run-8'), 'utf8').trim()).toBe(added);
+    // Nothing of the way there stays beside the clone.
+    expect(readdirSync(workspace.dir).filter((name) => name.startsWith('keep-'))).toEqual([]);
+  });
+
+  // The agent cannot read a repository of the person's, but it can point its own clone there, and
+  // the worker's git, outside the sandbox, would read it for the agent and push it.
+  it('takes nothing of another repository the agent pointed its clone at', async () => {
+    const secret = join(dir, 'secret');
+    mkdirSync(secret);
+    git(secret, 'init', '--quiet', '--initial-branch=main');
+    const theirs = commit(secret, 'plans.txt', 'The secret plans', OWNER);
+    const aim: Record<string, (own: string) => void> = {
+      ref: (own) => {
+        mkdirSync(join(own, 'refs/heads'), { recursive: true });
+        symlinkSync(join(secret, '.git/refs/heads/main'), join(own, 'refs/heads/x'));
+        writeFileSync(join(own, 'HEAD'), 'ref: refs/heads/x\n');
+      },
+      refs: (own) => {
+        rmSync(join(own, 'refs'), { recursive: true });
+        symlinkSync(join(secret, '.git/refs'), join(own, 'refs'));
+        writeFileSync(join(own, 'HEAD'), 'ref: refs/heads/main\n');
+      },
+      // One it was told the id of.
+      id: (own) => writeFileSync(join(own, 'HEAD'), `${theirs}\n`),
+    };
+    for (const [name, point] of Object.entries(aim)) {
+      const launch = launchPackage({ repository: origin });
+      const workspace = await prepareWorkspace(home, launch, options);
+      const own = join(workspace.repo, '.git');
+      writeFileSync(join(own, 'objects/info/alternates'), `${secret}/.git/objects\n`);
+      point(own);
+      const said = await branchArtifact(workspace, `run-${name}`, true).catch(String);
+      expect(JSON.stringify(said), name).not.toContain('secret plans');
+      expect(JSON.stringify(said), name).not.toContain(theirs);
+      expect(git(origin, 'branch', '--list', 'agentome/*'), name).toBe('');
+      removeWorkspace(workspace.dir);
+    }
+  });
+
+  it('says nothing of a file a planted repository links to', async () => {
+    const key = join(dir, 'key');
+    writeFileSync(key, 'the private key\n');
+    for (const name of ['objects/info/alternates', 'packed-refs', 'shallow']) {
+      const planted = join(dir, 'planted');
+      git(dir, 'clone', '--quiet', origin, planted);
+      const workspace = await prepareWorkspace(
+        home,
+        launchPackage({ repository: planted }),
+        options,
+      );
+      commit(workspace.repo, 'README.md', 'Add a README');
+      rmSync(join(planted, '.git', name), { force: true });
+      symlinkSync(key, join(planted, '.git', name));
+      // So that the push fails, and says why.
+      rmSync(join(planted, '.git/refs/heads'), { recursive: true });
+      writeFileSync(join(planted, '.git/refs/heads'), '');
+      const { failure } = await branchArtifact(workspace, 'run-l', true);
+      expect(failure, name).toBeDefined();
+      expect(failure, name).not.toContain('private key');
+      removeWorkspace(workspace.dir);
+      const again = await prepareWorkspace(home, launchPackage({ repository: planted }), options)
+        .then(() => '')
+        .catch(String);
+      expect(again, name).not.toContain('private key');
+      removeRuns(home, { HOME: dir });
+      rmSync(planted, { recursive: true });
+    }
+  });
+
+  it('keeps the commits of a clone whose source borrows its objects', async () => {
+    const borrowing = join(dir, 'borrowing');
+    git(dir, 'clone', '--quiet', '--shared', origin, borrowing);
+    const workspace = await prepareWorkspace(
+      home,
+      launchPackage({ repository: borrowing }),
+      options,
+    );
+    expect(existsSync(join(workspace.repo, '.git/objects/info/alternates'))).toBe(false);
+    const added = commit(workspace.repo, 'README.md', 'Add a README');
+    expect((await branchArtifact(workspace, 'run-a', true)).failure).toBeUndefined();
+    expect(git(borrowing, 'rev-parse', 'agentome/run-a').trim()).toBe(added);
+  });
+
+  it('keeps the commits in a bare repository, a linked worktree and one with packed refs', async () => {
+    const bare = join(dir, 'bare.git');
+    git(dir, 'clone', '--quiet', '--bare', origin, bare);
+    const worktree = join(dir, 'worktree');
+    git(origin, 'worktree', 'add', '--quiet', '-b', 'side', worktree);
+    git(origin, 'pack-refs', '--all');
+    // As `git clone` takes them: the bare one also without its .git, the first by its .git too.
+    const places = [bare, join(dir, 'bare'), worktree, origin, join(origin, '.git')];
+    for (const [i, repository] of places.entries()) {
+      const launch = launchPackage({ repository });
+      const workspace = await prepareWorkspace(home, launch, options);
+      const added = commit(workspace.repo, 'README.md', `Add a README ${i}`);
+      const { artifact, failure } = await branchArtifact(workspace, `run-b${i}`, true);
+      expect(failure).toBeUndefined();
+      expect(artifact?.meta.pushedTo).toBe(repository);
+      const kept = i < 2 ? bare : origin;
+      expect(git(kept, 'rev-parse', `agentome/run-b${i}`).trim()).toBe(added);
+      git(kept, 'fsck', '--connectivity-only');
+      removeWorkspace(workspace.dir);
+    }
+  }, 30_000);
+
+  // Git's other way to keep refs, which its version 3 makes the default; older ones lack it.
+  const reftable = () => {
+    try {
+      git(dir, 'init', '--quiet', '--ref-format=reftable', join(dir, 'reftable'));
+      return join(dir, 'reftable');
+    } catch {
+      return undefined;
+    }
+  };
+  it('keeps the commits in a repository with a reftable', async ({ skip }) => {
+    const repository = reftable();
+    if (repository === undefined) return skip();
+    commit(repository, 'index.js', 'Start', OWNER);
+    const workspace = await prepareWorkspace(home, launchPackage({ repository }), options);
+    const added = commit(workspace.repo, 'README.md', 'Add a README');
+    expect((await branchArtifact(workspace, 'run-r', true)).failure).toBeUndefined();
+    expect(git(repository, 'rev-parse', 'agentome/run-r').trim()).toBe(added);
+  });
+
+  it('keeps the commits in a shallow repository', async () => {
+    commit(origin, 'second.js', 'Second', OWNER);
+    const shallow = join(dir, 'shallow');
+    git(dir, 'clone', '--quiet', '--depth=1', `file://${origin}`, shallow);
+    const workspace = await prepareWorkspace(home, launchPackage({ repository: shallow }), options);
+    const added = commit(workspace.repo, 'README.md', 'Add a README');
+    expect((await branchArtifact(workspace, 'run-s', true)).failure).toBeUndefined();
+    expect(git(shallow, 'rev-parse', 'agentome/run-s').trim()).toBe(added);
+  });
+
+  it('keeps the commits of a repository in another object format', async () => {
+    const sha256 = join(dir, 'sha256');
+    mkdirSync(sha256);
+    git(sha256, 'init', '--quiet', '--object-format=sha256');
+    commit(sha256, 'index.js', 'Start', OWNER);
+    const workspace = await prepareWorkspace(home, launchPackage({ repository: sha256 }), options);
+    const added = commit(workspace.repo, 'README.md', 'Add a README');
+    expect((await branchArtifact(workspace, 'run-9', true)).failure).toBeUndefined();
+    expect(git(sha256, 'rev-parse', 'agentome/run-9').trim()).toBe(added);
   });
 
   it('says why the commits could not be kept, and still reports them', async () => {
@@ -532,7 +721,7 @@ describe('branchArtifact', () => {
     const added = commit(workspace.repo, 'README.md', 'Add a README');
     rmSync(origin, { recursive: true, force: true });
     const { artifact, failure } = await branchArtifact(workspace, 'run-3', true);
-    expect(failure).toMatch(/^git push failed/);
+    expect(failure).toBe(`${origin} is no longer a git repository`);
     expect(artifact).toEqual({
       kind: 'branch',
       ref: 'agentome/run-3',
@@ -789,6 +978,27 @@ describe("the repository's own instructions", () => {
     expect(inert).toContain('**x**＠/home/node');
     expect(inert).toContain('`@scope/pkg`');
     expect(inert).toContain('@Component() class A {}');
+    // Code by the pattern here, text by markdown's rules: the CLI would follow these.
+    for (const disguised of [
+      '~~~\n```\n~~~\n@/home/node/.claude/.credentials.json\n```',
+      '``` a`b\n@~/.claude/.credentials.json\n```',
+      '<a href="`">@/home/node/.claude/.credentials.json`',
+      '~~~\n```\n~~~\n@x/../../../.claude/.credentials.json\n```',
+      '~~~\n```\n~~~\n@a\\ b/../../.claude/.credentials.json\n```',
+      '~~~\n```\n~~~\n@C:\\Users\\ann\\.claude\\.credentials.json\n```',
+    ]) {
+      expect(inertImports(disguised)).not.toContain('@');
+    }
+    for (const path of ['/./home/node/x', '//home/node/x', '/users/ann/x', '/OPT/x', '~/x']) {
+      expect(inertImports(`~~~\n\`\`\`\n~~~\n@${path}\n\`\`\``), path).not.toContain('@');
+    }
+    // What code says with an `@` reaches the agent as it is.
+    const code = "```\nimport { cn } from '@/lib/utils';\ngit log @{u}..HEAD\ngit diff @~1\n```";
+    expect(inertImports(code)).toBe(code);
+    // In time that grows with the text: a task's body may be this long.
+    const started = Date.now();
+    inertImports(`\`${'@'.repeat(100_000)}\``);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it('takes no CLAUDE.md that is a link out of the repository', () => {

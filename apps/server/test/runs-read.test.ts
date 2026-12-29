@@ -606,9 +606,7 @@ describe('GET /api/runs/:id/stream', () => {
 
 describe('the OpenAPI document', () => {
   it('describes the routes that read runs', async () => {
-    const document = (await app.inject({ method: 'GET', url: '/openapi.json' })).json<{
-      paths: Record<string, Record<string, unknown>>;
-    }>();
+    const document = app.swagger() as { paths: Record<string, Record<string, unknown>> };
     expect(Object.keys(document.paths['/api/runs'] ?? {})).toEqual(['get']);
     for (const path of ['/api/runs/{id}', '/api/runs/{id}/stream']) {
       expect(document.paths[path]).toHaveProperty('get');

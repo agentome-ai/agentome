@@ -162,7 +162,6 @@ export async function buildApp(
 
   // Awaited before any route is added: the plugin documents routes as they are registered.
   await app.register(swagger, openapiOptions(config.build.version ?? 'development'));
-  app.get('/openapi.json', { schema: { hide: true } }, () => app.swagger());
 
   const db = createDb(config.databaseUrl, (notice) => app.log.warn({ notice }, 'database notice'));
   // Bounded: a connection still trying to reach a database that is down would otherwise
@@ -200,6 +199,10 @@ export async function buildApp(
     }),
   );
   addSessionHooks(app, auth, db, config);
+  // To the people of the installation and their tokens: the list of every call is no stranger's.
+  app.get('/openapi.json', { schema: { hide: true }, onRequest: app.requireSession }, () =>
+    app.swagger(),
+  );
   app.addHook('onRequest', setupGate(db));
   // After the session hooks of each route: a read-only license refuses writes.
   app.addHook('preHandler', readOnlyGate(db));
@@ -224,6 +227,7 @@ export async function buildApp(
   // is two log lines per question.
   await app.register(healthRoutes, { db, logLevel: 'warn' });
   await app.register(authRoutes, {
+    db,
     auth,
     publicUrl: config.publicUrl,
     keycloakAllowed: () => keycloakAllowed(db),
@@ -238,7 +242,7 @@ export async function buildApp(
   });
   const bundle = loadWorkerBundle(workerBundle);
   const server = config.publicUrl.replace(/\/+$/, '');
-  if (bundle) await app.register(connectRoutes, { bundle, server });
+  if (bundle) await app.register(connectRoutes, { bundle, server, version: config.build.version });
   await app.register(seatRoutes, {
     db,
     config,

@@ -431,6 +431,23 @@ describe('claim', () => {
     expect(command).toBe(`curl -fsSL https://agentome.example.com/connect | sh -s -- ${code}`);
     expect(checkout).toBe(false);
     await server.close();
+
+    // A release's worker is one GitHub knows too: the command is the program that compares them.
+    const build = { version: '0.6.0', commit: 'abc' };
+    const release = await buildApp({ ...config, build }, { workerBundle: bundle });
+    const made = await release.inject({
+      method: 'POST',
+      url: '/api/seats/pairing-codes',
+      headers: asUser(owner.email),
+    });
+    const given = made.json<{ code: string; command: string; windowsCommand: string }>();
+    expect(given.command).toBe(
+      `npx -y agentome@latest connect ${given.code} https://agentome.example.com`,
+    );
+    expect(given.windowsCommand).toBe(given.command);
+    const worker = await release.inject({ method: 'GET', url: '/connect/worker.json' });
+    expect(worker.json()).toMatchObject({ version: '0.6.0' });
+    await release.close();
   });
 
   it('says which computers run another worker than the one it hands out', async () => {
@@ -569,7 +586,7 @@ describe('claim', () => {
     type View = {
       id: string;
       platform: string | null;
-      sandbox: { none: boolean; allowedAt: string | null };
+      sandbox: { none: boolean; allowedAt: string | null; agreed: boolean };
     };
     const listed = async () => {
       const response = await app.inject({
@@ -589,7 +606,7 @@ describe('claim', () => {
 
     expect(await listed()).toMatchObject({
       platform: null,
-      sandbox: { none: false, allowedAt: null },
+      sandbox: { none: false, allowedAt: null, agreed: true },
     });
     // On Windows the run stays queued, and the worker is told why.
     const waiting = await claimOn('win32');
@@ -597,7 +614,7 @@ describe('claim', () => {
     expect(waiting.headers['x-agentome-waiting']).toBe('sandbox');
     expect(await listed()).toMatchObject({
       platform: 'win32',
-      sandbox: { none: true, allowedAt: null },
+      sandbox: { none: true, allowedAt: null, agreed: true },
     });
     expect((await runRow(run.id)).status).toBe('queued');
 
@@ -606,6 +623,9 @@ describe('claim', () => {
     const allowed = await allow(true);
     expect(allowed.statusCode).toBe(200);
     expect(allowed.json<View>().sandbox.allowedAt).not.toBeNull();
+    // Nor is the admin's word enough: the person at the computer agrees there, or it gets nothing.
+    expect((await claimOn('win32&consent=no')).statusCode).toBe(204);
+    expect((await listed())?.sandbox.agreed).toBe(false);
     const claimed = await claimOn('win32');
     expect(claimed.statusCode).toBe(200);
     expect(claimed.json<{ run: { id: string } }>().run.id).toBe(run.id);
@@ -1146,8 +1166,7 @@ describe('enqueueRun', () => {
 
 describe('the OpenAPI document', () => {
   it('describes the seat protocol and the seat routes of people', async () => {
-    const response = await app.inject({ method: 'GET', url: '/openapi.json' });
-    const document = response.json<{ paths: Record<string, unknown> }>();
+    const document = app.swagger() as { paths: Record<string, unknown> };
     expect(Object.keys(document.paths)).toEqual(
       expect.arrayContaining([
         '/api/seats/pairing-codes',

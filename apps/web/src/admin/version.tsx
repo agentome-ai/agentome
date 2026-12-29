@@ -3,8 +3,8 @@ import { t } from '../i18n';
 import { api } from '../api';
 
 // The installation's version, and a newer release when there is one. The admin's browser asks
-// GitHub, at most once a day: the server asks nobody, so an installation behind a VPN only goes
-// without the line.
+// GitHub when the admin presses the button, or by itself once a day where the server's settings
+// say so: the question carries the installation's address. The server asks nobody.
 
 /** Where releases are published, and the page that says how to update. */
 export const RELEASES = 'https://api.github.com/repos/agentome-ai/agentome/releases/latest';
@@ -13,7 +13,11 @@ export const HOW_TO_UPDATE =
 const KEY = 'agentome-latest-release';
 const DAY_MS = 86_400_000;
 
-export type Build = { version: string | null; commit: string | null; updateCheck: boolean };
+export type Build = {
+  version: string | null;
+  commit: string | null;
+  updateCheck: 'asked' | 'daily' | 'off';
+};
 export type Release = { version: string; url: string };
 
 /** "v0.2.0" or "0.2.0" as numbers to compare; anything else is no release. */
@@ -63,10 +67,14 @@ function remember(release: Release | null) {
   }
 }
 
+/** What GitHub said within the last day; undefined when nobody asked. */
+function knownRelease(): Release | null | undefined {
+  const known = remembered();
+  return known && Date.now() - known.at < DAY_MS ? known.release : undefined;
+}
+
 /** The latest release GitHub names, or null when it names none or cannot be reached. */
 async function latestRelease(): Promise<Release | null> {
-  const known = remembered();
-  if (known && Date.now() - known.at < DAY_MS) return known.release;
   try {
     const response = await fetch(RELEASES, { headers: { accept: 'application/vnd.github+json' } });
     if (!response.ok) {
@@ -87,20 +95,24 @@ async function latestRelease(): Promise<Release | null> {
 }
 
 /**
- * The build this server runs, and the latest release when the check is on and this is a
- * release: undefined while loading or when the server could not say.
+ * The build this server runs, undefined while loading or when the server could not say, and the
+ * latest release once GitHub was asked: `check` asks it now, where the admin is the one to.
  */
 export function useVersion() {
   const [build, setBuild] = useState<Build>();
-  const [latest, setLatest] = useState<Release | null>(null);
+  // Undefined until GitHub is asked; null when it named no release.
+  const [latest, setLatest] = useState<Release | null>();
+  const [checking, setChecking] = useState(false);
   useEffect(() => {
     let current = true;
     api<Build>('/api/admin/version').then(
       async (found) => {
         if (!current) return;
         setBuild(found);
-        if (!found.updateCheck || !found.version) return;
-        const release = await latestRelease();
+        if (found.updateCheck === 'off' || !found.version) return;
+        const known = knownRelease();
+        if (known === undefined && found.updateCheck === 'asked') return;
+        const release = known === undefined ? await latestRelease() : known;
         if (current) setLatest(release);
       },
       () => undefined,
@@ -110,5 +122,18 @@ export function useVersion() {
     };
   }, []);
   const newer = build?.version && latest && isNewer(latest.version, build.version) ? latest : null;
-  return { build, newer, checked: Boolean(build?.updateCheck && build.version && latest) };
+  const check = async () => {
+    setChecking(true);
+    setLatest(await latestRelease());
+    setChecking(false);
+  };
+  return {
+    build,
+    newer,
+    checked: Boolean(latest),
+    /** Asked and unanswered: GitHub named no release, or could not be reached. */
+    unanswered: latest === null && build?.updateCheck === 'asked',
+    checking,
+    check: build?.version && build.updateCheck === 'asked' && !latest ? check : undefined,
+  };
 }

@@ -10,8 +10,9 @@ import {
   seats,
   users,
 } from '@agentome/db';
+import { agentDiskFull, DISK_FULL } from '@agentome/shared';
 import type { FastifyBaseLogger } from 'fastify';
-import { isLive, placeMayRun } from '../runs/service.js';
+import { closeRun, isLive, placeMayRun } from '../runs/service.js';
 import type { Launcher } from './client.js';
 import { clearShape } from './shape.js';
 
@@ -34,7 +35,9 @@ export async function tendPlaces(
   launcher: Launcher,
   log: FastifyBaseLogger,
   diskLimitBytes = Number.POSITIVE_INFINITY,
-) {
+): Promise<string[]> {
+  /** The runs it closed, whose people are to hear of it. */
+  const closedRuns: string[] = [];
   const places = await db
     .select({
       id: seats.id,
@@ -48,7 +51,9 @@ export async function tendPlaces(
     .where(and(eq(seats.kind, 'subscription-server'), eq(seats.status, 'active')));
   for (const place of places) {
     try {
-      const { state, startedAt, terminals, diskBytes } = await launcher.status(place.ownerUserId);
+      const { state, startedAt, terminals, diskBytes, overfull } = await launcher.status(
+        place.ownerUserId,
+      );
       if (state === 'none') continue;
       // A place that holds more than it may sleeps, its run with it, and is not woken until its
       // person empties an agent's folders: a run must not fill the disk the database is on.
@@ -62,6 +67,15 @@ export async function tendPlaces(
           );
         }
         continue;
+      }
+      // The same for one agent's volume, which its run is filling: only that run ends.
+      for (const { runId, bytes } of overfull) {
+        const closed = await closeRun(db, runId, DISK_FULL, agentDiskFull(bytes));
+        if (closed) {
+          closedRuns.push(runId);
+          log.warn({ runId, bytes }, "closed a run: its agent's volume is over its limit");
+        }
+        await launcher.endRun(place.ownerUserId, runId);
       }
       // A disabled person's place sleeps and is not woken: their run, if one went, was stopped
       // with their sessions. The volumes stay until an admin deletes the place or enables them.
@@ -123,6 +137,7 @@ export async function tendPlaces(
       log.warn({ err: error, seatId: place.id }, 'could not tend a place on the server');
     }
   }
+  return closedRuns;
 }
 
 /**

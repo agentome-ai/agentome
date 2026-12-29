@@ -32,6 +32,7 @@ import { AppError } from '../errors.js';
 import { requireEnterprise, requireRoomFor } from '../license/service.js';
 import { remoteToolName, serversOf } from '../library/mcp.js';
 import { skillsOf } from '../library/skills.js';
+import { browserOnly } from '../auth.js';
 import { setPolicy } from '../mcp/policy.js';
 import { ASSIGN_TASK, TOOLS } from '../mcp/tools.js';
 import { IdParams, LaunchPackage } from '../protocol.js';
@@ -540,13 +541,16 @@ export const agentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = as
     '/api/agents/:id/tools/:name',
     {
       schema: {
-        summary: 'Sets the policy of one gateway tool: allow, ask the owner, or deny',
+        summary:
+          'Sets the policy of one gateway tool: allow (in the browser only), ask the owner, or deny',
         params: IdParams.extend({ name: z.string().max(200) }),
         body: z.object({ policy: Policy }),
         response: { 200: AgentView },
       },
     },
     async (request) => {
+      // Allow is every approval given at once: see approvals/routes.ts.
+      if (request.body.policy === 'allow') browserOnly(request);
       const agent = await agentFor(db, request.params.id, request.user.id);
       const { name } = request.params;
       // A built-in tool, or one of the agent's library servers' as it listed them.
@@ -577,13 +581,14 @@ export const agentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = as
     {
       schema: {
         summary:
-          'Auto or manual: every gateway tool of the agent allowed, or asking its owner; the ones denied stay denied',
+          'Auto (in the browser only) or manual: every gateway tool of the agent allowed, or asking its owner; the ones denied stay denied',
         params: IdParams,
         body: z.object({ policy: z.enum(['allow', 'ask']) }),
         response: { 200: AgentView },
       },
     },
     async (request) => {
+      if (request.body.policy === 'allow') browserOnly(request);
       const agent = await agentFor(db, request.params.id, request.user.id);
       // The team's assignment is the team's mode, not a tool of the agent's own.
       const names = [

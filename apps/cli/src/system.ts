@@ -12,6 +12,8 @@ export type Exec = (
     capture?: boolean;
     env?: NodeJS.ProcessEnv;
     stdout?: NodeJS.WritableStream;
+    /** What the command reads, in place of the terminal. */
+    input?: string;
   },
 ) => Promise<{ code: number; stdout: string }>;
 
@@ -21,10 +23,16 @@ export const exec: Exec = (command, args, options = {}) =>
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      stdio: ['inherit', options.capture || options.stdout ? 'pipe' : 'inherit', 'inherit'],
+      stdio: [
+        options.input === undefined ? 'inherit' : 'pipe',
+        options.capture || options.stdout ? 'pipe' : 'inherit',
+        'inherit',
+      ],
       // Windows finds `docker.exe`, `node.exe` and `.cmd` shims only through its shell.
       shell: process.platform === 'win32',
     });
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(options.input);
     let stdout = '';
     child.stdout?.on('data', (chunk: Buffer) => {
       if (options.stdout) options.stdout.write(chunk);

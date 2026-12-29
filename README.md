@@ -40,7 +40,7 @@
 
 ## Try it in one minute
 
-On Linux or macOS with Docker Engine 26+ and the Compose plugin:
+On Linux or macOS with Docker Engine 28+ and the Compose plugin:
 
 ```sh
 curl -fsSL https://agentome.ai/install.sh | sh
@@ -151,8 +151,9 @@ flowchart LR
 ### Run it from Claude Code, Codex or n8n
 
 Agentome is also an MCP server for the people who run it. Connect it and say what you want in
-plain words: create an agent, give it skills and tools, build a team, file a task, approve what
-waits.
+plain words: create an agent, give it skills and tools, build a team, file a task, ask
+what waits for you. You approve in the browser, or in Slack or Telegram through n8n or a bot of your
+own, with a token made for that.
 
 ```sh
 claude mcp add --transport http agentome https://<your server>/mcp/manage --header "Authorization: Bearer <token>"
@@ -171,7 +172,7 @@ AGENTOME_URL=https://<your server> AGENTOME_TOKEN=<token> npx -y agentome mcp
 ```
 
 In n8n, the community node [n8n-nodes-agentome](https://github.com/agentome-ai/n8n-nodes-agentome)
-gives agents tasks, waits for results and decides approvals from a workflow.
+gives agents tasks, waits for results, and denies calls or answers questions from a workflow.
 
 <p align="center">
   <img src="docs/img/dashboard-dark.jpg" alt="The dashboard: agents at work, steps that wait for a person, work ready for review and runs that failed." width="900">
@@ -298,7 +299,7 @@ AGENTOME_HTTP_PORT=3100 deploy/smoke.sh     # builds the image and checks a fres
 
 For the web app on Vite, start the server with `AGENTOME_PUBLIC_URL` set to Vite's address
 (`AGENTOME_PUBLIC_URL=http://localhost:5173 pnpm --filter @agentome/server dev`): sign-in accepts
-requests only from the public address. The server answers `/health`, `/ready` and `/openapi.json`.
+requests only from the public address. The server answers `/health` and `/ready`, and `/openapi.json` to who is signed in.
 The stack is Node 22 and TypeScript, Fastify, Drizzle on PostgreSQL 16, pg-boss, React with Vite and
 Tailwind, Vitest and Playwright.
 </details>

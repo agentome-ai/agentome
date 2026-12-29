@@ -8,6 +8,7 @@ import {
   createDb,
   type Db,
   eq,
+  inArray,
   migrate,
   notifications,
   projects,
@@ -798,6 +799,41 @@ describe('approvals', () => {
     await client.close();
   });
 
+  it('lets a token approve only when it was made for that, one call at a time', async () => {
+    const tokenOf = async (scope?: string) =>
+      (await asAdmin('POST', '/api/me/tokens', { name: 'A bot', scope })).json<{ token: string }>()
+        .token;
+    const { runId, token } = await liveRun();
+    const client = await clientFor(token);
+    const opening = openRequest(client);
+    const pending = await pendingOf(runId);
+    const approve = (personal: string, payload?: object) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/tool-calls/${pending.id}/approve`,
+        payload,
+        headers: { authorization: `Bearer ${personal}` },
+      });
+
+    // Neither the usual token, which an assistant holds, nor one that reads.
+    const usual = await approve(await tokenOf());
+    expect(usual.statusCode).toBe(403);
+    expect(usual.json()).toMatchObject({
+      error: { message: expect.stringContaining('make a token with the access') },
+    });
+    expect((await approve(await tokenOf('read'))).statusCode).toBe(403);
+
+    const bot = await tokenOf('approve');
+    const forGood = await approve(bot, { always: true });
+    expect(forGood.statusCode).toBe(403);
+    expect((await callsOf(runId))[0]).toMatchObject({ decision: 'pending' });
+    // As the n8n node sends it.
+    const approved = await approve(bot, { always: false });
+    expect(approved.json()).toEqual({ decision: 'approved', reason: null });
+    expect(JSON.parse(text(await opening))).toMatchObject({ number: 42 });
+    await client.close();
+  });
+
   it("hands the agent the owner's reason on deny", async () => {
     const { runId, token } = await liveRun();
     const client = await clientFor(token);
@@ -977,8 +1013,8 @@ describe('new instructions an agent proposes', () => {
       always: true,
     });
     expect(always.statusCode).toBe(400);
-    // Nor through a personal token, which the management MCP signs in with.
-    const made = await asAdmin('POST', '/api/me/tokens', { name: 'proposals' });
+    // Nor through a personal token, not even one that approves other calls.
+    const made = await asAdmin('POST', '/api/me/tokens', { name: 'proposals', scope: 'approve' });
     const { token: personal } = made.json<{ token: string }>();
     const byToken = await app.inject({
       method: 'POST',
@@ -986,6 +1022,7 @@ describe('new instructions an agent proposes', () => {
       headers: { authorization: `Bearer ${personal}` },
     });
     expect(byToken.statusCode).toBe(403);
+    expect(byToken.body).toContain('Approve new instructions in the browser');
     expect(await instructionsOf(agentId)).toBe('Write tests.');
 
     await asAdmin('POST', `/api/tool-calls/${pending.id}/approve`);
@@ -1170,6 +1207,37 @@ describe('the knowledge of a project', () => {
     });
     expect(refused.isError).toBe(true);
     await otherClient.close();
+
+    // Nor does the same agent on a task of another project it is on; a task of none finds it all.
+    const [agent] = await db.select({ id: runs.agentId }).from(runs).where(eq(runs.id, runId));
+    const elsewhere = await liveRun(undefined, agent?.id);
+    const idsFor = async (runToken: string) => {
+      const own = await clientFor(runToken);
+      const answer = await own.callTool({
+        name: 'knowledge_search',
+        arguments: { query: 'refund' },
+      });
+      const whole = await own.callTool({
+        name: 'knowledge_read',
+        arguments: { id: found[0]?.id },
+      });
+      await own.close();
+      return {
+        found: (JSON.parse(marked('the knowledge base', answer)) as unknown[]).length,
+        read: whole.isError !== true,
+      };
+    };
+    expect(await idsFor(elsewhere.token)).toEqual({ found: 0, read: false });
+    await db
+      .update(tasks)
+      .set({ projectId: null })
+      .where(
+        inArray(
+          tasks.id,
+          db.select({ id: runs.taskId }).from(runs).where(eq(runs.id, elsewhere.runId)),
+        ),
+      );
+    expect(await idsFor(elsewhere.token)).toEqual({ found: 1, read: true });
 
     // The next sync reads only what changed and drops what is gone.
     github['GET /repos/acme/api/git/trees/main'] = tree([['docs/refunds.md', 'refunds-2']]);

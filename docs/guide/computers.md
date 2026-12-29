@@ -123,7 +123,7 @@ an admin to add it to the project. More on how runs are kept apart in [Security]
   Windows has no sandbox for the agent's commands; see
   [Connect a Windows computer](#connect-a-windows-computer).
 - **Node.js 20 or later** (`node -v`).
-- **Claude Code**, installed and signed in with the Claude subscription the agents may use. Run
+- **Claude Code**, 2.1.280 or later (`claude update`), installed and signed in with the Claude subscription the agents may use. Run
   `claude` and sign in. The connect command checks for it and stops if it is missing or signed out.
   Sign in with `claude` itself: a sign-in kept only in an environment variable does not reach the
   background service.
@@ -131,8 +131,8 @@ an admin to add it to the project. More on how runs are kept apart in [Security]
   `codex login` under the person's ChatGPT subscription. The worker looks for `codex` on its `PATH`
   when it starts; the Codex inside the ChatGPT app is not on the `PATH` and is not found.
 - **A server address over HTTPS.** Connect computers only once the server has an HTTPS address: the
-  connect script downloads the worker from the server, and over plain HTTP anyone on the network
-  path could hand the computer code of their own. See
+  worker comes from the server, and over plain HTTP anyone on the network path could read the
+  computer's token and hand it runs of their own. See
   [HTTPS with the proxy profile](../../deploy/OPERATIONS.md#https-with-the-proxy-profile).
 
 ## Connect a computer
@@ -150,7 +150,7 @@ Every person connects their own computer. The runs of your agents go only to you
 5. Click **Copy command** and run the command in a terminal on the computer:
 
    ```sh
-   curl -fsSL https://agentome.example.com/connect | sh -s -- K7QX-M2PH
+   npx -y agentome@latest connect K7QX-M2PH https://agentome.example.com
    ```
 
 6. Click **Done**. The list reloads and shows your computer.
@@ -159,12 +159,21 @@ Every person connects their own computer. The runs of your agents go only to you
 
 The command does this, in order:
 
-1. Checks that Node.js 20 or later and Claude Code are there, and that Claude Code is signed in.
-2. Downloads the worker as one file into `~/.agentome/bin/` and keeps it only if its SHA-256 matches
-   the one the server names.
+1. Checks that Claude Code or Codex is there.
+2. Downloads the worker from the server as one file into `~/.agentome/bin/`, and keeps it only if it
+   is the one that the server's release published on GitHub.
 3. Connects the computer with the code.
 4. Installs and starts the background service, which starts again each time you log in.
 5. Prints how to check it: `~/.agentome/bin/agentome-worker status`.
+
+So a server that someone broke into cannot put a program of theirs on people's computers. The
+command needs `registry.npmjs.org` and `github.com`. Where a computer reaches neither, the server
+hands out the worker with a script of its own. That one is taken on the server's word: use it only
+where you trust the server as you trust the computer.
+
+```sh
+curl -fsSL https://agentome.example.com/connect | sh -s -- K7QX-M2PH
+```
 
 If the service cannot be installed (no `systemd --user`, say), the computer is still connected, and
 the command tells you to take runs in a terminal with `~/.agentome/bin/agentome-worker run`.
@@ -179,7 +188,8 @@ list. Revoke the old entry then.
 ### Connect a Windows computer
 
 The dialog has two tabs, **macOS or Linux** and **Windows**; in a browser on Windows it opens on
-Windows. That command runs in PowerShell:
+Windows. The command is the same one, and runs in PowerShell. The server's own script for a
+computer that reaches neither npm nor GitHub is this:
 
 ```powershell
 & ([scriptblock]::Create((irm -UseBasicParsing https://agentome.example.com/connect.ps1))) K7QX-M2PH
@@ -189,14 +199,22 @@ The computer needs Node.js 20 or later, and Claude Code or Codex signed in with 
 subscription. Claude Code on Windows runs the agent's commands in Git Bash, so it needs Git for
 Windows too. A computer with Codex alone takes the runs of Codex agents only.
 
-The command says what Windows lacks, downloads the worker into `%USERPROFILE%\.agentome\bin` and
-checks its checksum, connects the computer, and adds the scheduled task **Agentome worker**, which
+The command says what Windows lacks and asks whether agents may run here all the same, downloads
+the worker into `%USERPROFILE%\.agentome\bin` and checks it, connects the computer, and adds the scheduled task **Agentome worker**, which
 starts the worker without a window each time the person logs in and starts it again after a crash.
 
 Windows has no sandbox for the agent's commands. On macOS and Linux a command cannot read the
 person's home folder or reach any host but Agentome's; on Windows it reads what the person can read
-and reaches any address the computer reaches. So a Windows computer takes no runs until an admin
-allows it:
+and reaches any address the computer reaches. So a Windows computer takes no runs until two people agree: the one at the computer, and an admin.
+The person types `yes` when the connect command asks, or later, at the computer:
+
+```powershell
+node $env:USERPROFILE\.agentome\bin\agentome-worker.mjs allow-without-sandbox
+```
+
+With `--off` it takes the word back. It is kept on the computer, and nobody can say it from the
+server: until then the row in **Computers** says **Waiting for consent on the computer**. A computer
+connected before Agentome asked is asked when its worker is updated. The admin's part:
 
 1. The row in **Computers** says **Waiting for an admin**, and the runs of its agents wait
    in the queue.
@@ -214,8 +232,7 @@ Windows:
   keys, but a command can.
 
 Check the worker with `node $env:USERPROFILE\.agentome\bin\agentome-worker.mjs status`; its log is
-`%USERPROFILE%\.agentome\logs\worker.log`. To update it, run the command from the Windows tab with
-`update` in place of the code, or copy it from **Update the worker** in the row's menu. Run it in
+`%USERPROFILE%\.agentome\logs\worker.log`. To update it, copy the command from **Update the worker** in the row's menu. Run it in
 PowerShell on the computer's desktop: from another session, such as SSH, Windows does not let it
 stop the worker that runs, and it says so rather than start a second one.
 

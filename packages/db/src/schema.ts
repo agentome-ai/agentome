@@ -48,7 +48,8 @@ export const engineEnum = pgEnum('engine', ['claude-code', 'codex']);
 // seat with a model connection's key.
 export const agentRunsOnEnum = pgEnum('agent_runs_on', ['laptop', 'server']);
 export const seatStatusEnum = pgEnum('seat_status', ['active', 'revoked']);
-export const apiTokenScopeEnum = pgEnum('api_token_scope', ['read', 'write']);
+// write does not approve an agent's tool call: that is a right of its own, approve, which also writes.
+export const apiTokenScopeEnum = pgEnum('api_token_scope', ['read', 'write', 'approve']);
 export const taskStatusEnum = pgEnum('task_status', ['open', 'review', 'done']);
 export const teamModeEnum = pgEnum('team_mode', ['auto', 'manual']);
 export const projectIntakeEnum = pgEnum('project_intake', ['manual', 'auto']);
@@ -372,6 +373,9 @@ export const seats = pgTable(
         plans?: Record<string, string>;
         // `platform`: the system the worker named at its last claim, Node's name for it.
         platform?: string;
+        // `consent`: 'no' while the person at a Windows computer has not agreed there to runs
+        // without a sandbox.
+        consent?: 'no';
       }>()
       .notNull()
       .default({}),

@@ -100,6 +100,11 @@ export const ClaimQuery = z.object({
     .string()
     .regex(/^[a-z0-9]{1,20}$/)
     .optional(),
+  /**
+   * `no` from a computer without a sandbox whose own person has not agreed to that there: it gets
+   * no run, and Computers says whose word is missing. The worker starts none by itself either.
+   */
+  consent: z.enum(['no']).optional(),
 });
 
 export const RunLimits = z.object({ maxMinutes: z.int(), maxTurns: z.int(), maxTokens: z.int() });

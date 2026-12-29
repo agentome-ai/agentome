@@ -1,6 +1,7 @@
 import {
   accounts,
   and,
+  apiTokens,
   type Db,
   eq,
   inArray,
@@ -156,9 +157,15 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
     },
   );
 
-  // The name, the language and the email a person signs in with. A new email asks for the password too: an
-  // open session alone must not be enough to take the account's sign-in. The password itself
-  // changes through better-auth (POST /api/auth/change-password).
+  // The name, the language and the email a person signs in with. A new email asks for the password
+  // too: an open session alone must not be enough to take the account's sign-in. Nor is it a way to
+  // guess the password past sign-in's own limit: tries count for the person, from any address. The
+  // password itself changes through better-auth (POST /api/auth/change-password).
+  const passwordTries = app.createRateLimit({
+    max: 10,
+    timeWindow: 60_000,
+    keyGenerator: (request) => request.user.id,
+  });
   app.patch(
     '/api/me',
     {
@@ -180,6 +187,10 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
       const me = request.user;
       const newEmail = email !== undefined && email !== me.email ? email : undefined;
       if (newEmail !== undefined) {
+        const tries = await passwordTries(request);
+        if (!tries.isAllowed && tries.isExceeded) {
+          throw new AppError('rate_limited', 'Too many tries: wait a minute, then try again.');
+        }
         const [account] = await db
           .select({ hash: accounts.password })
           .from(accounts)
@@ -202,6 +213,8 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
           // A new address is the person's word only: it no longer joins a Keycloak sign-in,
           // or anyone could take another person's address and catch their sign-in.
           .set({
+            // A request that changes nothing still sets something: an empty SET is no SQL.
+            updatedAt: new Date(),
             name,
             locale,
             email: newEmail,
@@ -326,6 +339,17 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; passwordSignIn: boolean
           // who left must not go on calling tools or pushing.
           const theirs = tx.select({ id: seats.id }).from(seats).where(eq(seats.ownerUserId, id));
           await requestStop(tx, inArray(runs.seatId, theirs));
+          // What they held outside the server goes for good, so that enabling them again after
+          // an incident revives nothing: they make new tokens and connect their computers anew.
+          // Their place on the server and a server seat hold theirs here, and wake with them.
+          await tx
+            .update(apiTokens)
+            .set({ revokedAt: new Date() })
+            .where(and(eq(apiTokens.userId, id), isNull(apiTokens.revokedAt)));
+          await tx
+            .update(seats)
+            .set({ status: 'revoked' })
+            .where(and(eq(seats.ownerUserId, id), eq(seats.kind, 'subscription-laptop')));
         }
         return row;
       });

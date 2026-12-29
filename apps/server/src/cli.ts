@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import postgres from 'postgres';
-import { loadConfig, loadStorageConfig } from './config.js';
+import { agentDiskGbOf, loadConfig, loadStorageConfig } from './config.js';
 // The signing alone: the CLI runs without the workspace packages' build (license/sign.ts).
 import { signLicense } from './license/sign.js';
 import { setupCode } from './setup-code.js';
@@ -438,12 +438,16 @@ async function seatGuardCommand(): Promise<void> {
   const { chmodSync, rmSync } = await import('node:fs');
   const { hostname } = await import('node:os');
   const { seatGuard } = await import('./places/seat-guard.js');
-  // As an admin names it; unnamed, gVisor's where Docker has it and `runc` where it has not:
-  // then the seat's runs are on the host's kernel, apart from the seat but not from the host.
+  // As an admin names it; unnamed, gVisor's, and no run where Docker has none.
   const runtime = process.env.AGENTOME_SEAT_RUNTIME?.trim() || undefined;
   const server = seatGuard(
     '/var/run/docker.sock',
-    { ...(runtime && { runtime }), service: 'seat', self: hostname() },
+    {
+      ...(runtime && { runtime }),
+      service: 'seat',
+      self: hostname(),
+      agentDiskBytes: agentDiskGbOf(process.env) * 1024 ** 3,
+    },
     (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
   );
   rmSync(SEAT_GUARD_SOCKET, { force: true });
@@ -451,7 +455,7 @@ async function seatGuardCommand(): Promise<void> {
   // The seat runs as the node user; the folder is the two's alone.
   chmodSync(SEAT_GUARD_SOCKET, 0o666);
   process.stderr.write(
-    `The seat's docker guard listens on ${SEAT_GUARD_SOCKET}; the seat's runs run under ${runtime ?? 'gVisor where Docker has it, runc where it has not'}.\n`,
+    `The seat's docker guard listens on ${SEAT_GUARD_SOCKET}; the seat's runs run under ${runtime ?? 'gVisor'}.\n`,
   );
   await new Promise<void>((resolve) => {
     const stop = () => server.close(() => resolve());

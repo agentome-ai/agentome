@@ -23,11 +23,21 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function server(sha256 = createHash('sha256').update(WORKER).digest('hex')) {
+const SUM = createHash('sha256').update(WORKER).digest('hex');
+const SUMS = 'https://github.com/agentome-ai/agentome/releases/download/v0.6.0/SHA256SUMS';
+
+function server(
+  sha256 = SUM,
+  { version = '0.6.0' as string | null, published = SUM as string | null } = {},
+) {
   const asked: string[] = [];
   const fetchImpl = (async (url: string) => {
     asked.push(url);
-    if (url.endsWith('/connect/worker.json')) return Response.json({ sha256 });
+    if (url.endsWith('/connect/worker.json')) return Response.json({ sha256, version });
+    if (url === SUMS)
+      return new Response(
+        `${'1'.repeat(64)}  install.sh\n${published === null ? '' : `${published}  agentome-worker.mjs\n`}`,
+      );
     if (url.endsWith('/connect/agentome-worker.mjs')) return new Response(WORKER);
     return new Response('', { status: 404 });
   }) as typeof fetch;
@@ -52,6 +62,7 @@ describe('agentome connect', () => {
     });
     expect(asked).toEqual([
       'https://agentome.corp.example/connect/worker.json',
+      SUMS,
       'https://agentome.corp.example/connect/agentome-worker.mjs',
     ]);
     const worker = join(root, 'home', 'bin', 'agentome-worker.mjs');
@@ -63,8 +74,31 @@ describe('agentome connect', () => {
     ]);
   });
 
+  it('takes no worker but the one its release published, unless told to trust the server', async () => {
+    const at = 'https://agentome.corp.example';
+    for (const [options, words] of [
+      // A server broken into: its worker and its checksum agree with each other.
+      [{ published: '2'.repeat(64) }, /is not the one release 0\.6\.0 published/],
+      [{ published: null }, /published no checksum/],
+      [{ version: null }, /does not name the release/],
+      [{ version: '9.9.9/../v0.1.0' }, /does not name the release/],
+      [{ version: '0.7.0' }, /cannot read https:\/\/github\.com/],
+    ] as const) {
+      const { fetchImpl, exec, ran } = server(SUM, options);
+      const deps = { exec, fetch: fetchImpl, say: () => {}, env, platform: 'linux' as const };
+      await expect(connect('K7QX-M2PH', at, deps)).rejects.toThrow(words);
+      expect(ran).toEqual([]);
+      expect(existsSync(join(root, 'home'))).toBe(false);
+    }
+    const { fetchImpl, exec, ran } = server(SUM, { version: null });
+    const deps = { exec, fetch: fetchImpl, say: () => {}, env, platform: 'linux' as const };
+    await connect('K7QX-M2PH', at, { ...deps, trustServer: true });
+    expect(ran).toHaveLength(2);
+  });
+
   it('installs nothing that does not match its checksum', async () => {
-    const { fetchImpl, exec, ran } = server('0'.repeat(64));
+    const wrong = '0'.repeat(64);
+    const { fetchImpl, exec, ran } = server(wrong, { published: wrong });
     await expect(
       connect('K7QX-M2PH', 'https://agentome.corp.example', {
         exec,

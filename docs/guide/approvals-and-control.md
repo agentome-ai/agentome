@@ -119,6 +119,12 @@ The key **D** does nothing on a question: answer it in the form.
 
 ## Who decides
 
+A call is approved in the browser, on a computer or a phone, or with an API token made for that, whose
+access is **Read, write and approve**: so your bot, or an n8n workflow, can ask you in Slack or
+Telegram. See [the API](api.md#approve-deny-and-answer). An assistant or a script with any other
+token can deny a request or answer a question, not approve. **Always allow** and new instructions
+stay in the browser.
+
 Only the agent's owner decides its requests and answers its questions. Other people, admins
 included, do not see them in their Approvals.
 

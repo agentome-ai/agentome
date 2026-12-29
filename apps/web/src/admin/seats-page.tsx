@@ -23,6 +23,7 @@ import {
   signedOutNote,
   toApiError,
   useSeats,
+  waitsForConsent,
   waitsForSandbox,
   type Seat,
 } from './seats-data';
@@ -302,6 +303,9 @@ function SeatsTable(props: {
                 ) : waitsForSandbox(seat) ? (
                   // Windows: its runs wait in the queue until an admin allows it (the row's menu).
                   <span className="text-ink-2">{t('admin.seats.waitingAdmin')}</span>
+                ) : waitsForConsent(seat) ? (
+                  // And until its person agrees to it at the computer, which no one here can do.
+                  <span className="text-ink-2">{t('admin.seats.waitingConsent')}</span>
                 ) : signedOut ? (
                   // Its runs wait in the queue until the person signs in on that computer.
                   <span className="text-ink-2">{signedOut}</span>

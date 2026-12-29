@@ -31,7 +31,8 @@ type PodBody = {
 
 function fakeCluster(options: { pairing?: 'Succeeded' | 'Failed' } = {}) {
   const asked: { method: string; path: string; body?: unknown }[] = [];
-  const pods = new Map<string, { body: PodBody; phase: string }>();
+  const pods = new Map<string, { body: PodBody; phase: string; ip: string }>();
+  let addresses = 0;
   const claims = new Set<string>();
   const policies = new Map<string, Record<string, unknown>>();
   // gVisor's RuntimeClass, and one named so that runs runc.
@@ -65,6 +66,7 @@ function fakeCluster(options: { pairing?: 'Succeeded' | 'Failed' } = {}) {
       made.metadata.uid = `uid-${made.metadata.name}`;
       pods.set(made.metadata.name, {
         body: made,
+        ip: `10.244.1.${++addresses}`,
         phase: once
           ? made.metadata.name.endsWith('-connect')
             ? (options.pairing ?? 'Succeeded')
@@ -106,7 +108,7 @@ function fakeCluster(options: { pairing?: 'Succeeded' | 'Failed' } = {}) {
               spec: { nodeName: 'node-1' },
               status: {
                 phase: found.phase,
-                podIP: '10.244.1.9',
+                podIP: found.ip,
                 startTime: '2026-11-12T10:00:00Z',
                 containerStatuses: found.body.spec.containers.map(() => ({ ready: true })),
               },
@@ -338,7 +340,7 @@ describe('the place launcher on Kubernetes', () => {
     expect((await order(settings, 'GET', `/places/${ID}`)).body).toMatchObject({ terminals: 0 });
   });
 
-  it("runs a run in a pod of its own on the place's node, with only its folders and its services", async () => {
+  it("runs a run's CLI and its commands in two pods on the place's node, each with only its own", async () => {
     const cluster = fakeCluster();
     const settings = settingsOf(cluster);
     await order(settings, 'POST', `/places/${ID}`, { code: 'K7QX-M2PH' });
@@ -371,47 +373,94 @@ describe('the place launcher on Kubernetes', () => {
 
     const started = await order(settings, 'PUT', `/places/${ID}/runs/${RUN}`, { folder, shape });
     expect(started.status).toBe(200);
-    // The worker reaches the CLI container at the pod; the CLI container its sandbox beside it.
+    // Two pods, each at an address of its own.
     const at = started.body as Record<'cli' | 'sandbox', { host: string; port: number }>;
+    const made = [`agentome-run-${RUN}`, `agentome-run-${RUN}-sandbox`].map((name) =>
+      cluster.pods.get(name),
+    );
     expect([at.cli.host, at.cli.port, at.sandbox.host, at.sandbox.port]).toEqual([
-      '10.244.1.9',
+      made[0]?.ip,
       7419,
-      '127.0.0.1',
+      made[1]?.ip,
       7420,
     ]);
-    const pod = cluster.pods.get(`agentome-run-${RUN}`)?.body as PodBody & {
+    expect(at.cli.host).not.toBe(at.sandbox.host);
+    const [cliPod, sandboxPod] = made.map((pod) => pod?.body) as (PodBody & {
       spec: { nodeName?: string; hostAliases?: unknown; dnsPolicy?: string };
+    })[];
+    if (!cliPod || !sandboxPod) throw new Error('A pod of the run is missing');
+    // Only the person's place reaches the CLI's pod, and the sandbox's too, with the CLI's. The
+    // sandbox reaches neither, and no policy speaks of another run.
+    const ofRole = (role: string) => ({
+      matchLabels: { 'ai.agentome.run': RUN, 'ai.agentome.role': role },
+    });
+    const place = {
+      matchLabels: { 'ai.agentome.place': ID },
+      matchExpressions: [{ key: 'ai.agentome.run', operator: 'DoesNotExist' }],
     };
-    // Only the person's own pods reach the run's CLI container, by a policy that goes with the pod.
-    expect(cluster.policies.get(`agentome-run-${RUN}`)).toMatchObject({
-      metadata: { ownerReferences: [{ kind: 'Pod', uid: `uid-agentome-run-${RUN}` }] },
-      spec: {
-        podSelector: { matchLabels: { 'ai.agentome.run': RUN } },
-        ingress: [
-          {
-            from: [{ podSelector: { matchLabels: { 'ai.agentome.place': ID } } }],
-            ports: [{ port: 7419, protocol: 'TCP' }],
-          },
-        ],
-      },
-    });
+    const [toCli, toSandbox] = [7419, 7420].map((port) => [{ port, protocol: 'TCP' }]);
+    expect(
+      [...cluster.policies.values()].map((policy) => [
+        (policy.metadata as { ownerReferences: { uid: string }[] }).ownerReferences[0]?.uid,
+        policy.spec,
+      ]),
+    ).toEqual([
+      [
+        `uid-agentome-run-${RUN}`,
+        {
+          podSelector: ofRole('cli'),
+          policyTypes: ['Ingress', 'Egress'],
+          ingress: [{ from: [{ podSelector: place }], ports: toCli }],
+          egress: [{ to: [{ podSelector: ofRole('sandbox') }], ports: toSandbox }],
+        },
+      ],
+      [
+        `uid-agentome-run-${RUN}-sandbox`,
+        {
+          podSelector: ofRole('sandbox'),
+          policyTypes: ['Ingress'],
+          ingress: [
+            { from: [{ podSelector: place }, { podSelector: ofRole('cli') }], ports: toSandbox },
+          ],
+        },
+      ],
+      [
+        `uid-agentome-run-${RUN}-sandbox`,
+        {
+          podSelector: place,
+          policyTypes: ['Egress'],
+          egress: [{ to: [{ podSelector: ofRole('sandbox') }], ports: toSandbox }],
+        },
+      ],
+    ]);
     // On the place's node, where its volumes are; a place's label, so the places' policy holds.
-    expect(pod.spec.nodeName).toBe('node-1');
-    expect(pod.metadata.labels).toMatchObject({
-      'ai.agentome.place': ID,
-      'ai.agentome.run': RUN,
-      'app.kubernetes.io/name': 'agentome-place',
-    });
-    expect(pod.spec.dnsPolicy).toBe('None');
-    expect(pod.spec.hostAliases).toEqual([
+    const aliases = [
       { ip: '10.96.0.20', hostnames: ['agentome'] },
       { ip: '10.96.0.21', hostnames: ['place-egress'] },
-      { ip: '127.0.0.1', hostnames: ['db', 'my_cache'] },
-    ]);
-    const [cli, sandbox, db, cache] = pod.spec
-      .containers as (PodBody['spec']['containers'][number] & {
-      name: string;
-    })[];
+    ];
+    for (const [role, pod] of [
+      ['cli', cliPod],
+      ['sandbox', sandboxPod],
+    ] as const) {
+      expect(pod.spec.nodeName).toBe('node-1');
+      expect(pod.metadata.labels).toEqual({
+        'ai.agentome.place': ID,
+        'ai.agentome.run': RUN,
+        'ai.agentome.role': role,
+        'app.kubernetes.io/name': 'agentome-place',
+      });
+      expect(pod.spec.dnsPolicy).toBe('None');
+      expect(pod.spec.hostAliases).toEqual(
+        role === 'cli' ? aliases : [...aliases, { ip: '127.0.0.1', hostnames: ['db', 'my_cache'] }],
+      );
+    }
+    // The volume with the sign-in is not even the sandbox pod's to mount.
+    expect(JSON.stringify(sandboxPod.spec.volumes)).not.toContain(`agentome-place-${ID}-home`);
+    expect(cliPod.spec.containers).toHaveLength(1);
+    const [cli, sandbox, db, cache] = [
+      ...cliPod.spec.containers,
+      ...sandboxPod.spec.containers,
+    ] as (PodBody['spec']['containers'][number] & { name: string })[];
     expect([cli?.name, sandbox?.name]).toEqual(['cli', 'sandbox']);
     for (const run of [cli, sandbox]) {
       expect(run?.args).toEqual(['run-server', RUN]);
@@ -427,8 +476,8 @@ describe('the place launcher on Kubernetes', () => {
     // The CLI container: its run's folder, its agent's folder, the CLI read-only and the sign-in; not the
     // seat's connection, nor another agent's folders, nor the rest of the home.
     expect(cli?.volumeMounts).toEqual([
-      { name: 'cli-home', mountPath: '/home/node' },
-      { name: 'cli-tmp', mountPath: '/tmp' },
+      { name: 'run-home', mountPath: '/home/node' },
+      { name: 'tmp', mountPath: '/tmp' },
       { name: 'seat', mountPath: `/seat/runs/${RUN}`, subPath: `runs/${RUN}`, readOnly: false },
       { name: 'seat', mountPath: `/seat/${folder}`, subPath: folder, readOnly: false },
       { name: 'seat', mountPath: '/seat/cli', subPath: 'cli', readOnly: true },
@@ -446,8 +495,8 @@ describe('the place launcher on Kubernetes', () => {
       readOnly,
     });
     expect(sandbox?.volumeMounts).toEqual([
-      { name: 'sandbox-home', mountPath: '/home/node' },
-      { name: 'sandbox-tmp', mountPath: '/tmp' },
+      { name: 'run-home', mountPath: '/home/node' },
+      { name: 'tmp', mountPath: '/tmp' },
       ofRun('git', true),
       ofRun('profile', true),
       ofRun('repo', false),
@@ -479,7 +528,7 @@ describe('the place launcher on Kubernetes', () => {
     }
     // Ended, it is gone with whatever ran in it; sleeping, the place leaves none behind.
     expect((await order(settings, 'DELETE', `/places/${ID}/runs/${RUN}`)).status).toBe(204);
-    expect(cluster.pods.has(`agentome-run-${RUN}`)).toBe(false);
+    expect([...cluster.pods.keys()]).toEqual([`agentome-place-${ID}`]);
     await order(settings, 'PUT', `/places/${ID}/runs/${RUN}`, { folder });
     await order(settings, 'POST', `/places/${ID}/sleep`);
     expect([...cluster.pods.keys()].filter((name) => name.startsWith('agentome-run-'))).toEqual([]);

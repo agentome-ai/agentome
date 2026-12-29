@@ -220,10 +220,7 @@ export async function setPolicy(db: Db, agentId: string, name: string, policy: P
  * Approve, and stop asking: the call runs, and from now on the agent uses that tool
  * without its owner's say. A question is asked each time, whatever its policy.
  */
-export async function approveForGood(
-  db: Db,
-  input: { id: string; userId: string; viaToken?: boolean },
-) {
+export async function approveForGood(db: Db, input: { id: string; userId: string }) {
   const [call] = await db
     .select({ agentId: toolCalls.agentId, tool: toolCalls.tool })
     .from(toolCalls)

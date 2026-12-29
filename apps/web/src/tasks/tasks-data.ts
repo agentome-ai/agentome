@@ -134,7 +134,8 @@ export function repositoryProblem(value: string): string | undefined {
     return 'Remove the user name and password from the URL: the computer clones without credentials.';
   }
   const url = /^https?:\/\//.test(value) ? parse(value) : undefined;
-  const path = value.startsWith('/') || value.startsWith('~/');
+  // Not `//host/share`: on Windows that is a network share, which signs the person in to its host.
+  const path = /^\/(?![\\/])/.test(value) || value.startsWith('~/');
   if (/\p{Cc}/u.test(value) || !(path || url?.hostname)) {
     return 'Use a URL that starts with https:// or http://, or an absolute path such as /Users/you/code/repo or ~/code/repo.';
   }

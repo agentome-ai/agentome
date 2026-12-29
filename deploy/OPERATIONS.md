@@ -8,7 +8,7 @@ Kubernetes cluster, see [Kubernetes](#kubernetes).
 
 ## Installing
 
-You need a machine with Docker Engine 26 or newer and the Docker Compose plugin
+You need a machine with Docker Engine 28 or newer and the Docker Compose plugin
 (`docker compose version` answers). Nothing else is installed on the host.
 
 ### With the `agentome` program
@@ -39,8 +39,9 @@ release into it, and `deploy/Caddyfile` if it is not there yet. Then it pulls th
 them, waits until the server is healthy and prints the address of the first-run setup and its
 setup code. It also writes the `agentome` command, which runs this server from any folder
 (`agentome help`). Run again in the same folder, the script updates: see [Updating](#updating).
-To download from somewhere else, such as a mirror, set `AGENTOME_INSTALL_BASE` to the address of
-the files.
+Both installers check what they download and stop when it does not pass
+([What an install checks](#what-an-install-checks)). To download from somewhere else, such as a
+mirror, set `AGENTOME_INSTALL_BASE` to the address of the files.
 
 ### From the repository
 
@@ -103,7 +104,7 @@ pulls them through the company's registry mirror, or installs from the repositor
 ### What the first start creates
 
 - The containers `agentome-app-1` and `agentome-postgres-1`. Only the app publishes a port:
-  `3000`, or `AGENTOME_HTTP_PORT`. PostgreSQL is reachable from the app alone.
+  `3000`, to this machine only, or what `AGENTOME_HTTP_PORT` says. PostgreSQL is reachable from the app alone.
 - The volume `agentome_agentome-postgres` with the database, and `agentome_agentome-data`,
   mounted at `/data`, with the secret key that the first start generates in
   `/data/secrets/secret.key`.
@@ -113,6 +114,37 @@ Open `/setup` to create the administrator. It asks for the setup code: the insta
 and so do `docker compose exec app agentome setup-code` and the server's log until the setup is
 done. If people reach the server by any other name than
 `http://localhost:3000`, set `AGENTOME_PUBLIC_URL` in `.env` first.
+
+### Who can reach the port
+
+Plain HTTP answers this machine only: across a network, passwords and sessions would go
+unencrypted. For people elsewhere, serve HTTPS: [with the proxy
+profile](#https-with-the-proxy-profile), or with a proxy of your own on this machine that passes to
+`127.0.0.1:3000`. For a proxy on another machine, open the port and name the proxy, and let the
+firewall take connections from it alone:
+
+```text
+AGENTOME_HTTP_PORT=0.0.0.0:3000
+AGENTOME_PUBLIC_URL=https://agentome.example.com
+AGENTOME_TRUST_PROXY=10.0.0.5
+```
+
+`agentome update` from a release before this one keeps the port open where the server has an
+address of its own and no proxy profile, and says so. An update by hand does not: add the line.
+
+### The database password
+
+The installers make a random one. An installation without one has the default, `agentome`, and the
+server says so in its log at each start; the database answers the app alone, on a network of
+their own, but a password everybody knows is not one. `agentome update` replaces it. By hand:
+
+```sh
+new=$(openssl rand -hex 24)
+printf "ALTER USER agentome PASSWORD '%s';" "$new" |
+  docker compose exec -T postgres psql -U agentome -d agentome
+echo "AGENTOME_POSTGRES_PASSWORD=$new" >> .env   # in place of the empty line, if there is one
+docker compose up -d
+```
 
 ## Configuring
 
@@ -194,11 +226,12 @@ Keep the backup until the next update: going back to the release before may need
   agentome update
   ```
 
-- **By hand:** download the release's `compose.yaml`, then set the version and start it. The
-  version alone is not enough: a release may add services and settings to `compose.yaml`.
+- **By hand:** download the release's `compose.yaml`, check it and the images (see
+  [Checking an image](#checking-an-image)), then set the version and start it. The version alone
+  is not enough: a release may add services and settings to `compose.yaml`.
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/agentome-ai/agentome/vX.Y.Z/compose.yaml -o compose.yaml
+  curl -fsSL https://github.com/agentome-ai/agentome/releases/download/vX.Y.Z/compose.yaml -o compose.yaml
   # in .env: AGENTOME_VERSION=X.Y.Z
   docker compose pull && docker compose up -d
   ```
@@ -223,8 +256,7 @@ reports healthy; `agentome logs` shows the progress. People see the app away for
 seconds when there is little to migrate, and stay signed in.
 
 With places, the launcher, the guard and the egress proxy are made anew with it. So are PostgreSQL
-and Caddy when the update finds a newer image of their version or the release changes their
-settings; the database and the certificates are in volumes and stay.
+and Caddy when the release names a newer image of theirs or changes their settings; the database and the certificates are in volumes and stay.
 
 A run on a person's computer goes on: its worker waits for the server and reports again. A run in
 a place or on the server seat may be lost, since the server and the egress proxy come back at
@@ -253,10 +285,11 @@ worker is another build than the server now hands out. The row's menu has the co
 the person runs in a terminal on that computer:
 
 ```sh
-curl -fsSL https://agentome.example.com/connect | sh -s -- update
+npx -y agentome@latest connect update https://agentome.example.com
 ```
 
-It downloads the worker, checks it against its checksum, replaces the file and starts the
+It downloads the worker from the server, checks that it is the one the server's release published
+on GitHub, replaces the file and starts the
 background service again. The computer stays connected under its name and with its settings,
 and the page stops saying so after the worker's next claim. The command refuses while a run is
 in progress; a worker that runs in a terminal is stopped and started again by hand.
@@ -271,6 +304,27 @@ the command, as on the day the computer was connected.
 The server seat's worker comes in its image; `docker compose --profile server-seat up -d`
 starts the seat again from the server's version.
 
+### What an install checks
+
+`install.sh`, `npx agentome install` and `agentome update` start nothing that a release did not
+sign:
+
+- `compose.yaml`, `.env.example` and the Caddyfile against the release's `SHA256SUMS`, and that
+  file against its signature, which names the release workflow of the public repository and this
+  very version. `agentome update` checks the `install.sh` it fetches the same way before it runs.
+- The images of Agentome after they are pulled, each by its digest against its signature.
+  PostgreSQL and Caddy are named by their digests in `compose.yaml`, and the image of people's
+  places by its digest in the server's image.
+
+[cosign](https://docs.sigstore.dev/cosign/) does it in a container of its own, itself named by its
+digest. The machine needs to reach `gcr.io`, `docker.io`, `github.com` and
+`tuf-repo-cdn.sigstore.dev`, through `HTTPS_PROXY` if it is set. When a check fails, or cannot be made,
+the folder stays as it was and the server that runs goes on. On a machine that reaches none of
+these, check the release elsewhere, as below, and add `--no-verify`.
+
+The first `install.sh` you run is what does the checking, so nothing checks it but you:
+[Checking the installer](#checking-the-installer).
+
 ### Checking an image
 
 Each release's images are signed at their build, without a key, by the release workflow of the
@@ -283,9 +337,13 @@ cosign verify docker.io/agentome/agentome:<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and the same for `docker.io/agentome/agentome-seat`. Pin the digest it names in
+and the same for `docker.io/agentome/agentome-seat`. The `compose.yaml` of a release names the seat's
+image by its digest, since Docker pulls it only when you start the seat; the one in the repository
+names a tag. Pin the digest it names in
 `compose.local.yaml` (the service's `image: docker.io/agentome/agentome@sha256:…`) to run exactly
-what you checked. A pinned image stays through an update: pin the new one's digest first.
+what you checked; on Kubernetes, write `digest: sha256:…` in place of `newTag` under `images` in
+both `kustomization.yaml` files. A pinned image stays through an update: pin the new one's digest
+first.
 
 Each image also carries what it was built from and what it holds: its build provenance (the
 repository, the commit and the workflow run) and a software bill of materials, which a scanner
@@ -296,8 +354,9 @@ docker buildx imagetools inspect docker.io/agentome/agentome:<version> --format 
 docker buildx imagetools inspect docker.io/agentome/agentome:<version> --format '{{ json .SBOM }}'
 ```
 
-A release goes out only when no secret is found in its tree and neither image has a critical
-vulnerability that already has a fix; the run's summary on GitHub lists every high and critical
+A release goes out only when no secret is found in its tree and neither image has a high or critical
+vulnerability that already has a fix (in .NET, Docker's plugins and npm, which the seat's image
+carries for the agents' commands, only a critical one counts); the run's summary on GitHub lists every high and critical
 one it found. The `agentome` package on npm names the workflow run that published it, under
 **Provenance** on its page.
 
@@ -599,8 +658,7 @@ the server's own scripts (and index.html's one inline script, by its hash), load
 only from the server, so a link or picture an agent wrote cannot call another site when shown, and
 lets no other site frame Agentome; `nosniff`; and, at an HTTPS address, HSTS for half a year. With
 the proxy profile, plain HTTP on port 3000 answers only this machine, so nobody can skip the proxy
-and claim another client address. `/openapi.json` stays public: it describes the same API the
-public source does.
+and claim another client address. `/openapi.json` answers people who are signed in and API tokens.
 
 ## HTTPS on a local network
 
@@ -855,10 +913,9 @@ containers, starts the CLI in the CLI container over the place's network (port 7
 made for the run; the CLI container reaches the sandbox on 7420 with another), and reports the
 run by the place's token. Before each run the worker takes out of `~/.claude` and `~/.codex`
 what a run could leave for the next (skills, agents, commands, settings, `CLAUDE.md`, Codex's
-`config.toml`), and never reads the sign-in files. On Docker this needs Engine 26 or newer
-(volume subpaths). On Kubernetes the run is one pod on the place's node, its volumes being
-ReadWriteOnce, with the CLI container, the sandbox and the project's services as its
-containers.
+`config.toml`), and never reads the sign-in files. On Docker this needs Engine 28 or newer
+(volume subpaths). On Kubernetes the run is two pods on the place's node, its volumes being
+ReadWriteOnce: one with the CLI container, and one with the sandbox and the project's services.
 
 Places and runs get a kernel of their own with gVisor: install `runsc` on the Docker host
 (gvisor.dev, Install) and register it in `/etc/docker/daemon.json`, then set
@@ -976,12 +1033,11 @@ token, so the agent cannot write the run's transcript or end it. When the seat s
 the guard deletes what the last one left.
 
 The containers run under gVisor, as places do, where Docker has it: install it on the seat's host
-(see Places on the server, gVisor), as `runsc` or any name Docker runs runsc with. Where Docker has
-no gVisor they run under `runc`: still apart from the seat and its token, but on the host's
-kernel, so an agent's command that breaks out of its container reaches the host. Each such run
-says so in its transcript (`weaker_isolation`), and the guard logs it. `AGENTOME_SEAT_RUNTIME` in
-`.env` names the runtime instead: gVisor's under that name, which must then be there or the seat's
-runs fail and say why, or `runc`.
+(see Places on the server, gVisor), as `runsc` or any name Docker runs runsc with; the seat's runs
+fail and say why where it is missing. `AGENTOME_SEAT_RUNTIME` in `.env` names the runtime instead:
+gVisor's under that name, or `runc`. Under `runc` the runs are still apart from the seat and its
+token, but on the host's kernel, so an agent's command that breaks out of its container reaches
+the host: each such run says so in its transcript (`weaker_isolation`), and the guard logs it.
 
 An agent's shell on the server seat is an admin's to allow (**Allow a shell on the server** in its Model section). Without the guard
 (`AGENTOME_SEAT_GUARD` unset, as in a `compose.local.yaml` written for an older release) an agent with a
@@ -1010,7 +1066,10 @@ started outlives its run.
   files); a copy of an agent starts with an empty volume.
 - **Start fresh** on an agent's folders deletes its volume; the next run makes it anew.
 - `AGENTOME_AGENT_DISK_GB` (default 20) bounds a volume: repositories the run does not use go,
-  oldest first, until it fits. Agents' folders no longer count against `AGENTOME_PLACE_DISK_GB`.
+  oldest first, until it fits. The volumes are measured every minute as well: a run whose agent's
+  volume is past the limit is stopped, and its transcript says why. Docker gives a volume no size
+  of its own, so a run can still write for that minute: keep the database on another disk, or
+  watch the free space, where that matters. Agents' folders no longer count against `AGENTOME_PLACE_DISK_GB`.
 - One run of an agent at a time: a second waits for the first, on any seat or place.
 - A volume lives on the Docker host that made it. A seat on a machine of its own keeps its agents'
   volumes there.
@@ -1156,7 +1215,7 @@ same claims. Everything else is as in [Places on the server](#places-on-the-serv
 
 - `place-launcher` makes the pods. Its service account may get, create and delete pods and
   volume claims in `agentome-places`, open a command in a pod there (the terminal, and
-  emptying an agent's folders), and create and delete a run's NetworkPolicy there; in the
+  emptying an agent's folders), and create and delete a run's NetworkPolicies there; in the
   cluster it may only read a RuntimeClass, and nothing in the app's namespace. It holds the
   places' key, never the installation's.
 - Pod Security holds every pod in `agentome-places` to the baseline: none privileged, on the
@@ -1166,9 +1225,9 @@ same claims. Everything else is as in [Places on the server](#places-on-the-serv
   more people.
 - `place-egress` is the places' only way out, as with compose.
 - Nothing in `agentome-places` connects or is connected to but by a NetworkPolicy. They let a
-  place reach the server, the egress proxy and its runs; a run's CLI container takes a
-  connection only from its own place, by a policy the launcher makes with the run's pod, which
-  goes with it. A
+  place reach the server, the egress proxy and its runs; a run's CLI pod takes a
+  connection only from its own place, and its sandbox's pod only from the two, by policies the
+  launcher makes with the run's pods, which go with them; the sandbox's pod reaches neither. A
   place has no DNS (`dnsPolicy: None`) and gets the two services' addresses as host aliases,
   looked up when the launcher starts, so restart `place-launcher` and the places after
   recreating either service; only the server reaches the launcher, and only places the proxy. They
@@ -1226,7 +1285,7 @@ volume, then the server starts again:
 ```sh
 kubectl -n agentome scale deploy/agentome --replicas=0
 kubectl -n agentome run agentome-restore --rm -i --restart=Never \
-  --image=docker.io/agentome/agentome:0.5.1 --override-type=strategic --overrides='
+  --image=docker.io/agentome/agentome:0.5.2 --override-type=strategic --overrides='
 {"spec": {"securityContext": {"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000,
     "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
   "containers": [{"name": "agentome-restore", "envFrom": [{"secretRef": {"name": "agentome"}}],

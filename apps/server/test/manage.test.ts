@@ -177,12 +177,37 @@ describe('personal tokens', () => {
       const names = (await client.listTools()).tools.map((tool) => tool.name);
       expect(names).toContain('list_agents');
       expect(names).not.toContain('create_task');
-      expect(names).not.toContain('approve_tool_call');
+      expect(names).not.toContain('deny_tool_call');
       const listed = await client.callTool({ name: 'list_agents', arguments: {} });
       expect(listed.isError).toBeFalsy();
     } finally {
       await client.close();
     }
+  });
+
+  it('approve only over the API: the MCP offers no approving, and nothing is loosened', async () => {
+    const { token } = await newToken('Bot', { scope: 'approve' });
+    const client = await clientFor(token);
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    await client.close();
+    expect(names).toContain('deny_tool_call');
+    expect(names.filter((name) => name.includes('approve'))).toEqual([]);
+    const agent = (await inBrowser('POST', '/api/agents', { name: 'Kept strict' })).json<{
+      id: string;
+    }>();
+    const loosened = await app.inject({
+      method: 'PUT',
+      url: `/api/agents/${agent.id}/tools`,
+      payload: { policy: 'allow' },
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(loosened.statusCode).toBe(403);
+    // Free counts active agents.
+    await inBrowser('POST', `/api/agents/${agent.id}/archive`);
+    const listed = (await inBrowser('GET', '/api/me/tokens')).json<{ tokens: object[] }>();
+    expect(listed.tokens).toContainEqual(
+      expect.objectContaining({ name: 'Bot', scope: 'approve' }),
+    );
   });
 
   it('cannot be made or revoked with a token', async () => {
@@ -219,7 +244,6 @@ describe('the management MCP', () => {
     const names = tools.map((tool) => tool.name).sort();
     expect(names).toEqual(
       [
-        'approve_tool_call',
         'cancel_run',
         'create_agent',
         'export_agent',
@@ -469,6 +493,31 @@ describe('the management MCP', () => {
     }>();
     expect(view.skills.map((s) => s.name)).toEqual(['specs']);
     expect(view.memoryDocuments).toBe(1);
+    await client.close();
+  });
+
+  it('makes an agent ask more from Claude, and ask less only in the browser', async () => {
+    const agent = (await inBrowser('POST', '/api/agents', { name: 'Asks first' })).json<{
+      id: string;
+    }>();
+    const { token } = await newToken();
+    const client = await clientFor(token);
+    const set = (name: string, args: Record<string, string>) =>
+      client.callTool({ name, arguments: { id: agent.id, ...args } });
+    const one = { name: 'jira_add_comment' };
+    expect((await set('set_tool_policy', { ...one, policy: 'deny' })).isError).toBeFalsy();
+    expect((await set('set_tool_mode', { policy: 'ask' })).isError).toBeFalsy();
+    for (const loosened of [
+      await set('set_tool_policy', { ...one, policy: 'allow' }),
+      await set('set_tool_mode', { policy: 'allow' }),
+    ]) {
+      expect(loosened.isError).toBe(true);
+      expect(text(loosened)).toContain('in the browser');
+    }
+    const url = `/api/agents/${agent.id}/tools`;
+    expect((await inBrowser('PUT', url, { policy: 'allow' })).statusCode).toBe(200);
+    // Free counts active agents: the next test makes three.
+    await inBrowser('POST', `/api/agents/${agent.id}/archive`);
     await client.close();
   });
 

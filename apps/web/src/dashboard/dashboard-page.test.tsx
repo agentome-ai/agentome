@@ -142,7 +142,7 @@ function renderDashboard(lists: Record<string, object[]>, cut: string[] = []) {
         updateCommand: null,
         signedOut: [],
         platform: null,
-        sandbox: { none: false, allowedAt: null },
+        sandbox: { none: false, allowedAt: null, agreed: true },
         activeRun: { id: 'r1', agentName: 'Payments backend', startedAt: ago(12) },
       },
       {
@@ -156,7 +156,7 @@ function renderDashboard(lists: Record<string, object[]>, cut: string[] = []) {
         updateCommand: null,
         signedOut: [],
         platform: null,
-        sandbox: { none: false, allowedAt: null },
+        sandbox: { none: false, allowedAt: null, agreed: true },
         activeRun: null,
       },
     ],

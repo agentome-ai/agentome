@@ -99,6 +99,7 @@ describe('the thread of a task', () => {
       db,
       agentId,
       runId: first,
+      projectId: null,
       codeHost: () => Promise.reject(new Error('no code host')),
       jiraIssue: () => Promise.reject(new Error('no Jira')),
     };

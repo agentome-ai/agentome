@@ -44,6 +44,11 @@ export const SEAT_CLI_MARK = '/run/agentome-cli';
 export const SEAT_RUN_LIMITS = { memory: 8 * 1024 ** 3, pids: 1024, nanoCpus: 2_000_000_000 };
 
 /** The label with the agent's id on its volume. */
+/** Why a run was stopped: its agent's volume grew past what it may hold. */
+export const DISK_FULL = 'disk_full';
+export const agentDiskFull = (bytes: number) =>
+  `This agent's folders hold ${(bytes / 1024 ** 3).toFixed(1)} GB, more than an agent may keep on this server (AGENTOME_AGENT_DISK_GB), so the run was stopped before it filled the disk. Start the agent's folders fresh, or ask an admin to raise the limit.`;
+
 export const AGENT_VOLUME_LABEL = 'ai.agentome.agent';
 /**
  * An agent's volume, which holds its folders by repository and nothing else: a place's

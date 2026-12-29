@@ -32,9 +32,15 @@ export interface Shell {
 export interface Places {
   /**
    * Whether the place is awake, since when, and the bytes its volumes hold where the volumes have
-   * no size of their own (Docker's; a cluster's claims have one).
+   * no size of their own (Docker's; a cluster's claims have one), with the runs in it whose
+   * agent's own volume holds more than it may.
    */
-  status: (id: string) => Promise<{ state: PlaceState; startedAt?: string; diskBytes?: number }>;
+  status: (id: string) => Promise<{
+    state: PlaceState;
+    startedAt?: string;
+    diskBytes?: number;
+    overfull?: { runId: string; bytes: number }[];
+  }>;
   /** Pairs the place with the server by the one-time code, then starts it. */
   create: (id: string, code: string) => Promise<void>;
   wake: (id: string) => Promise<void>;

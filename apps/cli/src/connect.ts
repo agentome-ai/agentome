@@ -14,8 +14,9 @@ import type { Exec } from './system.js';
 import { Refusal } from './system.js';
 
 // `agentome connect <code> <server>`: this computer takes the runs of its person's agents. As the
-// server's own connect scripts do, on macOS, Linux and Windows alike: the worker from the server,
-// checked against its checksum, into ~/.agentome/bin, connected with the one-time code, and started
+// server's own connect scripts do, on macOS, Linux and Windows alike, but for one thing: the worker
+// from the server is taken only when it is the one its release published on GitHub, so that a
+// server broken into cannot give this computer code of its own. It goes into ~/.agentome/bin, connected with the one-time code, and started
 // as a service of the person's session. `agentome connect update` replaces the worker of a computer
 // that is connected already.
 
@@ -25,6 +26,8 @@ export interface ConnectDeps {
   say: (line: string) => void;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
+  /** The person takes the worker on the server's word: a build of their own, or no way to GitHub. */
+  trustServer?: boolean;
 }
 
 /** The server's address as people type it: with or without https://, with a slash or not. */
@@ -52,7 +55,31 @@ export function onPath(name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Pl
 const binOf = (env: NodeJS.ProcessEnv) =>
   join(env.AGENTOME_WORKER_HOME ?? join(homedir(), '.agentome'), 'bin');
 
-/** The worker of this server, checked against the checksum the server gives for it. */
+const ON_ITS_WORD =
+  'If you trust the server itself with this computer, add --trust-server to take its worker on its word.';
+
+/** The checksum of the worker a release published, from GitHub: the server has no say in it. */
+async function publishedWorker(server: string, version: unknown, deps: ConnectDeps) {
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Refusal(
+      `${server} does not name the release its worker is from, so the worker cannot be checked. ${ON_ITS_WORD}`,
+    );
+  }
+  const from = `https://github.com/agentome-ai/agentome/releases/download/v${version}/SHA256SUMS`;
+  const answer = await deps.fetch(from).catch(() => undefined);
+  if (!answer?.ok) {
+    throw new Refusal(`cannot read ${from}, so the worker cannot be checked. ${ON_ITS_WORD}`);
+  }
+  const line = (await answer.text()).split('\n').find((row) => /\sagentome-worker\.mjs$/.test(row));
+  if (!line) {
+    throw new Refusal(
+      `release ${version} published no checksum of its worker, so it cannot be checked. ${ON_ITS_WORD}`,
+    );
+  }
+  return line.split(/\s/)[0];
+}
+
+/** The worker of this server, checked against its release's checksum and the server's own. */
 async function downloadWorker(
   server: string,
   bin: string,
@@ -65,7 +92,12 @@ async function downloadWorker(
       `${server} does not hand out a worker: check the address, and that the server is Agentome 0.2.0 or later`,
     );
   }
-  const { sha256 } = (await said.json()) as { sha256?: string };
+  const { sha256, version } = (await said.json()) as { sha256?: string; version?: unknown };
+  if (!deps.trustServer && (await publishedWorker(server, version, deps)) !== sha256) {
+    throw new Refusal(
+      `The worker ${server} hands out is not the one release ${String(version)} published, so nothing was installed. Tell your admin: the server may have been changed by someone else.`,
+    );
+  }
   const body = await deps.fetch(`${server}/connect/agentome-worker.mjs`).catch(() => undefined);
   if (!body?.ok || !sha256) throw new Refusal(`cannot download the worker from ${server}`);
   const bytes = Buffer.from(await body.arrayBuffer());

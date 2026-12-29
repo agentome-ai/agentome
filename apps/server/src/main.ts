@@ -45,7 +45,12 @@ try {
     !['localhost', '127.0.0.1', '[::1]'].includes(address.hostname)
   ) {
     app.log.warn(
-      `${config.publicUrl} is plain HTTP: computers that connect download the worker unprotected. Give the server an HTTPS address before connecting laptops (deploy/OPERATIONS.md, HTTPS)`,
+      `${config.publicUrl} is plain HTTP: passwords and sessions cross the network unencrypted, and computers that connect download the worker unprotected. Give the server an HTTPS address before connecting laptops (deploy/OPERATIONS.md, HTTPS)`,
+    );
+  }
+  if ((new URL(config.databaseUrl).password || process.env.PGPASSWORD) === 'agentome') {
+    app.log.warn(
+      'The database has the default password. agentome update replaces it; by hand: deploy/OPERATIONS.md, The database password',
     );
   }
   // After the migrations: pg-boss installs its own schema, pgboss, on its first start.

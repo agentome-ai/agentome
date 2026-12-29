@@ -11,7 +11,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ConfigError, loadConfig, loadLauncherConfig, loadStorageConfig } from './config.js';
+import {
+  agentDiskGbOf,
+  ConfigError,
+  loadConfig,
+  loadLauncherConfig,
+  loadStorageConfig,
+} from './config.js';
 
 const key = 'k'.repeat(32);
 let dataDir: string;
@@ -25,6 +31,12 @@ afterEach(() => {
 });
 
 describe('loadConfig', () => {
+  it("reads a fraction of a gigabyte for an agent's disk, as the seat's worker does", () => {
+    expect(agentDiskGbOf({ AGENTOME_AGENT_DISK_GB: '0.5' })).toBe(0.5);
+    expect(agentDiskGbOf({ AGENTOME_AGENT_DISK_GB: '' })).toBe(20);
+    expect(() => agentDiskGbOf({ AGENTOME_AGENT_DISK_GB: '0' })).toThrow();
+  });
+
   it('falls back to the documented defaults', () => {
     expect(loadConfig({ AGENTOME_DATA_DIR: dataDir })).toEqual({
       databaseUrl: 'postgres://agentome:agentome@localhost:5432/agentome',
@@ -45,7 +57,7 @@ describe('loadConfig', () => {
       passwordSignIn: true,
       serviceRegistries: ['docker.io', 'ghcr.io', 'mcr.microsoft.com', 'quay.io', 'public.ecr.aws'],
       placeLimits: { diskBytes: 20 * 1024 ** 3, places: 50 },
-      updateCheck: true,
+      updateCheck: 'asked',
       computers: true,
       build: { version: null, commit: null },
     });
@@ -98,7 +110,7 @@ describe('loadConfig', () => {
       passwordSignIn: true,
       serviceRegistries: ['docker.io', 'registry.acme.internal:5000'],
       placeLimits: { diskBytes: 20 * 1024 ** 3, places: 50 },
-      updateCheck: false,
+      updateCheck: 'off',
       computers: false,
       build: { version: '0.2.0', commit: '572776f' },
     });

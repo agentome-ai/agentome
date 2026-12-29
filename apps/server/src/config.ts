@@ -174,7 +174,8 @@ const Env = z.object({
   AGENTOME_PLACE_DISK_GB: Limit(20),
   // What each agent's own volume may hold, in GB: past it, its repositories the run does
   // not use go first, oldest first. Docker only; the launcher, the seat and its guard read it.
-  AGENTOME_AGENT_DISK_GB: Limit(20),
+  // A fraction too, as the seat's worker takes it.
+  AGENTOME_AGENT_DISK_GB: z.coerce.number().positive().default(20),
   // How many places the server may have: anyone who can sign in can make one.
   AGENTOME_PLACES_MAX: Limit(50),
   // The registries a project's services may come from, comma-separated (docker.io, ghcr.io…):
@@ -185,9 +186,15 @@ const Env = z.object({
     .regex(/^[a-z0-9.-]+(:\d+)?(,[a-z0-9.-]+(:\d+)?)*$/)
     .transform((value) => value.split(','))
     .optional(),
-  // Admin's browser asks GitHub once a day whether a newer release is out; off for an
-  // installation whose people must not reach outside.
-  AGENTOME_UPDATE_CHECK: z.stringbool().default(true),
+  // Whether a newer release is out: unset, Admin's browser asks GitHub when the admin presses the
+  // button, as the question tells GitHub the installation's address; `true`, once a day by
+  // itself; `false`, never, for an installation whose people must not reach outside.
+  AGENTOME_UPDATE_CHECK: z
+    .stringbool()
+    .optional()
+    .transform((daily) =>
+      daily === undefined ? ('asked' as const) : daily ? ('daily' as const) : ('off' as const),
+    ),
   // People's own computers run their agents; off, agents run only on the server (places and the
   // server seat), and a computer neither connects nor takes a run.
   AGENTOME_COMPUTERS: z.stringbool().default(true),
@@ -201,6 +208,14 @@ const Env = z.object({
   AGENTOME_BUILD_COMMIT: z
     .string()
     .trim()
+    .optional()
+    .transform((value) => value || null),
+  // The seat image of the same release, so that the launcher makes places of that one, whatever
+  // its tag names by then: this image is signed, and so is what it names.
+  AGENTOME_BUILD_SEAT_DIGEST: z
+    .string()
+    .trim()
+    .regex(/^(sha256:[0-9a-f]{64})?$/, 'Expected sha256:<64 hex digits>')
     .optional()
     .transform((value) => value || null),
 });
@@ -268,6 +283,7 @@ const LauncherEnv = Env.pick({
   AGENTOME_PLACE_DOCKER_RUNTIME: true,
   AGENTOME_AGENT_DISK_GB: true,
   AGENTOME_BUILD_VERSION: true,
+  AGENTOME_BUILD_SEAT_DIGEST: true,
 });
 
 /**
@@ -278,7 +294,10 @@ export function loadLauncherConfig(env: Record<string, string | undefined>) {
   const values = parse(LauncherEnv, env);
   const dataDir = resolve(values.AGENTOME_DATA_DIR);
   const version = values.AGENTOME_BUILD_VERSION ?? 'latest';
-  const image = values.AGENTOME_PLACE_IMAGE ?? `docker.io/agentome/agentome-seat:${version}`;
+  const digest = values.AGENTOME_BUILD_SEAT_DIGEST;
+  const image =
+    values.AGENTOME_PLACE_IMAGE ??
+    `docker.io/agentome/agentome-seat:${version}${digest === null ? '' : `@${digest}`}`;
   // The installation's key, where the launcher is given it (a cluster's Secret): the places' key
   // is derived from it here. Otherwise the places' key alone, which the app writes at its start.
   const runtime = values.AGENTOME_PLACE_RUNTIME;
@@ -300,6 +319,10 @@ export function loadLauncherConfig(env: Record<string, string | undefined>) {
     agentDiskGb,
   };
 }
+
+/** What the seat's docker guard reads: how much an agent's volume may hold, in GB. */
+export const agentDiskGbOf = (env: Record<string, string | undefined>) =>
+  parse(Env.pick({ AGENTOME_AGENT_DISK_GB: true }), env).AGENTOME_AGENT_DISK_GB;
 
 /** The database and the data directory only, for the CLI. */
 export function loadStorageConfig(env: Record<string, string | undefined>) {

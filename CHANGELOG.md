@@ -6,6 +6,49 @@ What changed in each release of Agentome. The format follows
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-29
+
+A security release: it closes the findings of an outside review of 0.5.1, on the server, on the
+computers that run agents and in the installers. **Update the server and every computer's worker
+soon.** Approving from Slack or Telegram now takes a token made for it. The database has two forward
+migrations.
+
+### Upgrading from 0.5.1
+
+- **Docker Engine 28 or later is needed.** The installers and `agentome update` check it first and change nothing on an older one.
+- **Back up first.** `agentome update --version 0.5.2` takes a backup itself; an update by hand runs `agentome backup` before it. Going back to 0.5.1 needs that backup. Nobody is signed out.
+- **Update the worker on every computer**: `npx -y agentome@latest connect update https://<your server>`. Part of the fixes is in the worker, and an old one goes on without them. Computers marks it **Worker out of date**. Places on the server and the server seat take theirs with the server.
+- **Claude Code 2.1.280 or later** on a computer: a run on an older one ends and says to run `claude update`.
+- **On a Windows computer**, which has no sandbox, the person at it has to agree to runs too, beside the admin. The update of the worker asks; until then the computer takes no runs, and Computers says why.
+- **A token no longer approves** agents' calls, unless it is made for that: a bot or an n8n workflow that approves needs a new token with the access **Read, write and approve**. Claude Code and Codex, connected to Agentome, can deny and answer, not approve.
+- **Port 3000 answers the server's own machine only.** `agentome update` keeps it open where it was in use without a proxy on the same machine, and says so. An update by hand needs `AGENTOME_HTTP_PORT=0.0.0.0:3000` in `.env` for that.
+- **The server seat needs gVisor**, or an admin's word that it may run without: `AGENTOME_SEAT_RUNTIME=runc`. `agentome update` writes it for a seat that ran so before, and says so.
+- **On Kubernetes**, apply `deploy/kubernetes/places` again: a run is two pods now.
+
+### Added
+
+- **A token that approves.** API tokens have a third access, **Read, write and approve**, for your own bot in Slack or Telegram, or for n8n with the Agentome node as it is. It approves one call at a time. **Always allow**, letting a tool run without asking, new instructions an agent proposes and importing a team file stay in the browser. Whoever holds such a token approves as you: do not give it to an assistant.
+- **Checked downloads.** The installers and `agentome update` check the files and the images of a release against its signatures before they start anything, and leave the installation as it was when a check fails. `--no-verify` is for a server that cannot reach what the check needs. A computer checks the worker its server hands out against the release on GitHub.
+- The sidebar's right edge is dragged to any width from 200 to 400 px, or moved with the arrow keys; a double click resets it.
+
+### Changed
+
+- A project's **Development** network mode asks before it opens, as **Open** does, and says where code could go. **Closed** stays the default.
+- Admin asks GitHub about a newer release when you select **Check for updates**, not each day by itself. `AGENTOME_UPDATE_CHECK=true` brings the daily check back, `false` takes the button away.
+- `agentome update` gives a database with the default password one of its own.
+- A run is stopped within about a minute when its agent's folder outgrows `AGENTOME_AGENT_DISK_GB`, and says so.
+- An agent finds the documents of its task's project in the knowledge base, not of every project it is on.
+- `/openapi.json` answers people who are signed in and API tokens.
+
+### Security
+
+- The worker keeps an agent's commits and reads its folder without running or following anything the agent could have put there.
+- The networks of places, of the server seat and of their runs are closed to the server's own machine as well.
+- On Kubernetes, the CLI with the person's sign-in and the agent's commands run in separate pods that network policies keep apart.
+- Sign-in counts wrong passwords by account and takes each authenticator code once. Disabling a person ends their API tokens and disconnects their computers for good. The database keeps only hashes of sessions and of links for a new password.
+- The record of what a run reached over the network is kept for each run apart.
+- Every dependency with a known vulnerability is updated, and a release stops when an image has a high one that has a fix.
+
 ## [0.5.1] - 2026-12-24
 
 Agents answer in the team chat live, beside the tasks they work on; admins read everyone's work;
@@ -445,7 +488,8 @@ to install, configure and update it in [deploy/OPERATIONS.md](deploy/OPERATIONS.
   server, monthly budgets, quality reports, Keycloak sign-in and more agents need a key.
 - Images for amd64 and arm64 on Docker Hub: `agentome/agentome` and `agentome/agentome-seat`.
 
-[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/agentome-ai/agentome/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/agentome-ai/agentome/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/agentome-ai/agentome/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/agentome-ai/agentome/compare/v0.4.9...v0.5.0
 [0.4.9]: https://github.com/agentome-ai/agentome/compare/v0.4.8...v0.4.9

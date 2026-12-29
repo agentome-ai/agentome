@@ -39,6 +39,13 @@ function totp(secret: string) {
   return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
 }
 
+// The server takes each code once: after one was used, the app's next is up to half a minute away.
+async function nextTotp(secret: string) {
+  const used = totp(secret);
+  await expect.poll(() => totp(secret), { timeout: 35_000 }).not.toBe(used);
+  return totp(secret);
+}
+
 async function signIn(page: Page, email: string, password: string) {
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
@@ -49,6 +56,8 @@ test('a clean installation: setup, sign-in, an invitation, a second person', asy
   page,
   browser,
 }) => {
+  // It waits for the authenticator's next code once.
+  test.setTimeout(90_000);
   await page.goto('/');
   await expect(page).toHaveURL(/\/setup$/);
   await page.getByLabel('Setup code').fill(setupCode());
@@ -83,7 +92,7 @@ test('a clean installation: setup, sign-in, an invitation, a second person', asy
   await signIn(page, 'ann@acme.test', 'not the password at all');
   await expect(page.getByRole('alert')).toContainText('The email or password is wrong');
   await signIn(page, 'ann@acme.test', adminPassword);
-  await page.getByLabel('Code', { exact: true }).fill(totp(adminKey));
+  await page.getByLabel('Code', { exact: true }).fill(await nextTotp(adminKey));
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/admin\/people$/);
   await expect(page.getByRole('cell', { name: 'ann@acme.test', exact: true })).toBeVisible();

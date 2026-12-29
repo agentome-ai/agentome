@@ -2,6 +2,7 @@ import { folderMain } from './folder-step.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
+import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { banner, SERVER_NAME } from '@agentome/shared';
 
@@ -18,7 +19,8 @@ import {
 } from './config.js';
 import { stderrLog, UserError, writeConnection } from './config.js';
 import type { Settings } from './config.js';
-import { ENGINES, runWorker, WAITS_FOR_SANDBOX } from './loop.js';
+import { ENGINES, runWorker, WAITS_FOR_CONSENT, WAITS_FOR_SANDBOX } from './loop.js';
+import { asksConsent } from './platform.js';
 import { installService, serviceFile, serviceMain, serviceSpec } from './service.js';
 import { uninstallService } from './service.js';
 import { canaryMain } from './codex/canary.js';
@@ -34,6 +36,7 @@ const USAGE = `Usage: agentome-worker <command>
   run                            Take runs in this terminal until stopped (Ctrl-C)
   install-service                Take runs in the background while you are logged in
   uninstall-service              Stop and remove the background service
+  allow-without-sandbox [--off]  On Windows: agree that agents' commands run without a sandbox
   status                         Show the connection, the last claim and the current run
   sign-in <plan> [--china]       In a place: sign in to a coding plan (glm, kimi, minimax, qwen)
   sign-out <plan>                In a place: sign out of it
@@ -68,6 +71,7 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv = pro
     const settings = readSettings(env);
     if (command === 'connect') return await connect(rest, settings);
     if (command === 'status') return status(settings);
+    if (command === 'allow-without-sandbox') return allowWithoutSandbox(rest, settings);
     if (command === 'uninstall-service') {
       const removed = await uninstallService();
       console.log(removed ? 'The service is removed.' : 'No service was installed.');
@@ -83,6 +87,11 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv = pro
     if (command === 'install-service') {
       const spec = serviceSpec(settings.home, env);
       const file = await installService(spec);
+      // An update of a computer connected before this was asked ends here.
+      if (asksConsent(settings) && !connected.withoutSandbox) {
+        const withoutSandbox = await agrees();
+        if (withoutSandbox) writeConnection(settings.home, { ...connected, withoutSandbox });
+      }
       console.log(`The worker runs in the background while you are logged in: ${file}`);
       console.log(`Its log: ${spec.logFile}`);
       return 0;
@@ -127,11 +136,13 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv = pro
 
 async function connect(args: readonly string[], settings: Settings) {
   let server: string | undefined;
+  let withoutSandbox = false;
   const codes: string[] = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index] ?? '';
     if (arg === '--server') server = args[++index];
     else if (arg.startsWith('--server=')) server = arg.slice('--server='.length);
+    else if (arg === '--without-sandbox') withoutSandbox = true;
     else codes.push(arg);
   }
   const [code] = codes;
@@ -146,6 +157,7 @@ async function connect(args: readonly string[], settings: Settings) {
     : settings.place
       ? 'Place on the server'
       : (hostname().replace(/\.local$/, '') || 'computer').slice(0, 100);
+  if (asksConsent(settings)) withoutSandbox ||= await agrees();
   let seat: { seatId: string; token: string };
   try {
     seat = await pair(
@@ -160,12 +172,58 @@ async function connect(args: readonly string[], settings: Settings) {
       `Could not reach ${serverUrl} (${describe(error)}). Check the address, and that this computer can open it in a browser.`,
     );
   }
-  writeConnection(settings.home, { serverUrl, seatId: seat.seatId, token: seat.token });
+  writeConnection(settings.home, {
+    serverUrl,
+    seatId: seat.seatId,
+    token: seat.token,
+    ...(withoutSandbox && asksConsent(settings) && { withoutSandbox }),
+  });
   console.log(`Connected this computer to ${serverUrl} as "${name}".`);
   console.log(
     settings.server
       ? 'Next: start the seat, in the same folder: docker compose --profile server-seat up -d'
       : 'Next: agentome-worker run, or agentome-worker install-service for the background.',
+  );
+  return 0;
+}
+
+const NO_SANDBOX = `On Windows the agent's commands run without a sandbox: a command can read, change and send
+anywhere whatever you can on this computer, your files and sign-ins among them, and a text the
+agent reads may talk it into that.`;
+
+/** Asks the person at this computer; with nobody at a terminal the answer is no. */
+async function agrees(): Promise<boolean> {
+  console.log(NO_SANDBOX);
+  if (process.stdin.isTTY) {
+    const reader = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await reader
+      .question('Type "yes" to let agents run here without a sandbox: ')
+      .finally(() => reader.close());
+    if (answer.trim().toLowerCase() === 'yes') return true;
+  }
+  console.log('This computer takes no runs. To agree later: agentome-worker allow-without-sandbox');
+  return false;
+}
+
+/** The person's own word, typed at the computer, or taken back with `--off`. */
+function allowWithoutSandbox(args: readonly string[], settings: Settings) {
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--off')) {
+    throw new UserError('Usage: agentome-worker allow-without-sandbox [--off]');
+  }
+  if (!asksConsent(settings)) {
+    console.log(
+      "This computer keeps the agent's commands in a sandbox: there is nothing to allow.",
+    );
+    return 0;
+  }
+  const connection = readConnection(settings.home);
+  if (!connection) throw new UserError(NOT_CONNECTED);
+  const allowed = args.length === 0;
+  writeConnection(settings.home, { ...connection, withoutSandbox: allowed });
+  console.log(
+    allowed
+      ? `${NO_SANDBOX}\nAllowed. An admin allows it too, in Admin, Computers.`
+      : 'Taken back: this computer takes no more runs.',
   );
   return 0;
 }
@@ -187,7 +245,9 @@ function status(settings: Settings) {
     const { name, signIn } = ENGINES[engine] ?? { name: engine, signIn: engine };
     lines.push(`${name}: not signed in, so its runs wait. Run \`${signIn}\` and sign in.`);
   }
-  if (pid !== undefined && state?.waitsForSandbox)
+  if (connection && asksConsent(settings) && !connection.withoutSandbox)
+    lines.push(`Taking no runs: ${WAITS_FOR_CONSENT}`);
+  else if (pid !== undefined && state?.waitsForSandbox)
     lines.push(`Taking no runs: ${WAITS_FOR_SANDBOX}`);
   if (pid !== undefined && state?.awaySince) {
     lines.push(`Taking no runs: nobody has used this computer since ${ago(state.awaySince)}.`);

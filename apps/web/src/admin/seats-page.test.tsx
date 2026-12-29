@@ -20,7 +20,7 @@ const busy: Seat = {
   updateCommand: null,
   signedOut: [],
   platform: null,
-  sandbox: { none: false, allowedAt: null },
+  sandbox: { none: false, allowedAt: null, agreed: true },
 };
 const idle: Seat = {
   ...busy,
@@ -267,7 +267,7 @@ describe('Admin, Computers', () => {
       name: 'maria-vdi',
       activeRun: null,
       platform: 'win32',
-      sandbox: { none: true, allowedAt: null },
+      sandbox: { none: true, allowedAt: null, agreed: true },
     };
     const calls = serve([windows], INSTALLER, { role: 'admin' });
     const user = renderSeats();
@@ -291,10 +291,18 @@ describe('Admin, Computers', () => {
 
   it('offers a member no say over the sandbox of a Windows computer', async () => {
     const windows = { ...busy, id: 's8', name: 'ann-vdi', activeRun: null, platform: 'win32' };
-    serve([{ ...windows, sandbox: { none: true, allowedAt: null } }]);
+    serve([{ ...windows, sandbox: { none: true, allowedAt: null, agreed: true } }]);
     const user = renderSeats();
     await user.click(await screen.findByRole('button', { name: 'Actions for ann-vdi' }));
     expect(screen.queryByRole('menuitem', { name: /without a sandbox/ })).toBeNull();
+  });
+
+  it('says that a Windows computer waits for its own person to agree there', async () => {
+    const windows = { ...busy, id: 's8', name: 'ann-vdi', activeRun: null, platform: 'win32' };
+    const allowedAt = '2026-12-29T10:00:00.000Z';
+    serve([{ ...windows, sandbox: { none: true, allowedAt, agreed: false } }]);
+    renderSeats();
+    expect(await screen.findByText('Waiting for consent on the computer')).toBeTruthy();
   });
 
   it('changes the name and the idle time of a seat', async () => {

@@ -30,7 +30,7 @@ export function contentSecurityPolicy(publicUrl: string, scriptHashes: string[])
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
-    // Admin asks GitHub for the latest release from the admin's own browser.
+    // Admin asks GitHub for the latest release from the admin's own browser, when it asks at all.
     `connect-src 'self' ${socket} https://api.github.com`,
     "worker-src 'self'",
     "manifest-src 'self'",

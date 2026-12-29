@@ -111,6 +111,40 @@ describe('Settings, API tokens', () => {
     });
   });
 
+  it('makes a token that approves, without the command for an assistant', async () => {
+    const { calls, user } = renderTokens({
+      'GET /api/me/tokens': { tokens: [] },
+      'POST /api/me/tokens': () => ({
+        status: 201,
+        json: {
+          id: 'k4',
+          name: 'Slack bot',
+          scope: 'approve',
+          createdAt: '2026-10-24T10:00:00Z',
+          expiresAt: '2026-11-23T10:00:00Z',
+          lastUsedAt: null,
+          token: 'tok_bot',
+        },
+      }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'New token' }));
+    const composer = screen.getByRole('dialog', { name: 'New token' });
+    await user.type(within(composer).getByLabelText('Token name'), 'Slack bot');
+    await user.click(within(composer).getByRole('combobox', { name: 'Access: Read and write' }));
+    await user.click(await screen.findByRole('option', { name: /Read, write and approve/ }));
+    await user.click(within(composer).getByRole('button', { name: 'Create token' }));
+    expect(await within(composer).findByText('tok_bot')).toBeTruthy();
+    expect(within(composer).queryByText(/claude mcp add/)).toBeNull();
+    expect(calls.find((call) => call.route === 'POST /api/me/tokens')?.body).toEqual({
+      name: 'Slack bot',
+      scope: 'approve',
+      expiresInDays: 30,
+    });
+    await user.click(within(composer).getByRole('button', { name: 'Done' }));
+    const list = await screen.findByRole('table', { name: 'Your tokens' });
+    expect(within(list).getByText('Read, write and approve')).toBeTruthy();
+  });
+
   it('says the name is missing instead of keeping Create grey', async () => {
     const { calls, user } = renderTokens({ 'GET /api/me/tokens': { tokens: [] } });
     await user.click(await screen.findByRole('button', { name: 'New token' }));

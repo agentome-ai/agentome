@@ -7,3 +7,7 @@ allowBuilds:
   protobufjs: false
   simple-git-hooks: false
   ssh2: false
+# drizzle-kit's loader for old Node asks for an esbuild whose dev server answers any site
+# (GHSA-67mh-4wv8-2f99); it runs on the one drizzle-kit itself has.
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.25.4

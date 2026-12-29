@@ -18,7 +18,10 @@ describe('GET /openapi.json', () => {
 
   beforeAll(async () => {
     const app = await appFor(REFUSING_DATABASE, dataDir, { AGENTOME_BUILD_VERSION: '9.8.7' });
-    spec = (await app.inject('/openapi.json')).json<Spec>();
+    await app.ready();
+    // Only people of the installation read it, and there is no database here to know them by.
+    expect((await app.inject('/openapi.json')).statusCode).toBe(401);
+    spec = JSON.parse(JSON.stringify(app.swagger())) as Spec;
     await app.close();
   });
   afterAll(() => rmSync(dataDir, { recursive: true, force: true }));

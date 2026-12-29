@@ -127,9 +127,9 @@ describe('the web app', () => {
     expect((await app.inject({ method: 'GET', url: '/health' })).json()).toEqual({
       status: 'ok',
     });
-    const document: { paths: Record<string, unknown> } = (
-      await app.inject({ method: 'GET', url: '/openapi.json' })
-    ).json();
+    // Not the web app's page either, for one who has not signed in.
+    expect((await app.inject({ method: 'GET', url: '/openapi.json' })).statusCode).toBe(401);
+    const document = app.swagger() as { paths: Record<string, unknown> };
     expect(Object.keys(document.paths)).toContain('/health');
     expect(Object.keys(document.paths)).not.toContain('/*');
   });

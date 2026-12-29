@@ -49,6 +49,7 @@ export function placeLauncher(url: string, secretKey: string, fetchImpl: typeof 
           startedAt?: string;
           terminals?: number;
           diskBytes?: number;
+          overfull?: { runId: string; bytes: number }[];
           error?: string;
         }
       | undefined;
@@ -71,6 +72,8 @@ export function placeLauncher(url: string, secretKey: string, fetchImpl: typeof 
         startedAt: said?.startedAt,
         terminals: said?.terminals ?? 0,
         diskBytes: said?.diskBytes,
+        /** The runs in it whose agent's volume holds more than it may. */
+        overfull: said?.overfull ?? [],
       };
     },
     create: async (id: string, code: string) =>

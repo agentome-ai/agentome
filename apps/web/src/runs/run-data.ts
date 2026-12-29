@@ -168,6 +168,7 @@ export function stoppedBy(code: string): string {
   const words: Record<string, string> = {
     orphaned: 'Computer went away',
     timeout: 'Time limit',
+    disk_full: 'Disk limit',
     max_turns: 'Turn limit',
     token_limit: 'Token limit',
     not_authenticated: 'Not signed in',
@@ -185,6 +186,8 @@ const limit = (what: string) =>
 const failures: Record<string, string> = {
   orphaned: 'The computer stopped responding. Check that it is awake and online.',
   timeout: limit('time'),
+  disk_full:
+    "The agent's folders outgrew their limit on the server. Start them fresh, or ask an admin to raise it.",
   max_turns: limit('turn'),
   token_limit: limit('token'),
   not_authenticated: "Claude Code isn't signed in on that computer. Sign in there first.",

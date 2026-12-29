@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -182,6 +182,70 @@ describe('app shell', () => {
       within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Tasks' })
         .textContent,
     ).toBe('');
+  });
+
+  it('drags the sidebar between 200 and 400 px, keeps the width, and resets it with a double click', async () => {
+    renderAt('/agents');
+    const sidebar = await screen.findByRole('complementary', { name: 'Sidebar' });
+    const edge = screen.getByRole('separator', { name: 'Resize sidebar' });
+    const usual = sidebar.style.width;
+    // A click without a drag picks no width.
+    fireEvent.pointerDown(edge, { button: 0, clientX: 220 });
+    fireEvent.pointerUp(edge, { clientX: 220 });
+    expect(localStorage.getItem('agentome-sidebar-width')).toBeNull();
+
+    fireEvent.pointerDown(edge, { button: 0, clientX: 220 });
+    fireEvent.pointerMove(edge, { clientX: 300 });
+    expect(sidebar.style.width).toBe(`${parseInt(usual) + 80}px`);
+    fireEvent.pointerMove(edge, { clientX: 900 });
+    expect(sidebar.style.width).toBe('400px');
+    fireEvent.pointerMove(edge, { clientX: 20 });
+    fireEvent.pointerUp(edge, { clientX: 20 });
+    expect(sidebar.style.width).toBe('200px');
+    expect(localStorage.getItem('agentome-sidebar-width')).toBe('200');
+    // Let go: the pointer moves on without it.
+    fireEvent.pointerMove(edge, { clientX: 300 });
+    expect(sidebar.style.width).toBe('200px');
+
+    fireEvent.doubleClick(edge);
+    expect(sidebar.style.width).toBe(usual);
+    expect(localStorage.getItem('agentome-sidebar-width')).toBeNull();
+  });
+
+  it('opens at the kept width, resizes from the keyboard, and has no edge to drag in the rail', async () => {
+    localStorage.setItem('agentome-sidebar-width', '300');
+    const user = renderAt('/agents');
+    const sidebar = await screen.findByRole('complementary', { name: 'Sidebar' });
+    const edge = screen.getByRole('separator', { name: 'Resize sidebar' });
+    expect(edge.getAttribute('aria-valuenow')).toBe('300');
+    edge.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(sidebar.style.width).toBe('316px');
+    await user.keyboard('{ArrowLeft}{ArrowLeft}');
+    expect(localStorage.getItem('agentome-sidebar-width')).toBe('284');
+    await user.keyboard('{End}');
+    expect(edge.getAttribute('aria-valuenow')).toBe('400');
+    await user.keyboard('[[');
+    expect(screen.queryByRole('separator', { name: 'Resize sidebar' })).toBeNull();
+    expect(sidebar.style.width).toBe('');
+  });
+
+  it('lets the edge go when the sidebar collapses in the middle of a drag', async () => {
+    const user = renderAt('/agents');
+    const sidebar = await screen.findByRole('complementary', { name: 'Sidebar' });
+    fireEvent.pointerDown(screen.getByRole('separator'), { button: 0, clientX: 220 });
+    await user.keyboard('[[');
+    await user.keyboard('[[');
+    const width = sidebar.style.width;
+    fireEvent.pointerMove(screen.getByRole('separator'), { clientX: 300 });
+    expect(sidebar.style.width).toBe(width);
+  });
+
+  it('ignores a kept width it cannot read', async () => {
+    localStorage.setItem('agentome-sidebar-width', 'wide');
+    renderAt('/agents');
+    const sidebar = await screen.findByRole('complementary', { name: 'Sidebar' });
+    expect(parseInt(sidebar.style.width)).toBeGreaterThanOrEqual(200);
   });
 
   it('switches the theme from the account menu and remembers it', async () => {

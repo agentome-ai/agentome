@@ -1,9 +1,10 @@
 import { backoff, seatClient, sleep, Unauthorized } from './client.js';
 import type { Lane, LaunchPackage } from './client.js';
-import { alive, describe, readState, writeState } from './config.js';
+import { alive, describe, readConnection, readState, writeState } from './config.js';
 import type { Connection, Log, Settings, WorkerState } from './config.js';
 import { claudeSignIn, probe } from './claude/launcher.js';
 import { codexSignIn, probeCodex } from './codex/launcher.js';
+import { asksConsent } from './platform.js';
 import { idleMs } from './presence.js';
 import { signedInPlans } from './coding-plans.js';
 import { executeRun } from './run.js';
@@ -25,6 +26,9 @@ export const ENGINES: Record<string, { name: string; signIn: string }> = {
 
 export const WAITS_FOR_SANDBOX =
   "Windows has no sandbox for the agent's commands: this computer takes runs once an admin allows it to run them without one, in Admin, Computers.";
+
+export const WAITS_FOR_CONSENT =
+  "Windows has no sandbox for the agent's commands: this computer takes no runs until you agree to that here: agentome-worker allow-without-sandbox";
 
 export const WAITS_FOR_OWNER =
   "its owner is not at work in Agentome: this place takes their agents' runs while a tab of Agentome is open and in use.";
@@ -194,10 +198,26 @@ async function work(
         save({ awaySince: undefined });
       }
 
+      // Asked of the file each time: the person may agree, or take it back, while this runs.
+      const waitsForConsent =
+        asksConsent(settings) && readConnection(home)?.withoutSandbox !== true;
+      if (waitsForConsent !== (state.waitsForConsent === true)) {
+        if (waitsForConsent) log('warn', WAITS_FOR_CONSENT);
+        save({ waitsForConsent: waitsForConsent || undefined });
+      }
+
       let launch: LaunchPackage | undefined;
       try {
         await askSignIn();
-        const answer = await client.claim(claiming, engines, options.build, signedOut, plans, lane);
+        const answer = await client.claim(
+          claiming,
+          engines,
+          options.build,
+          signedOut,
+          plans,
+          lane,
+          waitsForConsent,
+        );
         launch = answer.launch;
         if ((answer.waitsForOwner === true) !== waitingForOwner) {
           waitingForOwner = answer.waitsForOwner === true;
@@ -229,6 +249,11 @@ async function work(
         continue;
       }
       if (launch === undefined) continue;
+      if (waitsForConsent) {
+        log('error', `run ${launch.run.id} not started: ${WAITS_FOR_CONSENT}`);
+        await sleep(delay(failures++), claiming);
+        continue;
+      }
 
       const { run, agent, task } = launch;
       log('info', `run ${run.id} claimed: ${agent.name}${task ? `, "${task.title}"` : ''}`);

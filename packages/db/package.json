@@ -27,7 +27,7 @@
     "postgres": "^3.4.9"
   },
   "devDependencies": {
-    "@testcontainers/postgresql": "^12.2.1",
+    "@testcontainers/postgresql": "^12.2.4",
     "drizzle-kit": "^0.31.11"
   }
 }

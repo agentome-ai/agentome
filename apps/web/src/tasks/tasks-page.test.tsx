@@ -633,6 +633,7 @@ describe('the repository rule', () => {
     }
     for (const wrong of [
       'code/repo',
+      '//host.example/share/repo',
       'git@github.com:acme/repo.git',
       'ssh://host/repo',
       'https://',

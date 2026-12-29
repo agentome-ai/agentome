@@ -11,7 +11,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
 ---
 # How much the places may take in all: each place is a pod asking 0.25 CPU and 512 MiB, with two
-# claims of 21 GiB; each run is a pod more, asking twice that and 0.1 CPU and 128 MiB a service.
+# claims of 21 GiB; each run is two pods more, each asking that much, and 0.1 CPU and 128 MiB a service.
 # Raise it for more people.
 apiVersion: v1
 kind: ResourceQuota
@@ -19,7 +19,7 @@ metadata:
   name: agentome-places
 spec:
   hard:
-    pods: '300'
+    pods: '400'
     persistentvolumeclaims: '400'
     requests.storage: 4Ti
     requests.cpu: '64'

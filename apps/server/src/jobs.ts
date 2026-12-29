@@ -1,4 +1,4 @@
-import { createDb } from '@agentome/db';
+import { createDb, type Db } from '@agentome/db';
 import type { FastifyBaseLogger } from 'fastify';
 import { PgBoss } from 'pg-boss';
 import { returnDueAgents } from './agents/ownership.js';
@@ -40,6 +40,13 @@ const RETURN_AGENTS = 'return-agents';
 export function createJobs(config: Config) {
   const vapid = vapidKeys(config.secretKey, config.publicUrl);
   const boss = new PgBoss({ connectionString: config.databaseUrl, max: 2 });
+  /** Tells the people of runs the server closed that they ended. */
+  const tellEnded = async (db: Db, runIds: string[]) => {
+    for (const runId of runIds) {
+      const notificationIds = await notifyRunEnded(db, runId);
+      if (notificationIds.length) await boss.send(PUSH, { notificationIds });
+    }
+  };
   return {
     /** Files a delivery the webhook route has recorded, for the processor to apply. */
     async fileWebhook(job: WebhookJob) {
@@ -76,10 +83,7 @@ export function createJobs(config: Config) {
         if (reaped.length > 0) log.warn({ runIds: reaped }, 'closed runs whose seat fell silent');
         // Their containers in places go too: a worker that fell silent will not ask.
         if (launcher) await endClosedRuns(db, launcher, reaped, log);
-        for (const runId of reaped) {
-          const notificationIds = await notifyRunEnded(db, runId);
-          if (notificationIds.length) await boss.send(PUSH, { notificationIds });
-        }
+        await tellEnded(db, reaped);
       });
       // Each minute, the agents' schedules whose day and minute have come.
       await boss.createQueue(SCHEDULES);
@@ -94,7 +98,9 @@ export function createJobs(config: Config) {
       if (launcher) {
         await boss.createQueue(PLACES);
         await boss.schedule(PLACES, '* * * * *');
-        await boss.work(PLACES, () => tendPlaces(db, launcher, log, config.placeLimits.diskBytes));
+        await boss.work(PLACES, async () => {
+          await tellEnded(db, await tendPlaces(db, launcher, log, config.placeLimits.diskBytes));
+        });
       }
       // Each minute, the tasks whose assigned tasks have all ended, or whose person wrote meanwhile,
       // and the team chats likewise.

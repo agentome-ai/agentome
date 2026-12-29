@@ -17,6 +17,12 @@ export const unsandboxed = (
   // container, and the container, the platform's, is the boundary.
   platform === 'win32' || env.AGENTOME_WORKER_PLACE?.trim() === '1';
 
+/** Whether the person at this computer has to agree to that first, at the computer. */
+export const asksConsent = (
+  settings: { server: boolean; place: boolean },
+  platform: NodeJS.Platform = process.platform,
+) => !settings.server && !settings.place && unsandboxed(platform, {});
+
 /**
  * How a CLI is started: as the leader of a process group of its own, so that a stop reaches what
  * it started; on Windows, where `detached` would open a console of its own, without a window.

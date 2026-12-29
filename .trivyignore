@@ -1,4 +1,4 @@
-# A critical vulnerability with a fix stops a release (release.yml, the gate job). One that cannot
+# A high or critical vulnerability with a fix stops a release (release.yml, the gate job). One that cannot
 # be fixed before the release is named here with why and until when, one line each, and the line
 # goes when its date passes:
 #

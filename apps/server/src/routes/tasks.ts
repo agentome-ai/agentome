@@ -28,8 +28,8 @@ const Body = Text(100_000);
 
 /**
  * What the seat can make a workspace from (apps/worker/src/workspace.ts, sourceOf): a URL it
- * clones without credentials, or an absolute path on its own computer. A path is not checked
- * here: it is read only by a seat of the agent's owner, on that person's computer. The scheme
+ * clones without credentials, or an absolute path on its own computer. What is at a path is not
+ * checked here: the worker takes nothing there for trusted (keepLocally there). The scheme
  * is lower case only, as git's allowed transports are matched.
  */
 export function repositoryProblem(value: string): string | undefined {
@@ -39,7 +39,8 @@ export function repositoryProblem(value: string): string | undefined {
     return 'Remove the user name and password from the URL: the computer clones without credentials.';
   }
   const url = /^https?:\/\//.test(value) && URL.canParse(value) ? new URL(value) : undefined;
-  const path = value.startsWith('/') || value.startsWith('~/');
+  // Not `//host/share`: on Windows that is a network share, which signs the person in to its host.
+  const path = /^\/(?![\\/])/.test(value) || value.startsWith('~/');
   if (/\p{Cc}/u.test(value) || !(path || url?.hostname)) {
     return 'Use a URL that starts with https:// or http://, or an absolute path such as /Users/you/code/repo or ~/code/repo.';
   }
@@ -47,7 +48,7 @@ export function repositoryProblem(value: string): string | undefined {
 }
 
 // Empty means none: each run then starts in a new, empty repository.
-const Repository = z
+export const Repository = z
   .string()
   .trim()
   .max(2000)

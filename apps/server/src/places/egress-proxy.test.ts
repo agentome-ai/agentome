@@ -534,4 +534,43 @@ describe('the egress proxy', () => {
     });
     await new Promise((resolve) => own.close(resolve));
   }, 20_000);
+
+  it('tells where a run got through while it floods the proxy with refused and allowed hosts', async () => {
+    const told: EgressEvent[] = [];
+    const sizes: number[] = [];
+    const own = egressProxy({
+      hostsOf,
+      report: async (events) => {
+        sizes.push(events.length);
+        told.push(...events);
+      },
+      log: () => {},
+      lookup,
+      reachable: () => true,
+    });
+    await listen(own);
+    const port = (own.address() as AddressInfo).port;
+    const get = (url: string) =>
+      new Promise<void>((resolve, reject) => {
+        const headers = { 'proxy-authorization': basic('run', 'the run token') };
+        const req = request({ host: '127.0.0.1', port, path: url, headers }, (res) => {
+          res.resume();
+          res.on('close', () => resolve());
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    const all = async (urls: string[]) => {
+      for (let from = 0; from < urls.length; from += 50) {
+        await Promise.all(urls.slice(from, from + 50).map(get));
+      }
+    };
+    await all(Array.from({ length: 600 }, (_, n) => `http://closed-${n}.test/`));
+    await all(Array.from({ length: 520 }, () => `http://opened.test:${httpPort}/`));
+    const reached = () => told.filter((event) => event.allowed);
+    const count = () => reached().reduce((sum, event) => sum + event.count, 0);
+    await vi.waitFor(() => expect(count()).toBe(520), { timeout: 12_000 });
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(500);
+    await new Promise((resolve) => own.close(resolve));
+  }, 30_000);
 });

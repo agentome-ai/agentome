@@ -93,6 +93,11 @@ export interface Connection {
   seatId: string;
   /** The seat token: it claims the runs of every agent of this person. */
   token: string;
+  /**
+   * The person at a Windows computer agreed to run the agent's commands without a sandbox. Kept
+   * here and asked here: the server, or whoever took it over, cannot say it for them.
+   */
+  withoutSandbox?: boolean;
 }
 
 /**
@@ -111,9 +116,10 @@ export const connectionFile = (home: string) => join(home, 'config.json');
 export function readConnection(home: string): Connection | undefined {
   const text = readIfExists(connectionFile(home));
   if (text === undefined) return undefined;
-  const { serverUrl, seatId, token } = (parseJson(text) ?? {}) as Record<string, unknown>;
+  const said = (parseJson(text) ?? {}) as Record<string, unknown>;
+  const { serverUrl, seatId, token, withoutSandbox } = said;
   if (typeof serverUrl === 'string' && typeof seatId === 'string' && typeof token === 'string') {
-    return { serverUrl, seatId, token };
+    return { serverUrl, seatId, token, ...(withoutSandbox === true && { withoutSandbox }) };
   }
   throw new UserError(
     `${connectionFile(home)} is not a connection this worker wrote. Connect this computer again.`,
@@ -147,6 +153,8 @@ export interface WorkerState {
   activeRun?: { id: string; agent: string; task?: string; startedAt: string };
   /** A Windows computer that no admin has allowed yet to run without a sandbox. */
   waitsForSandbox?: boolean;
+  /** A Windows computer whose own person has not agreed to that yet. */
+  waitsForConsent?: boolean;
 }
 
 const stateFile = (home: string) => join(home, 'state.json');

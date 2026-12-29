@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api, approvals, mockApi } from './mock-api';
+import { api, approvals, deliveryTeam, mockApi } from './mock-api';
 import { liveRuns, sse } from './mock-runs';
 
 function collectErrors(page: Page) {
@@ -371,4 +371,34 @@ test("an agent's working folders in its owner's place are on its page, not in Ad
   await page.goto('/admin/computers');
   await expect(page.getByRole('heading', { name: 'Your place on the server' })).toBeVisible();
   await expect(page.getByText('Working folders')).toHaveCount(0);
+});
+
+test('a long team name ends in an ellipsis in the sidebar, and dragging its edge shows more of it', async ({
+  page,
+}) => {
+  const name = 'Конвейер продуктовой разработки и сопровождения';
+  await mockApi(page, { ...api, 'GET /api/teams': { teams: [{ ...deliveryTeam, name }] } });
+  await page.goto('/chat/t1');
+  const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
+  const row = sidebar.getByRole('link', { name });
+  const right = async (of: typeof row) => {
+    const box = await of.boundingBox();
+    return box ? box.x + box.width : 0;
+  };
+  await expect(row).toBeVisible();
+  expect(await right(row)).toBeLessThan(await right(sidebar));
+  const before = await right(row);
+
+  const edge = page.getByRole('separator', { name: 'Resize sidebar' });
+  const x = await right(sidebar);
+  await edge.hover({ position: { x: 4, y: 200 } });
+  await page.mouse.down();
+  await page.mouse.move(x + 100, 260, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => right(row)).toBeGreaterThan(before + 90);
+  await page.reload();
+  await expect.poll(() => right(row)).toBeGreaterThan(before + 90);
+  // The arrow that collapses the sidebar sits on the same edge and still works.
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(edge).toHaveCount(0);
 });

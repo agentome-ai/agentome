@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream';
 
 import { AGENT_FOLDER, AGENT_VOLUME_LABEL, AGENT_VOLUME_NAME, agentMount } from '@agentome/shared';
 import { isDeepStrictEqual } from 'node:util';
+import { CLOSED_NETWORK } from './docker-places.js';
 
 // The only process with Docker's socket on a host with places (review N7). The place launcher
 // talks to Docker through this instead, and this passes only the calls a launcher makes, with
@@ -81,7 +82,7 @@ export const CONTAINER: Fields = {
   NetworkingConfig: { EndpointsConfig: { map: { Aliases: strings } } },
 };
 const VOLUME: Fields = { Name: 'string', Labels: labels };
-const NETWORK: Fields = { Name: 'string', Internal: 'boolean', Labels: labels };
+const NETWORK: Fields = { Name: 'string', Internal: 'boolean', Options: labels, Labels: labels };
 const EXEC: Fields = {
   AttachStdin: 'boolean',
   AttachStdout: 'boolean',
@@ -329,7 +330,10 @@ export function callAllowed(
   if (method === 'POST' && route === '/networks/create') {
     const name = String(body?.Name ?? '');
     if (!OURS.test(name)) return no(`a network named ${name}`);
-    return body?.Internal === true ? OK : no('a network with a way out');
+    if (body?.Internal !== true) return no('a network with a way out');
+    return isDeepStrictEqual(body.Options, CLOSED_NETWORK.Options)
+      ? OK
+      : no('a network on which the host answers');
   }
   const network = /^\/networks\/([^/?]+)(\/connect|\/disconnect)?$/.exec(route);
   if (network) {

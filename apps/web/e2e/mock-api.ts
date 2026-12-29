@@ -691,6 +691,14 @@ export const api: Record<string, unknown> = {
         expiresAt: ago(10 * 1440),
         lastUsedAt: ago(11 * 1440),
       },
+      {
+        id: 'k3',
+        name: 'Approvals in Slack',
+        scope: 'approve',
+        createdAt: ago(2 * 1440),
+        expiresAt: ago(-88 * 1440),
+        lastUsedAt: ago(35),
+      },
     ],
   },
   // The computer the agents' sheets name.
@@ -707,12 +715,12 @@ export const api: Record<string, unknown> = {
       updateCommand: null,
       signedOut: [],
       platform: null,
-      sandbox: { none: false, allowedAt: null },
+      sandbox: { none: false, allowedAt: null, agreed: true },
     },
   ],
   'GET /api/agents': { agents: summaries },
   'GET /api/agents?all=true': { agents: summaries },
-  'GET /api/admin/version': { version: '0.1.0', commit: '572776f', updateCheck: true },
+  'GET /api/admin/version': { version: '0.1.0', commit: '572776f', updateCheck: 'daily' },
   'GET /api/projects': {
     projects: [
       {

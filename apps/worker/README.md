@@ -19,7 +19,7 @@ with the account whose subscription the agent may use. In Agentome, open Admin, 
 computer, and paste the command into a terminal on the computer:
 
 ```sh
-curl -fsSL https://agentome.example.com/connect | sh -s -- K7QX-M2PH
+npx -y agentome@latest connect K7QX-M2PH https://agentome.example.com
 ```
 
 The code works once, for ten minutes. The script downloads the worker as one file into
@@ -149,7 +149,14 @@ Node, reinstalling dependencies or connecting again.
   not speak ssh (whose keys are the person's), reads neither the person's nor the system's git
   configuration, runs no hooks, and never looks above the run's folder for a repository. A
   local repository is cloned without hard links; the agent's commits go back to it only as a
-  new branch, over the file transport, with their objects checked, and without its hooks.
+  new branch, over the file transport, with their objects checked. Git takes them in a folder of
+  the worker's own that borrows only that repository's objects and refs, so neither its hooks nor
+  a program its configuration names ever runs: the server names the repository, and an agent may
+  have planted one. A repository is a path or an `https://` or `http://` URL; a network share is
+  refused, since Windows would sign the person in to it.
+  The clone the agent wrote in is checked first: with a link in its `.git` nothing is taken from
+  it, and its alternate object folders are dropped, so it cannot lead the worker's git to another
+  repository on the computer.
 - **The repository is data.** Its `.claude` settings, hooks and `.mcp.json` never load
   ([src/claude/README.md](src/claude/README.md)); its `.git` is not trusted when the worker
   reads the agent's commits. The worker's git is told that the clone's own `.git` is both the

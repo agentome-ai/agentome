@@ -46,13 +46,15 @@ ARG TARGETARCH
 # repositories, and Go's and .NET's archives by their checksums; versions are pinned here.
 # procps: interactive Codex records its background app server with `ps` and stops without it.
 # ripgrep: Codex searches code with `rg` first; Claude Code ships its own.
-ARG GO_VERSION=1.27.4
-ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
-ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 ARG DOTNET_SDK_VERSION=8.0.428
 ARG DOTNET_SHA512_AMD64=33212bb99a2bf003973d41106c7e8fe94208a12958ff601d4a476be379403c85a7dc9183a6ec64dfb44ded7102965be09f35add1758e68e9251bae7891d7b7bf
 ARG DOTNET_SHA512_ARM64=bcc10091e404baaec01d538be8bd7125a33a8338594a6a795b1036128ace747a450d3f1482f16210b6a7ee937b911488676109156ec2c905ce31030badb1b0f2
+# The base image's own packages first: it is rebuilt less often than Debian fixes them.
 RUN apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends git ca-certificates curl gnupg \
       python3 python3-pip python3-venv build-essential pkg-config unzip zip jq maven libicu72 \
       procps ripgrep \
@@ -122,7 +124,9 @@ CMD ["run"]
 FROM node:22-alpine3.22
 # postgresql16-client: pg_dump, pg_restore and psql for `agentome backup` and `restore`, of
 # the server's major version. npm, corepack and yarn go: nothing installs packages at run time.
-RUN apk add --no-cache postgresql16-client \
+# The base image's own packages are upgraded: it is rebuilt less often than Alpine fixes them.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache postgresql16-client \
  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
       /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
  && mkdir /data && chown node:node /data
@@ -148,8 +152,11 @@ ENV NODE_ENV=production \
 # image is a development build. Last, so that a new commit rebuilds none of the layers above.
 ARG AGENTOME_BUILD_VERSION=""
 ARG AGENTOME_BUILD_COMMIT=""
+# The seat image built just before it: the one the launcher makes places of.
+ARG AGENTOME_BUILD_SEAT_DIGEST=""
 ENV AGENTOME_BUILD_VERSION=$AGENTOME_BUILD_VERSION \
-    AGENTOME_BUILD_COMMIT=$AGENTOME_BUILD_COMMIT
+    AGENTOME_BUILD_COMMIT=$AGENTOME_BUILD_COMMIT \
+    AGENTOME_BUILD_SEAT_DIGEST=$AGENTOME_BUILD_SEAT_DIGEST
 LABEL org.opencontainers.image.source=https://github.com/agentome-ai/agentome
 USER node
 VOLUME /data

@@ -1,8 +1,8 @@
 # API
 
 Everything the web app does goes through Agentome's HTTP API, so a script, a CI job or another
-system can do it too: file a task when something happens elsewhere, follow its run, decide an
-approval, set up agents and projects. This page shows how to sign in and make the first calls; the
+system can do it too: file a task when something happens elsewhere, follow its run, set up
+agents and projects. This page shows how to sign in and make the first calls; the
 [API reference](https://agentome.ai/docs/api/reference/) lists every call.
 
 ## Sign in with a token
@@ -70,11 +70,25 @@ curl -sN "$AGENTOME_URL/api/runs/<run id>/stream" -H "Authorization: Bearer $AGE
 When the run is done, the task is in **Review**: `GET /api/tasks/<task id>` has its runs, comments
 and change requests, and `POST /api/tasks/<task id>/comments` asks for changes.
 
-## Decide approvals
+## Approve, deny and answer
 
-`GET /api/approvals` lists the tool calls that wait for you, oldest first. Each one is decided with
-`POST /api/tool-calls/<id>/approve` or `/deny`, and an agent's question is answered with `/answer`.
-Only the agent's owner decides.
+`GET /api/approvals` lists the tool calls that wait for you, oldest first. You deny one with
+`POST /api/tool-calls/<id>/deny` and answer an agent's question with `/answer`. Only the agent's
+owner decides.
+
+Approving needs a token made for it, with the access **Read, write and approve**. With such a token,
+your own bot can bring approvals to Slack or Telegram:
+
+```sh
+curl -s -X POST "$AGENTOME_URL/api/tool-calls/<id>/approve" -H "Authorization: Bearer $AGENTOME_TOKEN"
+```
+
+Any other token gets 403 and is told so. Whoever can press the bot's button approves as you, so let the
+bot take a decision only from your own account in the messenger, and keep its token out of
+assistants: they read what agents write, and a text there could talk one into approving.
+
+A token approves one call at a time. Allowing a tool to run without asking, and new instructions
+an agent proposes, are approved in the browser only.
 
 ## Errors
 
@@ -85,19 +99,19 @@ a person:
 { "error": { "code": "not_found", "message": "Task not found" } }
 ```
 
-| Status | What it means                                                                       |
-| ------ | ----------------------------------------------------------------------------------- |
-| 400    | The body or a parameter is not what the call takes; `details` says which            |
-| 401    | No token, or one that has expired or was revoked                                    |
-| 403    | The token cannot do this: it only reads, the call needs the browser, or you may not |
-| 404    | Nothing with that id, or nothing you may see                                        |
-| 409    | The state does not allow it now, such as a run that is already going                |
-| 502    | A code host, a model connection or a place did not answer                           |
+| Status | What it means                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------- |
+| 400    | The body or a parameter is not what the call takes; `details` says which                                |
+| 401    | No token, or one that has expired or was revoked                                                        |
+| 403    | The token cannot do this: it only reads or does not approve, the call needs the browser, or you may not |
+| 404    | Nothing with that id, or nothing you may see                                                            |
+| 409    | The state does not allow it now, such as a run that is already going                                    |
+| 502    | A code host, a model connection or a place did not answer                                               |
 
 ## The description
 
-Each server describes its own API at `/openapi.json`, as OpenAPI 3, at the version it runs. Import
-it into Postman or Insomnia, or generate a client from it. The
+Each server describes its own API at `/openapi.json`, as OpenAPI 3, at the version it runs, to people
+who are signed in and to API tokens. Import it into Postman or Insomnia, or generate a client from it. The
 [reference on this site](https://agentome.ai/docs/api/reference/) is written from the description of
 the latest release.
 

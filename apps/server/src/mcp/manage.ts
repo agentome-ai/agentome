@@ -87,7 +87,7 @@ const TOOLS: Record<string, { name: string; readOnly: boolean }> = {
   'POST /api/knowledge/:id/sync': { name: 'sync_knowledge_source', readOnly: false },
   'DELETE /api/knowledge/:id': { name: 'remove_knowledge_source', readOnly: false },
   'GET /api/approvals': { name: 'list_approvals', readOnly: true },
-  'POST /api/tool-calls/:id/approve': { name: 'approve_tool_call', readOnly: false },
+  // No approving, whatever the token: an assistant reads what the agents write.
   'POST /api/tool-calls/:id/deny': { name: 'deny_tool_call', readOnly: false },
   'POST /api/tool-calls/:id/answer': { name: 'answer_question', readOnly: false },
   // Admin → Logs: reading only; the level is set in the web app.

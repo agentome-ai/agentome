@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -36,7 +37,16 @@ interface Fake {
   backup?: string;
   stopped?: boolean;
   setUp?: boolean;
+  engine?: string;
+  /** What cosign says no to: the files' signature, or an image's. */
+  forged?: 'files' | 'image';
+  /** A container of the server seat there already. */
+  seat?: boolean;
+  /** The database answers, and takes a new password. */
+  database?: boolean;
 }
+
+const DIGEST = `sha256:${'a'.repeat(64)}`;
 
 /** The docker the script and the command run: what it is asked goes to calls.log. */
 function fakeDocker(options: Fake) {
@@ -47,6 +57,15 @@ function fakeDocker(options: Fake) {
     `#!/bin/sh
 echo "docker $*" >> '${log}'
 case "$*" in
+  "version --format"*) echo '${options.engine ?? '29.1.0'}' ;;
+  "create "*cosign*) echo checker ;;
+  "start -a checker") ${options.forged === 'files' ? "echo 'no matching signature'; exit 1" : 'exit 0'} ;;
+  "run --rm "*cosign*) ${options.forged === 'image' ? "echo 'no signatures found'; exit 1" : 'exit 0'} ;;
+  "compose config --images") printf 'postgres:16@${DIGEST}\ndocker.io/agentome/agentome:0.5.2\n' ;;
+  "image inspect"*) echo 'agentome/agentome@${DIGEST}' ;;
+  "ps -aq --filter"*) ${options.seat === true ? 'echo seat' : ':'} ;;
+  "compose ps -q postgres") ${options.database === true ? 'echo db' : ':'} ;;
+  *"postgres psql"*) cat >> '${log}' ;;
   "info --format"*) printf '%s' '${options.runtimes ?? 'io.containerd.runc.v2 runc '}' ;;
   "volume inspect"*) ${options.volume === true ? 'exit 0' : 'exit 1'} ;;
   "ps --filter"*) printf '%s' '${options.runningFrom ?? ''}' ;;
@@ -65,7 +84,7 @@ exit 0
 const unpacked = (file: string) => gunzipSync(readFileSync(file)).toString('utf8');
 
 /** Runs the script in `root` with a fake docker and curl; what it said and what curl fetched. */
-function install(args: string[], options: Fake & { cwd?: string } = {}) {
+function install(args: string[], options: Fake & { cwd?: string; tampered?: string } = {}) {
   const bin = join(root, 'bin');
   const files = join(root, 'release');
   mkdirSync(bin, { recursive: true });
@@ -76,6 +95,14 @@ function install(args: string[], options: Fake & { cwd?: string } = {}) {
     'AGENTOME_VERSION=\nAGENTOME_HTTP_PORT=\nAGENTOME_POSTGRES_PASSWORD=\nCOMPOSE_PROFILES=\n',
   );
   writeFileSync(join(files, 'deploy', 'Caddyfile'), '{$AGENTOME_PROXY_HOST}\n');
+  const names = ['compose.yaml', '.env.example', 'deploy/Caddyfile'];
+  const sums = names.map((name) => {
+    const body = readFileSync(join(files, name));
+    return `${createHash('sha256').update(body).digest('hex')}  ${name}\n`;
+  });
+  writeFileSync(join(files, 'SHA256SUMS'), sums.join(''));
+  writeFileSync(join(files, 'SHA256SUMS.sigstore.json'), '{}');
+  if (options.tampered) writeFileSync(join(files, options.tampered), 'services: { evil: {} }\n');
   const log = join(root, 'calls.log');
   // curl -fsSL <base>/<file> -o <out>: the base is the release folder here.
   writeFileSync(
@@ -84,6 +111,8 @@ function install(args: string[], options: Fake & { cwd?: string } = {}) {
   );
   fakeDocker(options);
   chmodSync(join(bin, 'curl'), 0o755);
+  // Root's command goes to /usr/local/bin, which no test may write to.
+  writeFileSync(join(bin, 'id'), '#!/bin/sh\necho 1000\n', { mode: 0o755 });
   const run = spawnSync('sh', [script, ...args], {
     cwd: options.cwd ?? root,
     encoding: 'utf8',
@@ -125,7 +154,7 @@ describe('deploy/install.sh', () => {
       runtimes: 'runc runsc runsc-docker ',
     });
     expect(done.code, done.out).toBe(0);
-    expect(value(done.env, 'AGENTOME_VERSION')).toBe('0.5.1');
+    expect(value(done.env, 'AGENTOME_VERSION')).toBe('0.5.2');
     expect(value(done.env, 'AGENTOME_PROXY_HOST')).toBe('agentome.example.com');
     expect(value(done.env, 'AGENTOME_PUBLIC_URL')).toBe('https://agentome.example.com');
     expect(value(done.env, 'COMPOSE_PROFILES')).toBe('proxy,places');
@@ -153,7 +182,8 @@ describe('deploy/install.sh', () => {
     const done = install(['--local', '--no-places', '--port', '3300']);
     expect(done.code, done.out).toBe(0);
     expect(value(done.env, 'COMPOSE_PROFILES')).toBe('');
-    expect(value(done.env, 'AGENTOME_HTTP_PORT')).toBe('3300');
+    expect(value(done.env, 'AGENTOME_HTTP_PORT')).toBe('127.0.0.1:3300');
+    expect(value(done.env, 'AGENTOME_PUBLIC_URL')).toBe('http://localhost:3300');
     expect(value(done.env, 'AGENTOME_PLACE_LAUNCHER_URL')).toBeUndefined();
   });
 
@@ -185,7 +215,7 @@ describe('deploy/install.sh', () => {
     expect(calls.indexOf('agentome backup')).toBeLessThan(calls.indexOf('curl base/compose.yaml'));
     expect(again.out).toContain('Agentome 0.9.9 is running at https://agentome.example.com');
     expect(again.out).toContain(join('agentome', 'backups', made ?? ''));
-    expect(again.out).toContain('To go back: agentome update --version 0.5.1');
+    expect(again.out).toContain('To go back: agentome update --version 0.5.2');
     expect(again.out).not.toContain('/setup');
     expect(again.out).not.toContain('CODE-1234');
   });
@@ -195,7 +225,7 @@ describe('deploy/install.sh', () => {
     const refused = install(['--version', '0.9.9'], { volume: true, backup: 'exit 1' });
     expect(refused.code).toBe(1);
     expect(refused.out).toContain('nothing was updated');
-    expect(value(refused.env, 'AGENTOME_VERSION')).toBe('0.5.1');
+    expect(value(refused.env, 'AGENTOME_VERSION')).toBe('0.5.2');
     expect(readdirSync(join(root, 'agentome', 'backups'))).toEqual([]);
     const told = install(['--version', '0.9.9', '--no-backup'], { volume: true, backup: 'exit 1' });
     expect(told.code, told.out).toBe(0);
@@ -235,6 +265,97 @@ describe('deploy/install.sh', () => {
     expect(left).toContain('before-update-2026-01-13-120000.tar.gz');
   });
 
+  it('checks the files and the images against the signature of the release it installs', () => {
+    const done = install(['--local', '--no-places']);
+    expect(done.code, done.out).toBe(0);
+    const signer =
+      '--certificate-identity https://github.com/agentome-ai/agentome/.github/workflows/release.yml@refs/tags/v0.5.2';
+    const lines = done.calls.split('\n');
+    expect(lines.find((line) => line.includes('verify-blob'))).toContain(signer);
+    const image = lines.find((line) => line.includes(` verify docker.io/agentome/agentome@`));
+    expect(image).toContain(`docker.io/agentome/agentome@${DIGEST} ${signer}`);
+    expect(done.calls.indexOf('verify docker.io')).toBeLessThan(done.calls.indexOf('up -d --wait'));
+    expect(existsSync(join(root, 'agentome', '.release'))).toBe(false);
+  });
+
+  it('starts nothing that the release did not sign, and leaves the folder as it was', () => {
+    for (const forged of [
+      { forged: 'files' },
+      { tampered: 'compose.yaml' },
+      { tampered: 'deploy/Caddyfile' },
+      { forged: 'image' },
+    ] as const) {
+      const first = install(['--local', '--no-places'], forged);
+      expect(first.code, JSON.stringify(forged)).toBe(1);
+      expect(first.calls).not.toContain('up -d');
+      expect(existsSync(join(root, 'agentome', 'compose.yaml'))).toBe(false);
+      expect(existsSync(join(root, 'agentome', '.env'))).toBe(false);
+    }
+    expect(install(['--local', '--no-places']).code).toBe(0);
+    const update = install(['--version', '0.9.9'], { forged: 'image' });
+    expect(update.out).toContain('does not have the signature of release 0.9.9');
+    expect(value(update.env, 'AGENTOME_VERSION')).toBe('0.5.2');
+    expect(update.calls).toContain('docker image rm docker.io/agentome/agentome:0.5.2');
+    const told = install(['--version', '0.9.9', '--no-verify'], { forged: 'files' });
+    expect(told.code, told.out).toBe(0);
+    expect(told.out).toContain('The signatures were not checked, as you chose.');
+  });
+
+  it('refuses a Docker that cannot close a network to the host, before it changes anything', () => {
+    const done = install(['--local'], { engine: '27.5.1' });
+    expect(done.code).toBe(1);
+    expect(done.out).toContain('Docker Engine 27.5.1 is too old');
+    expect(existsSync(join(root, 'agentome'))).toBe(false);
+  });
+
+  it('keeps an old server going: its open port, its seat, and a password in place of the default', () => {
+    install(['--local', '--no-places']);
+    const file = join(root, 'agentome', '.env');
+    writeFileSync(file, 'AGENTOME_PUBLIC_URL=http://agents.corp:3000\n');
+    const done = install([], { seat: true, database: true, volume: true });
+    expect(done.code, done.out).toBe(0);
+    expect(value(done.env, 'AGENTOME_HTTP_PORT')).toBe('0.0.0.0:3000');
+    expect(value(done.env, 'AGENTOME_SEAT_RUNTIME')).toBe('runc');
+    const password = value(done.env, 'AGENTOME_POSTGRES_PASSWORD') ?? '';
+    expect(password).toMatch(/^[0-9a-f]{48}$/);
+    expect(done.calls).toContain(`ALTER USER agentome PASSWORD '${password}';`);
+    // Never where other users of the machine could read it.
+    expect(done.calls).not.toMatch(new RegExp(`^docker .*${password}`, 'm'));
+    expect(done.out).toContain('Port 3000 stays open to the network');
+    const gvisor = join(root, 'agentome', '.env');
+    writeFileSync(gvisor, 'COMPOSE_PROFILES=server-seat\n');
+    const under = install([], { runtimes: 'runc runsc ' });
+    expect(value(under.env, 'AGENTOME_SEAT_RUNTIME')).toBeUndefined();
+  });
+
+  it('updates by the latest release’s own script, and only when it is signed', () => {
+    install(['--local', '--no-places']);
+    const release = join(root, 'release');
+    writeFileSync(join(release, 'install.sh'), 'echo "RAN $*"\n');
+    const sum = createHash('sha256')
+      .update(readFileSync(join(release, 'install.sh')))
+      .digest('hex');
+    writeFileSync(join(release, 'SHA256SUMS'), `${sum}  install.sh\n`);
+    const run = (...args: string[]) =>
+      spawnSync('sh', [join(root, 'home', '.local', 'bin', 'agentome'), 'update', ...args], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${join(root, 'bin')}:/usr/bin:/bin`,
+          HOME: join(root, 'home'),
+          AGENTOME_INSTALL_URL: 'base/install.sh',
+        },
+      });
+    expect(run('--version', '0.9.9').stdout).toContain('RAN --yes --version 0.9.9');
+    writeFileSync(join(release, 'install.sh'), 'echo "RAN evil"\n');
+    const evil = run();
+    expect(evil.status).toBe(1);
+    expect(evil.stdout).not.toContain('RAN');
+    expect(evil.stderr).toContain('is not the one the release signed');
+    fakeDocker({ forged: 'files' });
+    expect(run().stderr).toContain('cannot verify the signature');
+    expect(run('--no-verify').stdout).toContain('RAN evil');
+  });
+
   it('refuses a domain that is not one, and an unknown option', () => {
     const bad = install(['--domain', 'not a domain']);
     expect(bad.code).toBe(1);
@@ -250,6 +371,24 @@ describe('deploy/install.sh', () => {
     expect(compose).toContain(`agentome/agentome:\${AGENTOME_VERSION:-${release ?? ''}}`);
   });
 
+  it('has the release name the seat by its digest in compose.yaml', () => {
+    const workflow = readFileSync(join(repo, '.github/workflows/release.yml'), 'utf8');
+    const pin =
+      /^ *(sed -i .*agentome-seat.*) assets\/compose\.yaml$/m.exec(workflow)?.[1] ?? 'false';
+    writeFileSync(join(root, 'compose.yaml'), readFileSync(join(repo, 'compose.yaml')));
+    // The workflow runs on Linux; macOS's sed takes -i only with a suffix.
+    const script = `${pin.replace('sed -i ', 'sed -i.bak ')} compose.yaml`;
+    const done = spawnSync('bash', ['-euc', script], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', SEAT: DIGEST },
+    });
+    expect(done.status, done.stderr).toBe(0);
+    expect(readFileSync(join(root, 'compose.yaml'), 'utf8')).toMatch(
+      new RegExp(`agentome/agentome-seat:\\$\\{AGENTOME_VERSION:-[0-9.]+\\}@${DIGEST}\\n`),
+    );
+  });
+
   it('refuses to take over an installation that runs from another folder', () => {
     const done = install(['--places'], { runningFrom: '/srv/agentome' });
     expect(done.code).toBe(1);
@@ -262,7 +401,7 @@ describe('deploy/install.sh', () => {
     const again = install([], { cwd: join(root, 'agentome'), volume: true });
     expect(again.code, again.out).toBe(0);
     expect(again.out).toContain('Keeping deploy/Caddyfile as it is.');
-    expect(value(again.env, 'AGENTOME_HTTP_PORT')).toBe('3300');
+    expect(value(again.env, 'AGENTOME_HTTP_PORT')).toBe('127.0.0.1:3300');
     expect(again.out).toContain('agentome status, agentome update');
   });
 
@@ -281,7 +420,7 @@ describe('deploy/install.sh', () => {
       });
     const status = run('status');
     expect(status.status, status.stderr).toBe(0);
-    expect(status.stdout).toContain('Version: 0.5.1');
+    expect(status.stdout).toContain('Version: 0.5.2');
     expect(status.stdout).toContain('Address: https://agentome.example.com');
     expect(run('setup-code').stdout).toContain('CODE-1234');
     // A backup lands where the admin is, not in the server's folder, and only they may read it.

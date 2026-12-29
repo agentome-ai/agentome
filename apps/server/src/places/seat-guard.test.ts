@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   SEAT_OWNER_LABEL,
   SEAT_ROLE_LABEL,
@@ -287,7 +287,13 @@ describe('the seat guard on its socket', () => {
   let docker: Server;
   let guard: Server;
   const got: { method: string; path: string; body: string }[] = [];
-  const containers = new Map<string, { labels: Record<string, string>; state: string }>();
+  const containers = new Map<
+    string,
+    { labels: Record<string, string>; state: string; volumes?: string[]; created?: number }
+  >();
+  /** Being deleted already, which Docker answers with 409. */
+  const going = new Set<string>();
+  const sizes = new Map<string, number>();
   let runtimes: Record<string, { path: string }> = { runsc: { path: '/usr/local/bin/runsc' } };
 
   const json = (outgoing: import('node:http').ServerResponse, status: number, value: unknown) => {
@@ -307,6 +313,11 @@ describe('the seat guard on its socket', () => {
         const [route = '', query = ''] = path.split('?');
         const filters = new URLSearchParams(query).get('filters') ?? '';
         if (route === '/info') return json(outgoing, 200, { Runtimes: runtimes });
+        if (route === '/system/df') {
+          return json(outgoing, 200, {
+            Volumes: [...sizes].map(([Name, Size]) => ({ Name, UsageData: { Size } })),
+          });
+        }
         if (route === '/volumes') return json(outgoing, 200, { Volumes: [{ Name: place.volume }] });
         if (route === '/networks') return json(outgoing, 200, [{ Name: place.network }]);
         if (route === '/containers/json') {
@@ -323,6 +334,8 @@ describe('the seat guard on its socket', () => {
               Names: [`/${name}`],
               Labels: found.labels,
               State: found.state,
+              Created: found.created ?? 0,
+              Mounts: (found.volumes ?? []).map((Name) => ({ Name })),
             })),
           );
         }
@@ -353,7 +366,9 @@ describe('the seat guard on its socket', () => {
         }
         const removed = /^\/containers\/([^/?]+)$/.exec(route);
         if (removed && incoming.method === 'DELETE') {
-          containers.delete(decodeURIComponent(removed[1] ?? ''));
+          const name = decodeURIComponent(removed[1] ?? '');
+          if (going.has(name)) return json(outgoing, 409, { message: 'already in progress' });
+          containers.delete(name);
           outgoing.writeHead(204);
           return outgoing.end();
         }
@@ -364,7 +379,7 @@ describe('the seat guard on its socket', () => {
     await new Promise<void>((resolve) => docker.listen(join(dir, 'docker.sock'), resolve));
     guard = seatGuard(
       join(dir, 'docker.sock'),
-      { service: 'seat', self: 'guard' },
+      { service: 'seat', self: 'guard', agentDiskBytes: 1000, watchMs: 20 },
       () => undefined,
     );
     await new Promise<void>((resolve) => guard.listen(join(dir, 'guard.sock'), resolve));
@@ -379,6 +394,8 @@ describe('the seat guard on its socket', () => {
   beforeEach(() => {
     got.length = 0;
     containers.clear();
+    going.clear();
+    sizes.clear();
     runtimes = { runsc: { path: '/usr/local/bin/runsc' } };
   });
 
@@ -404,6 +421,55 @@ describe('the seat guard on its socket', () => {
       out.on('error', reject);
       out.end(bytes);
     });
+
+  it("stops a run whose agent's volume outgrew its limit, and says so as the seat ends it", async () => {
+    const volumeOf = (n: number) => `agentome-seat-agent-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4${n}`;
+    const runOf = (n: number) => `11111111-2222-4333-8444-55555555555${n}`;
+    for (const n of [1, 2]) {
+      for (const role of ['cli', 'sandbox'] as const) {
+        containers.set(seatRunName(runOf(n), role), {
+          labels: { [SEAT_RUN_LABEL]: runOf(n), [SEAT_OWNER_LABEL]: SEAT },
+          state: 'running',
+          volumes: [volumeOf(n)],
+        });
+      }
+    }
+    sizes.set(volumeOf(1), 1001).set(volumeOf(2), 1000);
+    await vi.waitFor(() => expect(containers.size).toBe(2));
+    expect([...containers.keys()]).toEqual([
+      seatRunName(runOf(2), 'cli'),
+      seatRunName(runOf(2), 'sandbox'),
+    ]);
+    const gone = await ask('DELETE', `/containers/${seatRunName(runOf(1), 'cli')}?force=true`);
+    expect(gone).toMatchObject({
+      status: 404,
+      body: { code: 'disk_full', message: expect.stringContaining('AGENTOME_AGENT_DISK_GB') },
+    });
+  });
+
+  it('tells why while the container is still going, and leaves a run begun after the measuring', async () => {
+    const volume = 'agentome-seat-agent-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c43';
+    const [old, fresh] = [
+      seatRunName('11111111-2222-4333-8444-555555555553', 'cli'),
+      seatRunName('11111111-2222-4333-8444-555555555554', 'cli'),
+    ];
+    const run = {
+      labels: { [SEAT_RUN_LABEL]: 'x', [SEAT_OWNER_LABEL]: SEAT },
+      state: 'running',
+      volumes: [volume],
+    };
+    containers.set(old, run);
+    containers.set(fresh, { ...run, created: Date.now() / 1000 + 60 });
+    going.add(old);
+    sizes.set(volume, 1001);
+    const deleted = () => got.filter((asked) => asked.method === 'DELETE');
+    await vi.waitFor(() => expect(deleted()).not.toEqual([]));
+    expect(await ask('DELETE', `/containers/${old}?force=true`)).toMatchObject({
+      status: 404,
+      body: { code: 'disk_full' },
+    });
+    expect(deleted().some((asked) => asked.path.includes(fresh))).toBe(false);
+  });
 
   it('tells the seat where its runs go, and sweeps what it left', async () => {
     containers.set(seatRunName('11111111-2222-4333-8444-555555555555', 'cli'), {
@@ -441,12 +507,11 @@ describe('the seat guard on its socket', () => {
     expect((await ask('POST', '/agentome/seat-run', { owner: 'bbbbbbbbbbbb' })).status).toBe(403);
   });
 
-  it('puts the runs under runc where Docker has no gVisor, and says so', async () => {
+  it('refuses where Docker has no gVisor, and finds it under any name', async () => {
     runtimes = { runc: { path: 'runc' } };
-    expect(await ask('POST', '/agentome/seat-run', { owner: SEAT })).toEqual({
-      status: 200,
-      body: { ...place, runtime: 'runc', gvisor: false },
-    });
+    const refused = await ask('POST', '/agentome/seat-run', { owner: SEAT });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain('AGENTOME_SEAT_RUNTIME=runc');
     // gVisor under another name is gVisor still.
     runtimes = { runc: { path: 'runc' }, 'gvisor-sandbox': { path: '/opt/gvisor/runsc' } };
     expect((await ask('POST', '/agentome/seat-run', { owner: SEAT })).body).toEqual({

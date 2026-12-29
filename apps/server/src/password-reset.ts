@@ -5,7 +5,6 @@ import {
   type Db,
   eq,
   isNull,
-  like,
   twoFactors,
   users,
   verifications,
@@ -30,9 +29,11 @@ export const RESET_LINK_MINUTES = 60;
 export const resetLink = (publicUrl: string, token: string) =>
   `${publicUrl.replace(/\/+$/, '')}/reset-password#${token}`;
 
-/** The links issued for a person and not used yet: one issued earlier must not outlive a newer. */
-const linksOf = (userId: string) =>
-  and(eq(verifications.value, userId), like(verifications.identifier, 'reset-password:%'));
+/**
+ * The links issued for a person and not used yet: one issued earlier must not outlive a newer.
+ * Kept as hashes, they look like the person's sign-ins that wait for a code, which go as well.
+ */
+const linksOf = (userId: string) => eq(verifications.value, userId);
 
 /**
  * What a new password takes away besides the sessions, which the sign-in library ends: the

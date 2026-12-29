@@ -11,7 +11,7 @@ export function currentTheme(): Theme {
 }
 
 // Reading localStorage throws when site data is blocked; then the choice holds for this tab only.
-function storage(): Storage | null {
+export function storage(): Storage | null {
   try {
     return window.localStorage;
   } catch {

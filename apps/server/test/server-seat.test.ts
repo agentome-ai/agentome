@@ -18,6 +18,7 @@ import {
   pairingCodes,
   projects,
   and,
+  runEvents,
   runs,
   seats,
   tasks,
@@ -883,7 +884,15 @@ describe("a person's place on the server", () => {
 
 describe("a person's place, made from Computers", () => {
   type State = 'none' | 'asleep' | 'awake';
-  const places = new Map<string, { state: State; startedAt?: string; diskBytes?: number }>();
+  const places = new Map<
+    string,
+    {
+      state: State;
+      startedAt?: string;
+      diskBytes?: number;
+      overfull?: { runId: string; bytes: number }[];
+    }
+  >();
   const shells = new Map<string, number>();
   const startedRuns: {
     id: string;
@@ -903,6 +912,7 @@ describe("a person's place, made from Computers", () => {
       startedAt: places.get(id)?.startedAt,
       terminals: shells.get(id) ?? 0,
       diskBytes: places.get(id)?.diskBytes,
+      overfull: places.get(id)?.overfull ?? [],
     }),
     create: async (id, code) => {
       orders.push(`create ${id}`);
@@ -1393,6 +1403,45 @@ describe("a person's place, made from Computers", () => {
         .update(runs)
         .set({ status: 'cancelled', endedAt: new Date() })
         .where(eq(runs.status, 'queued'));
+    }
+  });
+
+  it('ends a run that fills its agent’s volume past its limit, with why, and no other', async () => {
+    const {
+      run: { id: runId },
+    } = await agentWithRun(adminId);
+    const [seat] = await db
+      .select({ id: seats.id })
+      .from(seats)
+      .where(and(eq(seats.ownerUserId, adminId), eq(seats.kind, 'subscription-server')));
+    await db
+      .update(runs)
+      .set({
+        status: 'running',
+        startedAt: new Date(),
+        lastHeartbeatAt: new Date(),
+        seatId: seat?.id,
+      })
+      .where(eq(runs.id, runId));
+    orders.length = 0;
+    places.set(adminId, {
+      state: 'awake',
+      startedAt: new Date().toISOString(),
+      overfull: [{ runId, bytes: 31 * 1024 ** 3 }],
+    });
+    try {
+      // Named to the caller, which tells the run's people.
+      expect(await tendPlaces(db, launcher, log)).toEqual([runId]);
+      expect([...new Set(orders)]).toEqual([`end run ${runId} of ${adminId}`]);
+      const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(run).toMatchObject({ status: 'failed', errorCode: 'disk_full', tokenHash: null });
+      const events = await db.select().from(runEvents).where(eq(runEvents.runId, runId));
+      expect(events.at(-1)).toMatchObject({
+        type: 'error',
+        payload: { code: 'disk_full', message: expect.stringContaining('hold 31.0 GB') },
+      });
+    } finally {
+      places.set(adminId, { state: 'awake', startedAt: new Date().toISOString() });
     }
   });
 

@@ -13,6 +13,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -160,10 +161,36 @@ function withoutImports(text: string, found: (path: string) => void = () => unde
  * The whole profile's CLAUDE.md with no `@` the CLI could take for an import: a task's thread,
  * past reports and skills' descriptions are others' words, and the CLI's markdown splits text in
  * places no pattern here follows (after `**x**`, a link, a tag). An `@` right after a letter or a
- * digit stays, an address's; any other becomes a full-width `＠`, which reads the same.
+ * digit stays, an address's; any other becomes a full-width `＠`, which reads the same. What looks
+ * like code here may be text to the CLI too (a fence inside a `~~~` one, a backtick in a tag): the
+ * `@` stays there, as code needs it (a package, a decorator, the `@/lib` alias, a git revision),
+ * but not before a path to where people's files are, or one that climbs out of the profile.
  */
 export function inertImports(text: string): string {
-  return outsideCode(text, (prose) => prose.replace(/(?<![A-Za-z0-9])@/g, '＠'));
+  const inert = outsideCode(text, (prose) => prose.replace(/(?<![A-Za-z0-9])@/g, '＠'));
+  return inert.replace(/(?:\\\s|\S)+/g, (word) => {
+    if (/\.\.[\\/]/.test(word)) return word.replace(/@/g, '＠');
+    return word
+      .replace(/@(?=~[\\/]|[A-Za-z]:[\\/])/g, '＠')
+      .replace(/@(?=[\\/]+(?:\.[\\/]+)*([^\\/\s]*))/g, (at, top: string) =>
+        privateFolders().has(top.toLowerCase()) ? '＠' : at,
+      );
+  });
+}
+
+let folders: Set<string> | undefined;
+/**
+ * The folders at the root of the disk, here and on the systems a run may be on, in lower case, as
+ * macOS and Windows take any. Not those of programs, whose names are aliases in people's code.
+ */
+function privateFolders(): Set<string> {
+  if (folders) return folders;
+  const known = ['home', 'users', 'root', 'etc', 'proc', 'private', 'var', 'tmp', 'mnt', 'seat'];
+  const more = ['volumes', 'system', 'opt', 'srv', 'run', 'data'];
+  const here = readdirSync('/').map((name) => name.toLowerCase());
+  folders = new Set([...known, ...more, ...here]);
+  for (const alias of ['app', 'bin', 'lib']) folders.delete(alias);
+  return folders;
 }
 
 /**
@@ -538,7 +565,7 @@ export async function readyFolder(input: FolderInput, signal: AbortSignal): Prom
     if (input.diskBytes !== undefined) fitFolders(input.folders, repo, input.diskBytes);
   }
   let leftover: string | undefined;
-  let fresh = !(input.kept && remote && existsSync(join(repo, '.git')));
+  let fresh = !(input.kept && remote && existsSync(join(repo, '.git')) && standsAlone(repo));
   if (!fresh && remote) {
     // What the last run left is saved first; only then may a folder too big go.
     leftover = await refreshFolder(repo, remote, launch, options);
@@ -555,12 +582,12 @@ export async function readyFolder(input: FolderInput, signal: AbortSignal): Prom
         ? sourceOf(source)
         : undefined;
     const create = origin
-      ? ['clone', '--quiet', '--no-hardlinks', '--', origin.from, repo]
+      ? ['clone', '--quiet', '--no-hardlinks', '--dissociate', '--', origin.from, repo]
       : ['init', '--quiet', '--initial-branch=main', repo];
     await git(
       [...(remote ? ['-c', `credential.helper=${remote.helper}`] : []), ...create],
       dirname(repo),
-      { ...options, allow: remote ? 'http:https' : 'file:git:http:https', create: true },
+      { ...options, allow: remote || !origin?.local ? 'http:https' : 'file', create: true },
     );
   }
   if (remote) {
@@ -684,14 +711,28 @@ async function refreshFolder(
   );
   const proxied = { ...options, allow: 'http:https' };
   const helper = ['-c', `credential.helper=${remote.helper}`];
-  await git([...helper, 'fetch', '--quiet', '--prune', 'origin'], folder, proxied);
+  // A folder inside the clone that the index names as a submodule is a repository with a
+  // configuration of its own, whose filters and helpers a git that looks into it would run here:
+  // no command below may. On the command line, since .gitmodules speaks over the configuration.
+  const nested = ['fetch', '--no-recurse-submodules', '--quiet', '--prune', 'origin'];
+  await git([...helper, ...nested], folder, proxied);
   await git([...helper, 'remote', 'set-head', 'origin', '--auto'], folder, proxied).catch(() => '');
   let leftover: string | undefined;
-  if ((await git(['status', '--porcelain', '--untracked-files=normal'], folder)).trim() !== '') {
+  const status = ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=all'];
+  if ((await git(status, folder)).trim() !== '') {
     leftover = `agent/leftover-${launch.run.id.slice(0, 8)}`;
     const name = launch.agent.name.replace(/[\p{Cc}<>]/gu, ' ').trim() || 'Agentome agent';
     await git(['checkout', '--quiet', '-B', leftover], folder);
-    await git(['add', '--all'], folder);
+    // Byte for byte: a name that is no UTF-8 must be left out as well.
+    const encoding = 'latin1';
+    const listed = { encoding, maxBuffer: 1024 ** 3 } as const;
+    const submodules = (await git(['ls-files', '--stage', '-z'], folder, listed))
+      .split('\0')
+      .filter((entry) => entry.startsWith('160000 '))
+      .map((entry) => `:(top,exclude,literal)${entry.slice(entry.indexOf('\t') + 1)}`);
+    await git(['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], folder, {
+      input: Buffer.from([':(top)', ...submodules].join('\0'), encoding),
+    });
     await git(
       [
         '-c',
@@ -1023,12 +1064,17 @@ function teamHooks(dir: string, timeoutMs: number) {
   };
 }
 
-/** A URL as it is, or a path on this computer (`local`): absolute, or from `~`. */
+/**
+ * A web URL as it is, or a path on this computer (`local`): absolute, or from `~`. Never a network
+ * share (`//host/share`), to which Windows would sign the person in, nor a URL that names a file.
+ */
 function sourceOf(repository: string) {
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(repository)) return { from: repository, local: false };
+  if (/^https?:\/\//i.test(repository)) return { from: repository, local: false };
   const path = repository.startsWith('~/') ? join(homedir(), repository.slice(2)) : repository;
-  if (isAbsolute(path)) return { from: path, local: true };
-  throw new Error(`The task's repository must be a URL or an absolute path, not "${repository}".`);
+  if (isAbsolute(path) && !/^[\\/]{2}/.test(path)) return { from: path, local: true };
+  throw new Error(
+    `The task's repository must be an https:// or http:// URL or an absolute path, not "${repository}".`,
+  );
 }
 
 /**
@@ -1052,6 +1098,9 @@ export async function branchArtifact(
     rmSync(config, { recursive: true, force: true });
     copyFileSync(workspace.gitConfig, config, constants.COPYFILE_EXCL);
   }
+  if (!standsAlone(workspace.repo)) {
+    return { failure: 'its .git holds links to other places, so nothing was taken from it' };
+  }
   const tip = await head(workspace.repo);
   if (tip === undefined || tip === workspace.base) return {};
   const range = workspace.base === undefined ? tip : `${workspace.base}..${tip}`;
@@ -1069,19 +1118,122 @@ export async function branchArtifact(
   let pushedTo: string | null = null;
   let failure: string | undefined;
   if (keep && workspace.local !== undefined) {
-    // A new branch, never one of the person's and never forced, its objects checked on the way
-    // in; and to a path only, whatever the clone's configuration makes of URLs.
-    const push = ['push', '--quiet', '--no-follow-tags', '--no-recurse-submodules', '--'];
-    const target = [workspace.local, `${tip}:refs/heads/${ref}`];
-    const options = { allow: 'file', timeout: 60_000 };
     try {
-      await git(['-c', 'transfer.fsckObjects=true', ...push, ...target], workspace.repo, options);
+      await keepLocally(workspace.repo, workspace.local, tip, ref);
       pushedTo = workspace.local;
     } catch (error) {
       failure = describe(error);
     }
   }
   return { artifact: { kind: 'branch', ref, meta: { commits, pushedTo } }, failure };
+}
+
+/**
+ * Whether a clone the agent wrote in holds its own history alone. A link in its `.git`, or an
+ * alternate object folder, would have the worker's git, which no sandbox holds, read a repository
+ * or a file the agent may not, and push it where the agent can. A clone the worker made has neither
+ * (`--dissociate`): alternates are dropped here, and a link says no. The hooks never run.
+ */
+function standsAlone(repo: string): boolean {
+  const gitDir = join(repo, '.git');
+  const alternates = ['alternates', 'http-alternates'].map((name) =>
+    join(gitDir, 'objects', 'info', name),
+  );
+  const linked = (dir: string): boolean =>
+    readdirSync(dir, { withFileTypes: true }).some((entry) => {
+      const path = join(dir, entry.name);
+      if (path === join(gitDir, 'hooks') || alternates.includes(path)) return false;
+      return entry.isSymbolicLink() || (entry.isDirectory() && linked(path));
+    });
+  if (!lstatSync(gitDir).isDirectory() || linked(gitDir)) return false;
+  for (const path of alternates) rmSync(path, { recursive: true, force: true });
+  return true;
+}
+
+/**
+ * Pushes a commit into the repository on this computer that the clone came from: a new branch,
+ * never one of the person's and never forced, its objects checked on the way in. The server names
+ * that repository, and it may be one an agent planted, while git run in a repository runs its hooks
+ * and the programs its configuration names, here outside any sandbox. So git receives the push in a
+ * folder of the worker's own, with the worker's configuration and no hooks, where only the objects
+ * and the refs are the repository's.
+ */
+async function keepLocally(repo: string, source: string, tip: string, ref: string): Promise<void> {
+  const target = commonDirOf(source);
+  // Reads this one file, no file it includes, and starts nothing.
+  const extension = (name: string) =>
+    git(['config', '--file', join(target, 'config'), '--get', `extensions.${name}`], repo).then(
+      (value) => value.trim().toLowerCase(),
+      () => '',
+    );
+  const objects = (await extension('objectformat')) || 'sha1';
+  const refs = (await extension('refstorage')) || 'files';
+  if (!/^sha(1|256)$/.test(objects) || !/^(files|reftable)$/.test(refs)) {
+    throw new Error(`${source} is in a format this worker does not know`);
+  }
+  // Beside the clone, where the agent's sandbox may not write.
+  const own = mkdtempSync(join(dirname(repo), 'keep-'));
+  try {
+    writeFileSync(join(own, 'HEAD'), 'ref: refs/heads/main\n');
+    writeFileSync(
+      join(own, 'config'),
+      [
+        '[core]',
+        '\trepositoryformatversion = 1',
+        '\tbare = true',
+        `\thooksPath = ${GIT_NULL}`,
+        '[transfer]',
+        '\tfsckObjects = true',
+        '[receive]',
+        '\tautogc = false',
+        // An older git refuses an extension it does not know, so only what is not its default.
+        '[extensions]',
+        ...(objects === 'sha1' ? [] : [`\tobjectFormat = ${objects}`]),
+        ...(refs === 'files' ? [] : [`\trefStorage = ${refs}`]),
+        '',
+      ].join('\n'),
+    );
+    for (const name of ['objects', 'refs', ...(refs === 'reftable' ? ['reftable'] : [])]) {
+      // A junction needs no privilege on Windows; elsewhere the type is ignored.
+      symlinkSync(join(target, name), join(own, name), 'junction');
+    }
+    // Read only here, so copies do; a link among them could name any file of the person's.
+    for (const name of ['packed-refs', 'shallow']) {
+      const file = join(target, name);
+      if (lstatSync(file, { throwIfNoEntry: false })?.isFile()) copyFileSync(file, join(own, name));
+    }
+    const push = ['push', '--quiet', '--no-follow-tags', '--no-recurse-submodules', '--'];
+    await git([...push, own, `${tip}:refs/heads/${ref}`], repo, { allow: 'file', timeout: 60_000 });
+  } finally {
+    rmSync(own, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Where a repository on this computer keeps its objects and refs, found as `git clone` finds it
+ * (`<path>/.git`, the path itself, `<path>.git`), a linked worktree's or a submodule's included.
+ * Read as files: git is not run there.
+ */
+function commonDirOf(source: string): string {
+  for (const path of [
+    join(source, '.git'),
+    source,
+    join(`${source}.git`, '.git'),
+    `${source}.git`,
+  ]) {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (!stat) continue;
+    let gitDir = path;
+    if (stat.isFile()) {
+      const named = /^gitdir: (.+?)\r?\n?$/.exec(readFileSync(path, 'utf8'))?.[1];
+      if (named === undefined) continue;
+      gitDir = resolve(dirname(path), named);
+    }
+    if (!existsSync(join(gitDir, 'HEAD'))) continue;
+    const common = join(gitDir, 'commondir');
+    return existsSync(common) ? resolve(gitDir, readFileSync(common, 'utf8').trim()) : gitDir;
+  }
+  throw new Error(`${source} is no longer a git repository`);
 }
 
 type Commits = { sha: string; subject: string }[];
@@ -1181,7 +1333,15 @@ const GIT_ENV = {
   GIT_NO_LAZY_FETCH: '1',
 };
 const GIT_FLAGS = ['credential.helper=', 'core.fsmonitor=false', `core.hooksPath=${GIT_NULL}`];
-type GitOptions = { signal?: AbortSignal; timeout?: number; allow?: string; create?: boolean };
+type GitOptions = {
+  signal?: AbortSignal;
+  timeout?: number;
+  allow?: string;
+  create?: boolean;
+  input?: Buffer;
+  maxBuffer?: number;
+  encoding?: BufferEncoding;
+};
 
 let emptyFolder: string | undefined;
 /** A folder of the worker's own with nothing in it, for git's home. */
@@ -1208,7 +1368,7 @@ function gitProgram(): string | undefined {
  * the one at `cwd`.
  */
 function git(args: string[], cwd: string, options: GitOptions = {}) {
-  const { allow = '', create = false, ...run } = options;
+  const { allow = '', create = false, input, ...run } = options;
   const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'));
   // In a clone, git is told where its repository is rather than left to find out. The agent may
   // write `.git/commondir`, which names the folder git takes the configuration, the objects and
@@ -1241,9 +1401,27 @@ function git(args: string[], cwd: string, options: GitOptions = {}) {
       );
       return;
     }
-    execFile(program, [...flags, ...args], { cwd, env, ...run }, (error, stdout, stderr) => {
-      if (error === null) resolve(stdout);
-      else reject(new Error(`git ${command} failed: ${stderr.trim() || error.message}`));
-    });
+    const child = execFile(
+      program,
+      [...flags, ...args],
+      { cwd, env, ...run },
+      (error, stdout, stderr) => {
+        if (error === null) resolve(stdout);
+        // Git quotes what it cannot read, and in a repository the server named that may be a link to
+        // any file of the person's: what went wrong there stays on the computer.
+        else if (allow === 'file') {
+          reject(
+            new Error(
+              `git ${command} failed. Run git fsck in the task's folder on its computer to see why.`,
+            ),
+          );
+        } else reject(new Error(`git ${command} failed: ${stderr.trim() || error.message}`));
+      },
+    );
+    if (input !== undefined) {
+      // A git that stops before it has read it all says why in its own words above.
+      child.stdin?.on('error', () => undefined);
+      child.stdin?.end(input);
+    }
   });
 }

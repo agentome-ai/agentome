@@ -13,15 +13,19 @@ import { askAt, exec, Refusal } from './system.js';
 
 // The release this program installs: its own version, put here by the build.
 declare const AGENTOME_VERSION: string | undefined;
-const VERSION = typeof AGENTOME_VERSION === 'string' ? AGENTOME_VERSION : '0.5.1';
+const VERSION = typeof AGENTOME_VERSION === 'string' ? AGENTOME_VERSION : '0.5.2';
 
 const USAGE = `agentome ${VERSION}: AI employees, on your own servers
 
   agentome install [--dir <folder>] [--domain <host>] [--port <n>] [--places | --no-places] [--yes]
+                   [--no-verify]
       Sets up the Agentome server on this machine with Docker: asks for the folder, the address
-      people open and whether people get places on the server, then starts it.
+      people open and whether people get places on the server, checks the release's signatures,
+      then starts it. --no-verify leaves them out, where you checked them yourself.
   agentome connect <code> <server>
       Connects this computer to your company's Agentome, with the code from Admin, Computers.
+      It takes the server's worker only when its release published it; --trust-server takes it
+      on the server's word.
   agentome connect update [<server>]     The newest worker from the server, started again.
   agentome connect status                What this computer's worker is doing.
 
@@ -31,7 +35,8 @@ const USAGE = `agentome ${VERSION}: AI employees, on your own servers
 
   agentome status | update | backup [<file>] | logs [<service>]   [--dir <folder>]
       For the server's admin: what runs, the release of this program (a backup first),
-      a backup of the database (the secret key stays out), and the logs.
+      a backup of the database (the secret key stays out), and the logs. update checks the
+      release's signatures too, unless --no-verify.
 
   agentome --version`;
 
@@ -47,16 +52,24 @@ export function parse(args: string[]) {
     }
     const [name, inline] = arg.slice(2).split('=', 2) as [string, string | undefined];
     if (inline !== undefined) flags.set(name, inline);
-    else if (['yes', 'places', 'no-places', 'help', 'version'].includes(name))
+    else if (
+      ['yes', 'places', 'no-places', 'no-verify', 'trust-server', 'help', 'version'].includes(name)
+    )
       flags.set(name, true);
     else flags.set(name, args[++i] ?? '');
   }
   return { flags, rest };
 }
 
-const releaseBase = (version: string) =>
-  process.env.AGENTOME_INSTALL_BASE ??
-  `https://raw.githubusercontent.com/agentome-ai/agentome/v${version}`;
+const release = (version: string, flags: Map<string, string | true>) => {
+  const mirror = process.env.AGENTOME_INSTALL_BASE;
+  return {
+    version,
+    base: mirror ?? `https://raw.githubusercontent.com/agentome-ai/agentome/v${version}`,
+    ...(mirror !== undefined && { sums: mirror }),
+    verify: !flags.has('no-verify'),
+  };
+};
 
 export async function main(argv: string[]): Promise<number> {
   const { flags, rest } = parse(argv);
@@ -88,7 +101,7 @@ export async function main(argv: string[]): Promise<number> {
           ...(flags.has('no-places') && { places: false }),
         };
         const options = await askOptions(
-          { dir: './agentome', version: VERSION, base: releaseBase(VERSION) },
+          { dir: './agentome', ...release(VERSION, flags) },
           given,
           deps,
         );
@@ -96,7 +109,7 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       }
       case 'connect': {
-        const connectDeps = { exec, fetch, say };
+        const connectDeps = { exec, fetch, say, trustServer: flags.has('trust-server') };
         if (args[0] === 'status') await workerStatus(connectDeps);
         else if (args[0] === 'update') await updateWorker(args[1], connectDeps);
         else {
@@ -139,7 +152,7 @@ export async function main(argv: string[]): Promise<number> {
           );
           return 0;
         }
-        await update(dir, { version, base: releaseBase(version) }, deps);
+        await update(dir, release(version, flags), deps);
         return 0;
       }
       case 'backup':

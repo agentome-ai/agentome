@@ -29,6 +29,7 @@ import { deriveKey } from '../src/auth.js';
 import { connectionsKey, decryptSecret, encryptSecret } from '../src/connections/crypto.js';
 import { installationIdOf } from '../src/license/service.js';
 import { rotateKey } from '../src/rotate-key.js';
+import { usedCodes } from '../src/sign-in-guard.js';
 import { keyFingerprint, prepareInstallation } from '../src/setup.js';
 import { loadConfig } from '../src/config.js';
 import { setupCode } from '../src/setup-code.js';
@@ -252,6 +253,7 @@ describe('rotating the secret key', () => {
       payload: { email: 'admin@example.com', password: 'the admin password' },
     });
     expect(signIn.json<{ twoFactorRedirect?: boolean }>().twoFactorRedirect).toBe(true);
+    usedCodes.forget();
     const verify = await app.inject({
       method: 'POST',
       url: '/api/auth/two-factor/verify-totp',

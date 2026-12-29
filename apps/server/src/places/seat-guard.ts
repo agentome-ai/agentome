@@ -4,8 +4,10 @@ import {
   AGENT_VOLUME_LABEL,
   AGENT_FOLDER,
   SEAT_AGENT_VOLUME_NAME,
+  agentDiskFull,
   agentMount,
   agentVolumeName,
+  DISK_FULL,
   SEAT_CLI_MARK,
   SEAT_OWNER,
   SEAT_OWNER_LABEL,
@@ -40,6 +42,10 @@ export interface SeatGuardSettings {
   service: string;
   /** The guard's own container's hostname, to find its compose project. */
   self: string;
+  /** What each agent's volume may hold, in bytes: a run that fills it past that is stopped. */
+  agentDiskBytes: number;
+  /** How often the volumes are measured; a minute unless a test says. */
+  watchMs?: number;
 }
 
 const no = (why: string): Verdict => ({ ok: false, why });
@@ -296,7 +302,7 @@ export class SeatGuardRefusal extends Error {}
  */
 export async function seatRunPlace(
   docker: string,
-  settings: SeatGuardSettings,
+  settings: Pick<SeatGuardSettings, 'runtime' | 'service' | 'self'>,
 ): Promise<SeatRunPlace & { seats: Set<string> }> {
   const self = await call(docker, 'GET', `/containers/${encodeURIComponent(settings.self)}/json`);
   const project = (self.body as { Config?: { Labels?: Record<string, string> } } | undefined)
@@ -351,7 +357,8 @@ export async function seatRunPlace(
 
 /**
  * The runtime a seat's runs go under. Named by an admin: that one, checked to be gVisor's unless
- * it is `runc`. Unnamed: gVisor's where Docker has it (as `runsc` first), `runc` otherwise.
+ * it is `runc`. Unnamed: gVisor's where Docker has it (as `runsc` first), and a refusal where it
+ * has not, as for a person's place: the host's kernel is an admin's to choose, never a fallback.
  */
 async function runtimeOf(
   docker: string,
@@ -364,13 +371,16 @@ async function runtimeOf(
   const program = (name: string) => runtimes[name]?.path?.split('/').pop();
   if (asked === undefined) {
     const found = ['runsc', ...Object.keys(runtimes)].find((name) => program(name) === 'runsc');
-    return found ? { runtime: found, gvisor: true } : { runtime: 'runc', gvisor: false };
+    if (found) return { runtime: found, gvisor: true };
+    throw new SeatGuardRefusal(
+      'Docker on the seat’s host has no gVisor, so the seat’s runs would share the host’s kernel. Install gVisor and register its runsc with Docker, or accept that with AGENTOME_SEAT_RUNTIME=runc in .env, then start the seat again (docker compose --profile server-seat up -d).',
+    );
   }
   const named = program(asked);
   if (named !== 'runsc') {
     throw new SeatGuardRefusal(
       named === undefined
-        ? `Docker has no runtime ${asked}, which AGENTOME_SEAT_RUNTIME names: install gVisor and register its runsc under that name, or leave AGENTOME_SEAT_RUNTIME empty to run the seat's runs on the host's kernel where gVisor is missing.`
+        ? `Docker has no runtime ${asked}, which AGENTOME_SEAT_RUNTIME names: install gVisor and register its runsc under that name, or set AGENTOME_SEAT_RUNTIME=runc to run the seat's runs on the host's kernel.`
         : `The runtime ${asked}, which AGENTOME_SEAT_RUNTIME names, runs ${named}, not gVisor's runsc.`,
     );
   }
@@ -426,6 +436,51 @@ export async function sweepAgentVolume(docker: string, volume: string, runId: st
   }
 }
 
+/**
+ * Stops the seat's runs whose agent's volume holds more than it may: the volume is cut to its
+ * limit only before a run, and Docker gives a volume no size of its own. `stopping` hears each run
+ * and why before its containers go: its seat asks as soon as the first is gone.
+ */
+export async function stopOverfull(
+  docker: string,
+  limitBytes: number,
+  stopping: (run: string, why: string) => void,
+) {
+  const asked = async (method: string, path: string, fine: number[]) => {
+    const answer = await call(docker, method, path);
+    if (!fine.includes(answer.status)) {
+      throw new Error(`${method} ${path.split('?')[0]} answered ${answer.status}`);
+    }
+    return answer.body;
+  };
+  const at = Date.now();
+  const held = (await asked('GET', '/system/df?type=volume', [200])) as
+    { Volumes?: { Name?: string; UsageData?: { Size?: number } }[] } | undefined;
+  for (const { Name = '', UsageData } of held?.Volumes ?? []) {
+    const bytes = UsageData?.Size ?? 0;
+    if (bytes <= limitBytes || !SEAT_AGENT_VOLUME_NAME.test(Name)) continue;
+    const listed = (await asked(
+      'GET',
+      `/containers/json?filters=${encodeURIComponent(
+        JSON.stringify({ label: [SEAT_RUN_LABEL], volume: [Name] }),
+      )}`,
+      [200],
+    )) as (Listed & { Created?: number; Mounts?: { Name?: string }[] })[] | undefined;
+    for (const container of listed ?? []) {
+      const name = (container.Names?.[0] ?? '').replace(/^\//, '');
+      const [, run, role] = SEAT_RUN_NAME.exec(name) ?? [];
+      // Not a folder step: it is what cuts the volume to its limit.
+      if (run === undefined || role === 'folder') continue;
+      if (!container.Mounts?.some((mount) => mount.Name === Name)) continue;
+      // Not one that came after the measuring: its volume was cut to its limit before it.
+      if (((container.Created ?? 0) + 1) * 1000 > at) continue;
+      stopping(run, agentDiskFull(bytes));
+      // 409: its seat is deleting it already.
+      await asked('DELETE', `/containers/${encodeURIComponent(name)}?force=true`, [204, 404, 409]);
+    }
+  }
+}
+
 /** The seat's guard: a server on its own socket, Docker's socket behind it. */
 export function seatGuard(
   dockerSocket: string,
@@ -436,6 +491,21 @@ export function seatGuard(
     log(`seat-guard: refused ${why}`);
     send(403, JSON.stringify({ message: `The seat's docker guard refuses ${why}` }));
   };
+  // Why a run was stopped here, told when its seat ends it; a seat that died never asks.
+  const stopped = new Map<string, string>();
+  const whyStopped = (container: string) => {
+    const message = stopped.get(SEAT_RUN_NAME.exec(container)?.[1] ?? '');
+    return message && JSON.stringify({ code: DISK_FULL, message });
+  };
+  const watch = setInterval(() => {
+    stopOverfull(dockerSocket, settings.agentDiskBytes, (run, why) => {
+      if (!stopped.has(run)) log(`seat-guard: stopping the run ${run}: ${why}`);
+      stopped.set(run, why);
+      for (const old of [...stopped.keys()].slice(0, -100)) stopped.delete(old);
+    }).catch((error: unknown) =>
+      log(`seat-guard: could not hold the agents' volumes to their limit: ${String(error)}`),
+    );
+  }, settings.watchMs ?? 60_000);
   return createServer((incoming, outgoing) => {
     void (async () => {
       const method = incoming.method ?? 'GET';
@@ -519,8 +589,10 @@ export function seatGuard(
       // A container acted on or read is a seat run's by its labels, not only by its name.
       const name = decodeURIComponent(/^\/containers\/([^/?]+)/.exec(route)?.[1] ?? '');
       const found = await call(dockerSocket, 'GET', `/containers/${encodeURIComponent(name)}/json`);
-      if (found.status === 404)
-        return send(404, JSON.stringify({ message: `No such container: ${name}` }));
+      if (found.status === 404) {
+        const why = method === 'DELETE' ? whyStopped(name) : undefined;
+        return send(404, why ?? JSON.stringify({ message: `No such container: ${name}` }));
+      }
       const labels = (found.body as { Config?: { Labels?: Record<string, string> } } | undefined)
         ?.Config?.Labels;
       if (labels?.[SEAT_RUN_LABEL] === undefined) {
@@ -528,11 +600,14 @@ export function seatGuard(
       }
       if (method === 'GET') return send(found.status, JSON.stringify(cutSeatInspect(found.body)));
       const answer = await call(dockerSocket, method, path);
+      const why = method === 'DELETE' ? whyStopped(name) : undefined;
+      // The guard stopped it and may be deleting it now, which Docker answers with 409.
+      if (why && [204, 404, 409].includes(answer.status)) return send(404, why);
       send(answer.status, answer.body === undefined ? '' : JSON.stringify(answer.body));
     })().catch((error: unknown) => {
       log(`seat-guard: ${String(error)}`);
       if (!outgoing.headersSent) outgoing.writeHead(500, { 'content-type': 'application/json' });
       outgoing.end(JSON.stringify({ message: 'The seat’s docker guard failed' }));
     });
-  });
+  }).on('close', () => clearInterval(watch));
 }

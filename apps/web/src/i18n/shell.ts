@@ -74,6 +74,7 @@ export const shell = {
   'shell.sidebar': ['Sidebar', 'Боковая панель'],
   'shell.expandSidebar': ['Expand sidebar', 'Развернуть боковую панель'],
   'shell.collapseSidebar': ['Collapse sidebar', 'Свернуть боковую панель'],
+  'shell.resizeSidebar': ['Resize sidebar', 'Изменить ширину боковой панели'],
   'shell.tabs': ['Tabs', 'Вкладки'],
   'shell.more': ['More', 'Ещё'],
   'shell.search': ['Search', 'Поиск'],

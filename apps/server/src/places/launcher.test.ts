@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Docker } from './docker.js';
 import { PassThrough } from 'node:stream';
 import { callAllowed } from './docker-guard.js';
-import { dockerPlaces, pullOf } from './docker-places.js';
+import { CLOSED_NETWORK, dockerPlaces, pullOf } from './docker-places.js';
 import { handleOrder, type LauncherSettings, openTerminal } from './launcher.js';
 import { newNonce, signOrder } from './protocol.js';
 
@@ -11,9 +11,12 @@ import { newNonce, signOrder } from './protocol.js';
 const ID = '6f1c2a7e-0b5d-4e3a-9c8f-1a2b3c4d5e6f';
 
 function fakeDocker() {
+  /** What a volume holds, where a test says; a megabyte otherwise. */
+  const sizes = new Map<string, number>();
   const asked: { method: string; path: string; body?: unknown }[] = [];
-  const containers = new Map<string, { running: boolean; body: unknown }>();
+  const containers = new Map<string, { running: boolean; body: unknown; created?: number }>();
   const networks = new Map<string, Set<string>>();
+  const networkBodies = new Map<string, { Options?: unknown; Labels?: unknown }>();
   const volumes = new Map<string, Record<string, string>>();
   // What a one-off container (the pairing) exits with.
   const exits = { code: 0 };
@@ -68,6 +71,7 @@ function fakeDocker() {
           )
           .map(([name, container]) => ({
             Names: [`/${name}`],
+            Created: container.created ?? 0,
             Labels: labelsOf(container.body),
             Mounts: mountsOf(container.body),
             State: container.running ? 'running' : 'exited',
@@ -80,6 +84,7 @@ function fakeDocker() {
     const network = /^\/networks\/([^/?]+)(?:\/(connect|disconnect))?$/.exec(path);
     if (method === 'POST' && path === '/networks/create') {
       networks.set((body as { Name: string }).Name, new Set());
+      networkBodies.set((body as { Name: string }).Name, body as object);
       return { status: 201, body: {} };
     }
     if (network?.[1]) {
@@ -119,7 +124,8 @@ function fakeDocker() {
           { Name: n, IPv4Address: `10.9.0.${String(i + 2)}/24` },
         ]),
       );
-      return { status: 200, body: { Containers } };
+      const { Options, Labels } = networkBodies.get(network[1]) ?? {};
+      return { status: 200, body: { Containers, Options, Labels } };
     }
     if (method === 'GET' && path.startsWith('/volumes?')) {
       // By their labels, as Docker filters them.
@@ -147,7 +153,7 @@ function fakeDocker() {
           Volumes: [...volumes].map(([Name, Labels]) => ({
             Name,
             Labels,
-            UsageData: { Size: 1024 ** 2 },
+            UsageData: { Size: sizes.get(Name) ?? 1024 ** 2 },
           })),
         },
       };
@@ -209,7 +215,7 @@ function fakeDocker() {
     }
     return { status: 500, body: { message: `unexpected ${method} ${path}` } };
   };
-  return { docker, asked, containers, networks, volumes, exits };
+  return { docker, asked, containers, networks, networkBodies, volumes, exits, sizes };
 }
 
 const settingsWith = (
@@ -398,6 +404,37 @@ describe('the place launcher', () => {
     expect(asked).toEqual([]);
   });
 
+  it("names the runs whose agent's volume outgrew its limit, and no other", async () => {
+    const { docker, sizes, containers } = fakeDocker();
+    const settings = settingsWith(docker);
+    await order(settings, 'POST', `/places/${ID}`, { code: 'K7QX-M2PH' });
+    const started = async (n: number) => {
+      const runId = `9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b${n}`;
+      const agentId = `0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4${n}`;
+      const agent = { id: agentId, folder: '0123456789abcdef' };
+      const made = await order(settings, 'PUT', `/places/${ID}/runs/${runId}`, { agent });
+      expect(made.status).toBe(200);
+      return { runId, volume: `agentome-agent-${agentId}` };
+    };
+    const [full, small] = [await started(1), await started(2)];
+    sizes.set(full.volume, 21 * 1024 ** 3);
+    sizes.set(small.volume, 19 * 1024 ** 3);
+    // A minute on: Docker's accounting is read once a minute.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
+    try {
+      expect((await order(settings, 'GET', `/places/${ID}`)).body).toMatchObject({
+        state: 'awake',
+        overfull: [{ runId: full.runId, bytes: 21 * 1024 ** 3 }],
+      });
+      // One begun after the measuring runs on a volume cut to its limit since.
+      for (const container of containers.values()) container.created = Date.now() / 1000 + 10;
+      const { body } = await order(settings, 'GET', `/places/${ID}`);
+      expect(body).not.toHaveProperty('overfull');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('puts a place to sleep and wakes it, keeping its volumes, and deletes it with them', async () => {
     const { docker, asked, networks } = fakeDocker();
     const settings = settingsWith(docker);
@@ -549,7 +586,7 @@ describe('the place launcher', () => {
   });
 
   it("runs a project's services on a network of their own, and stops another project's", async () => {
-    const { docker, containers, networks, volumes } = fakeDocker();
+    const { docker, containers, networks, networkBodies, volumes } = fakeDocker();
     const settings = settingsWith(docker);
     await order(settings, 'POST', `/places/${ID}`, { code: 'K7QX-M2PH' });
     const SHOP = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -606,6 +643,20 @@ describe('the place launcher', () => {
     // Asleep, the services stop; deleted, they go with their networks and volumes.
     await order(settings, 'POST', `/places/${ID}/sleep`);
     expect(containers.get(`${net(BLOG)}-db`)?.running).toBe(false);
+
+    // Networks an older release made, on which the host answers, are made anew at the next
+    // waking, and a closed one is left with its services.
+    for (const old of [`agentome-place-${ID}`, net(SHOP)]) {
+      networkBodies.set(old, { ...networkBodies.get(old), Options: {} });
+    }
+    await order(settings, 'POST', `/places/${ID}/wake`);
+    expect(networkBodies.get(`agentome-place-${ID}`)).toMatchObject(CLOSED_NETWORK);
+    expect(networks.has(net(SHOP))).toBe(false);
+    expect(containers.has(`${net(SHOP)}-db`)).toBe(false);
+    expect(containers.has(`${net(BLOG)}-db`)).toBe(true);
+    expect((await order(settings, 'PUT', `/places/${ID}/services`, shop)).status).toBe(204);
+    expect(networkBodies.get(net(SHOP))).toMatchObject(CLOSED_NETWORK);
+    expect(volumes.has(`${net(SHOP)}-pgdata`)).toBe(true);
     expect((await order(settings, 'DELETE', `/places/${ID}`)).status).toBe(204);
     expect([...containers.keys()]).toEqual([]);
     expect([...networks.keys()]).toEqual([]);

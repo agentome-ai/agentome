@@ -25,6 +25,7 @@ import { TabIcon } from './tab-icons';
 import { CommandPalette } from './command-palette';
 import { LicenseBanner } from './license-banner';
 import { reportPresence } from './presence';
+import { SidebarEdge, useSidebarWidth } from './sidebar-width';
 
 export type ShellData = {
   approvalsWaiting: number;
@@ -75,6 +76,8 @@ export function AppShell({
   const [collapsed, setCollapsed] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const rail = narrow || collapsed;
+  const sidebar = useSidebarWidth();
+  const sidebarId = React.useId();
   const more: MoreContext = {
     data,
     tabPaths,
@@ -117,10 +120,14 @@ export function AppShell({
           {t('shell.skipToContent')}
         </a>
         <aside
+          id={sidebarId}
           aria-label={t('shell.sidebar')}
+          style={rail ? undefined : { width: sidebar.width }}
           className={cn(
             'sticky top-0 flex h-dvh shrink-0 flex-col overflow-x-hidden overflow-y-auto border-r border-line bg-paper pt-3 pb-2.5 transition-[width] duration-180 ease-out max-md:hidden',
-            rail ? 'w-14 px-2' : 'w-58 px-3 max-2xl:w-55 3xl:w-62',
+            rail ? 'w-14 px-2' : 'px-3',
+            // The edge follows the pointer, without the easing of a collapse.
+            sidebar.dragging && 'transition-none',
           )}
         >
           <Sidebar
@@ -131,11 +138,12 @@ export function AppShell({
             onAccountSaved={onAccountSaved}
           />
         </aside>
-        {/* The toggle hangs on the sidebar's edge, halfway down: a zero-width column that sticks
-            with the viewport, so the arrow stays put while the page scrolls. Not below 1280 px,
-            where the rail is forced. */}
+        {/* The edge resizes the sidebar, and the toggle hangs on it, halfway down: a zero-width
+            column that sticks with the viewport, so both stay put while the page scrolls. Not
+            below 1280 px, where the rail is forced. */}
         {!narrow && (
           <div className="sticky top-0 z-10 h-dvh w-0 shrink-0">
+            {!rail && <SidebarEdge controls={sidebarId} sidebar={sidebar} />}
             <Tooltip
               label={
                 <Hint keys="[">{t(rail ? 'shell.expandSidebar' : 'shell.collapseSidebar')}</Hint>
@@ -284,10 +292,12 @@ function Sidebar({
               </React.Fragment>
             ))}
         </ul>
+        {/* grid-cols-1 holds a row to the sidebar's width: an implicit column grows to the longest
+            name, and nothing is cut with an ellipsis. */}
         {!rail && data.chats && data.chats.length > 0 && (
           <>
             <p className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">Team chats</p>
-            <ul className="grid gap-px">
+            <ul className="grid grid-cols-1 gap-px">
               {data.chats.map((team) => (
                 <li key={team.id}>
                   <NavLink
@@ -307,7 +317,7 @@ function Sidebar({
             <p className="px-2 pt-4.5 pb-1.5 text-small font-medium text-ink-3">
               {t('shell.yourAgents')}
             </p>
-            <ul className="grid gap-px">
+            <ul className="grid grid-cols-1 gap-px">
               {data.agents.slice(0, agentsShown).map((agent) => (
                 <li key={agent.id}>
                   <NavLink

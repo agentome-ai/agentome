@@ -140,7 +140,7 @@ describe('Admin, People', () => {
       updateCommand: null,
       signedOut: [],
       platform: null,
-      sandbox: { none: false, allowedAt: null },
+      sandbox: { none: false, allowedAt: null, agreed: true },
       activeRun: null,
     };
     const { calls, user } = renderPeople({

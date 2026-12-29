@@ -7,7 +7,7 @@ services:
   app:
     # The release: an update or a rollback changes AGENTOME_VERSION. In a checkout,
     # compose.override.yaml builds agentome:local from the source instead.
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.2}
     depends_on:
       postgres:
         condition: service_healthy
@@ -35,9 +35,10 @@ services:
       # directly here, and their header is not taken.
       AGENTOME_TRUST_PROXY: ${AGENTOME_PROXY_HOST:+proxy}
     ports:
-      # With the HTTPS proxy, plain HTTP answers this machine only: from elsewhere it could
-      # skip the proxy and name any client address in X-Forwarded-For.
-      - '${AGENTOME_HTTP_PORT:-${AGENTOME_PROXY_HOST:+127.0.0.1:}3000}:3000'
+      # Plain HTTP answers this machine only: across a network, passwords and sessions would go
+      # unencrypted, and beside the HTTPS proxy a caller could skip it and name any client address.
+      # AGENTOME_HTTP_PORT=0.0.0.0:3000 opens it, for an HTTPS proxy on another machine say.
+      - '${AGENTOME_HTTP_PORT:-127.0.0.1:3000}:3000'
     volumes:
       # The generated secret key and whatever else the server keeps on disk.
       - agentome-data:/data
@@ -53,7 +54,9 @@ services:
   # Not published, and on a network of its own with the app: the proxy, the launcher, the seat
   # and the places do not reach it, whatever its password.
   postgres:
-    image: postgres:16-alpine
+    # By its digest, as the proxy's image: this file is signed, so what it names is what runs. A
+    # release brings the newer ones.
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_USER: agentome
       POSTGRES_PASSWORD: ${AGENTOME_POSTGRES_PASSWORD:-agentome}
@@ -73,7 +76,7 @@ services:
   # `docker compose --profile proxy up -d`: HTTPS for the domain in AGENTOME_PROXY_HOST.
   proxy:
     profiles: [proxy]
-    image: caddy:2
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     depends_on: [app]
     environment:
       AGENTOME_PROXY_HOST: ${AGENTOME_PROXY_HOST:-}
@@ -103,14 +106,14 @@ services:
   # it again clean. Read-only but for its volume: the
   # connection, npm's cache, the CLI and the run's folders. The run's CLI and the agent's
   # commands do not run here, beside the connection's token, but in two containers of the run's
-  # own that its guard (seat-guard) makes, under gVisor where Docker has it, and that mount only
+  # own that its guard (seat-guard) makes, under gVisor, and that mount only
   # the run's folders and the CLI. Its network has no way out: it reaches the app, and through
   # the egress proxy only the hosts a run's token opens (Agentome, whose model relay holds the
   # key, and the hosts an admin allows on the run's project), not the database.
   # In production, run it on a machine of its own.
   seat:
     profiles: [server-seat]
-    image: docker.io/agentome/agentome-seat:${AGENTOME_VERSION:-0.5.1}
+    image: docker.io/agentome/agentome-seat:${AGENTOME_VERSION:-0.5.2}
     depends_on:
       app:
         condition: service_started
@@ -151,12 +154,12 @@ services:
   # The server seat's only way to Docker: it makes a run's two containers of the seat's image, as
   # the node user, read-only, without capabilities, on the seat's network, with only that run's
   # folders and the CLI of the seat's volume, never the volume whole, where the connection is;
-  # and nothing else. Under gVisor where Docker has it; where it has not, under runc, on the
-  # host's kernel, which each such run says in its transcript. AGENTOME_SEAT_RUNTIME names the
-  # runtime: gVisor's under any name, which must then be there, or runc. No network at all.
+  # and nothing else. Under gVisor, without which no run starts: AGENTOME_SEAT_RUNTIME names its
+  # runtime, or runc, which runs them on the host's kernel and says so in each transcript. No
+  # network at all.
   seat-guard:
     profiles: [server-seat]
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.2}
     command: ['agentome', 'docker-guard', '--seat']
     user: root
     volumes:
@@ -164,6 +167,8 @@ services:
       - agentome-seat-guard:/run/agentome-seat-guard
     environment:
       AGENTOME_SEAT_RUNTIME: ${AGENTOME_SEAT_RUNTIME:-}
+      # A run whose agent's volume grows past it is stopped.
+      AGENTOME_AGENT_DISK_GB: ${AGENTOME_AGENT_DISK_GB:-}
     read_only: true
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
@@ -179,7 +184,7 @@ services:
   # reads the places' key, which the app derives from its own, read-only.
   place-launcher:
     profiles: [places]
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.2}
     # The app writes the places' key at its start; the launcher only reads it.
     command: ['agentome', 'place-launcher']
     depends_on:
@@ -219,7 +224,7 @@ services:
   # host), so a launcher broken into is not the host's root. No network at all.
   docker-guard:
     profiles: [places]
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.2}
     command: ['agentome', 'docker-guard']
     user: root
     volumes:
@@ -242,7 +247,7 @@ services:
   # socket.
   place-egress:
     profiles: [places, server-seat]
-    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.1}
+    image: docker.io/agentome/agentome:${AGENTOME_VERSION:-0.5.2}
     command: ['agentome', 'place-egress']
     # The app writes the proxy's key at its start: before that there is no folder to mount.
     depends_on:
@@ -273,11 +278,17 @@ networks:
   # The server seat's: the app and the egress proxy, no way out.
   seat:
     internal: true
+    driver_opts: &closed
+      # An internal network's gateway is still an address of the host, where whatever the host
+      # serves on all its addresses answers. Isolated, the host has none here (Docker 28).
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
   # The app's and the egress proxy's side of the places, each of which the launcher puts on a
   # network of its own. Named by the project, so that two installations on one host stay apart.
   places:
     # No way out but the egress proxy.
     internal: true
+    driver_opts: *closed
   egress:
 
 volumes:

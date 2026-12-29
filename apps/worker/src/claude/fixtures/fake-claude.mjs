@@ -8,7 +8,7 @@
 // Every variable starts with `CLAUDE_FAKE_`, so the launcher's environment filter passes it
 // through to the child exactly like the real CLI's own `CLAUDE_*` settings.
 //
-//   CLAUDE_FAKE_VERSION          output of `--version` (default "2.1.90 (Claude Code)")
+//   CLAUDE_FAKE_VERSION          output of `--version` (default "2.1.280 (Claude Code)")
 //   CLAUDE_FAKE_LOGGED_OUT       a file: while it exists, `auth status` says signed out
 //   CLAUDE_FAKE_PLAN             the `subscriptionType` `auth status` names (default max)
 //   CLAUDE_FAKE_FIXTURE          jsonl replayed to stdout
@@ -40,7 +40,7 @@ process.on('SIGTERM', () => {
 
 async function main() {
   if (args.includes('--version') || args.includes('-v')) {
-    process.stdout.write(`${env.CLAUDE_FAKE_VERSION ?? '2.1.90 (Claude Code)'}\n`);
+    process.stdout.write(`${env.CLAUDE_FAKE_VERSION ?? '2.1.280 (Claude Code)'}\n`);
     return 0;
   }
   // As Claude Code 2.1.280 answers it: JSON either way, and exit 1 when signed out.

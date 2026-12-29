@@ -168,9 +168,12 @@ picks the **Network mode**:
 
 - **Closed**, the default: Agentome, the model and the hosts listed in the section, nothing else.
 - **Development**: also PyPI, npm, GitHub, GitHub Container Registry and Docker Hub, at public
-  addresses, so an agent can install packages and pull images.
-- **Open**: any public host on any port, over HTTPS or plain HTTP. Agentome asks before it opens the
-  network this way.
+  addresses, so an agent can install packages and pull images. Anyone can have an account there, so
+  an agent's command could also send code out this way: a project whose code must not leave stays on
+  Closed, with the company's own package mirror as a host.
+- **Open**: any public host on any port, over HTTPS or plain HTTP.
+
+Agentome asks before it opens the network to either.
 
 In every mode, an address inside the company opens only when its host is listed in the section, and
 the server's own and cloud metadata addresses never do. Runs on a person's computer are not bound by
@@ -197,8 +200,9 @@ was last synced, or **Not synced yet**, or **Sync failed** with the reason. To s
 the source's menu and choose **Sync now**; to take it off, choose **Remove**.
 
 Agents search knowledge with two tools: `knowledge_search` finds documents by words, best matches
-first, with a snippet; `knowledge_read` reads a whole document. An agent searches only the documents
-of the projects it is on, as of the last sync.
+first, with a snippet; `knowledge_read` reads a whole document. A run searches only the documents
+of its task's project, as of the last sync, and only when the agent is on that project. A task of no
+project, and an answer in a team chat, search the documents of every project the agent is on.
 
 ### Monthly budget
 

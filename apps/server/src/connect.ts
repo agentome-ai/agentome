@@ -25,21 +25,37 @@ export function loadWorkerBundle(path: string): WorkerBundle | undefined {
   return { body, sha256: createHash('sha256').update(body).digest('hex') };
 }
 
-/** The pairing command a person pastes into a terminal on the computer to connect. */
-export function connectCommand(server: string, code: string, bundled: boolean): string {
-  return bundled
+/**
+ * The pairing command a person pastes into a terminal on the computer to connect. A release's is
+ * the `agentome` program from npm, which takes this server's worker only when it is the one the
+ * release published on GitHub: a server broken into cannot give a computer code of its own. A
+ * build that is no release has nothing to be compared with, and hands out its own script.
+ */
+export function connectCommand(
+  server: string,
+  code: string,
+  bundled: boolean,
+  version: string | null,
+): string {
+  if (!bundled) return `pnpm --filter @agentome/worker connect ${code} --server ${server}`;
+  return version === null
     ? `curl -fsSL ${server}/connect | sh -s -- ${code}`
-    : `pnpm --filter @agentome/worker connect ${code} --server ${server}`;
+    : `npx -y agentome@latest connect ${code} ${server}`;
 }
 
 /** What a person runs on a connected computer to bring its worker up to this server's. */
-export const updateCommand = (server: string) => `curl -fsSL ${server}/connect | sh -s -- update`;
+export const updateCommand = (server: string, version: string | null) =>
+  version === null
+    ? `curl -fsSL ${server}/connect | sh -s -- update`
+    : `npx -y agentome@latest connect update ${server}`;
 
-/** The same two on Windows, in PowerShell: the script is fetched and run as a script block. */
+/** The same two on Windows, in PowerShell: a script of the server is run as a script block. */
 const powershell = (server: string, word: string) =>
   `& ([scriptblock]::Create((irm -UseBasicParsing ${server}/connect.ps1))) ${word}`;
-export const windowsConnectCommand = (server: string, code: string) => powershell(server, code);
-export const windowsUpdateCommand = (server: string) => powershell(server, 'update');
+export const windowsConnectCommand = (server: string, code: string, version: string | null) =>
+  version === null ? powershell(server, code) : connectCommand(server, code, true, version);
+export const windowsUpdateCommand = (server: string, version: string | null) =>
+  version === null ? powershell(server, 'update') : updateCommand(server, version);
 
 /** A string for PowerShell, whatever it holds. */
 const psQuoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -120,8 +136,8 @@ if ($claude -and ((& $claude auth status 2>$null) -match '"loggedIn":\\s*false')
 
 Write-Host ''
 Write-Host 'On Windows the agent''s commands run without a sandbox: they can read what you can read on'
-Write-Host 'this computer and reach any address it reaches. This computer takes runs once an admin'
-Write-Host 'allows it in Admin, Computers.'
+Write-Host 'this computer and reach any address it reaches. This computer takes runs once you agree to'
+Write-Host 'that here, and an admin allows it in Admin, Computers.'
 Write-Host ''
 
 Get-Worker
@@ -243,10 +259,11 @@ main "$@"
 }
 
 /** GET /connect and GET /connect/agentome-worker.mjs, for a build that has the bundle. */
-export const connectRoutes: FastifyPluginAsync<{ bundle: WorkerBundle; server: string }> = async (
-  app,
-  { bundle, server },
-) => {
+export const connectRoutes: FastifyPluginAsync<{
+  bundle: WorkerBundle;
+  server: string;
+  version: string | null;
+}> = async (app, { bundle, server, version }) => {
   const script = connectScript(server, bundle.sha256);
   // Both change with every release, and the script names the bundle's checksum: neither may be
   // kept by a cache past the other.
@@ -263,9 +280,9 @@ export const connectRoutes: FastifyPluginAsync<{ bundle: WorkerBundle; server: s
       .header('cache-control', 'no-store')
       .send(windows),
   );
-  // For `agentome connect`, which reads the checksum it checks the worker against from here.
+  // For `agentome connect`: the release whose published checksum it holds the worker against.
   app.get('/connect/worker.json', { schema: { hide: true } }, (_request, reply) =>
-    reply.header('cache-control', 'no-store').send({ sha256: bundle.sha256 }),
+    reply.header('cache-control', 'no-store').send({ sha256: bundle.sha256, version }),
   );
   app.get('/connect/agentome-worker.mjs', { schema: { hide: true } }, (_request, reply) =>
     reply

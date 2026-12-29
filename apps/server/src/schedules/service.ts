@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { refusesRun } from '../license/service.js';
 import { assertOnProject } from '../tasks/service.js';
+import { Repository } from '../routes/tasks.js';
 import { enqueueRun } from '../runs/service.js';
 
 // An agent's recurring tasks: on the days and at the minute a schedule names, in its time
@@ -18,7 +19,7 @@ export const ScheduleInput = z.object({
   body: z.string().max(100_000).default(''),
   // Filed in a project like any new task; a schedule from before keeps having none.
   projectId: z.uuid({ error: 'Pick the project its tasks are filed in' }),
-  repository: z.string().trim().max(2000).nullable().default(null),
+  repository: Repository.default(null),
   days: z
     .array(z.int().min(0).max(6))
     .min(1, 'Pick a day at least')

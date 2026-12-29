@@ -64,6 +64,7 @@ type Run = {
   id: string;
   /** The agent acting: the run's own, or the team member whose token made the call. */
   agentId: string;
+  projectId: string | null;
   agentTools: unknown;
   /** Whose sign-in the acting agent's OAuth servers are called with. */
   agentOwnerId: string;
@@ -112,6 +113,7 @@ async function findRun(db: Db, token: string | undefined): Promise<Run | undefin
       team: runs.team,
       repository: taskRepository,
       taskId: runs.taskId,
+      projectId: tasks.projectId,
     })
     .from(runs)
     .innerJoin(agents, eq(agents.id, runs.agentId))
@@ -159,6 +161,7 @@ export const mcpRoutes: FastifyPluginAsyncZod<{
       db,
       agentId: run.agentId,
       runId: run.id,
+      projectId: run.projectId,
       async codeHost() {
         const connection = await connectionFor(db, run.leadAgentId, run.repository);
         if (!connection) {

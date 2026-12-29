@@ -198,6 +198,7 @@ describe('creating a task', () => {
     }
     for (const [repository, message] of [
       ['code/repo', /absolute path/],
+      ['//host.example/share/repo', /absolute path/],
       ['git@github.com:acme/repo.git', /absolute path/],
       ['ssh://git@github.com/acme/repo.git', /absolute path/],
       ['https://', /absolute path/],

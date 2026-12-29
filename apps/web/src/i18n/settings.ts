@@ -80,10 +80,11 @@ export const settings = {
   'settings.tokens.noExpiry': ['No expiry', 'Бессрочно'],
   'settings.tokens.write': ['Read and write', 'Чтение и запись'],
   'settings.tokens.read': ['Read only', 'Только чтение'],
+  'settings.tokens.approve': ['Read, write and approve', 'Чтение, запись и одобрение'],
   'settings.tokens.new': ['New token', 'Новый токен'],
   'settings.tokens.intro': [
-    'A token acts as you: Claude Code or a script can do with it what you can do here, or only read. Revoke one the moment it is not needed.',
-    'Токен действует от вашего имени: Claude Code или скрипт могут с ним делать то же, что и вы здесь, или только читать. Отзывайте токен, как только он больше не нужен.',
+    "A token acts as you: Claude Code or a script can do with it what you can do here, or only read. Approving agents' calls is an access of its own. Revoke one the moment it is not needed.",
+    'Токен действует от вашего имени: Claude Code или скрипт могут с ним делать то же, что и вы здесь, или только читать. Одобрение вызовов агентов включается отдельно. Отзывайте токен, как только он больше не нужен.',
   ],
   'settings.tokens.loadFailed': ["Couldn't load your tokens", 'Не удалось загрузить ваши токены'],
   'settings.tokens.loading': ['Loading your tokens', 'Загружаем ваши токены'],
@@ -128,7 +129,14 @@ export const settings = {
   'settings.tokens.about': ['About this token', 'О токене'],
   'settings.tokens.daysLabel': ['Days', 'Дней'],
   'settings.tokens.daysUnit': ['days', 'дн.'],
-  'settings.tokens.writeHint': ['Everything you can do here', 'Всё, что можете здесь вы'],
+  'settings.tokens.writeHint': [
+    "All you can do here but approving agents' calls",
+    'Всё, что можете здесь вы, кроме одобрения вызовов агентов',
+  ],
+  'settings.tokens.approveHint': [
+    'For your bot in Slack or Telegram, not for an assistant',
+    'Для вашего бота в Slack или Telegram, не для ассистента',
+  ],
   'settings.tokens.readHint': ['Sees everything, changes nothing', 'Видит всё, ничего не меняет'],
   'settings.tokens.customRange': [
     'A custom expiry is from 1 to 365 days.',

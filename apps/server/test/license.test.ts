@@ -98,7 +98,7 @@ describe('the version', () => {
     expect((await call('GET', '/api/admin/version')).json()).toEqual({
       version: null,
       commit: null,
-      updateCheck: true,
+      updateCheck: 'asked',
     });
     const signedOut = await app.inject({ method: 'GET', url: '/api/admin/version' });
     expect(signedOut.statusCode).toBe(401);

@@ -496,12 +496,15 @@ Agentome does not sign a person out of Keycloak.
 ## n8n
 
 The community node [n8n-nodes-agentome](https://github.com/agentome-ai/n8n-nodes-agentome) lets an
-n8n workflow give an agent a task when something happens elsewhere, wait for its result, decide what
-the agent asks to approve, and start when a run ends or an approval waits.
+n8n workflow give an agent a task when something happens elsewhere, wait for its result, approve or
+deny a call, answer a question, and start when a run ends or an approval waits. With n8n's own Slack
+or Telegram nodes, that brings approvals to your messenger.
 
 1. In n8n, open **Settings → Community nodes → Install**, enter `n8n-nodes-agentome` and confirm.
 2. In Agentome, make a personal API token: open the menu under your name and choose **API tokens**.
-   The nodes act as you; a **Read only** token can only read.
+   The nodes act as you; a **Read only** token can only read. For **Approve**, pick the access **Read,
+   write and approve**: any other token is refused. Leave **Always Allow This Tool** off, since a tool
+   is allowed for good in the browser only.
 3. In n8n, add an **Agentome API** credential with your server's address and the token.
 
 The node's [README](https://github.com/agentome-ai/n8n-nodes-agentome#readme) lists its

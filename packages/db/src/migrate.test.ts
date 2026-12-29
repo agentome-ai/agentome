@@ -105,8 +105,13 @@ describe('migrate', () => {
         sql`insert into drizzle.__drizzle_migrations (hash, created_at) values ('the last of the old ones', ${LAST_BEFORE_THE_BASELINE})`,
       );
       // What the migrations after the baseline change, as the old ones left it.
-      await old.execute(sql`create table public.seats (id uuid primary key)`);
-      await old.execute(sql`create table public.users (id uuid primary key)`);
+      await old.execute(
+        sql`create table public.seats (id uuid primary key, kind text, status text, owner_user_id uuid)`,
+      );
+      await old.execute(
+        sql`create table public.users (id uuid primary key, disabled_at timestamptz)`,
+      );
+      await old.execute(sql`create table public.api_tokens (user_id uuid, revoked_at timestamptz)`);
       await old.execute(sql`create table public.projects (id uuid primary key)`);
       await old.execute(sql`create table public.project_connections (id uuid primary key)`);
       await old.execute(sql`create table public.pairing_codes (id uuid primary key)`);
@@ -117,6 +122,7 @@ describe('migrate', () => {
       await old.execute(sql`create table public.tasks (id uuid primary key)`);
       await old.execute(sql`create table public.catalog_items (id uuid primary key)`);
       await old.execute(sql`create table public.agents (id uuid primary key)`);
+      await old.execute(sql`create table public.sessions (token text)`);
       await old.execute(sql`create table public.teams (id uuid primary key, lead_agent_id uuid)`);
       await old.execute(
         sql`create table public.task_comments (id uuid primary key, created_at timestamptz)`,
@@ -124,6 +130,7 @@ describe('migrate', () => {
       await old.execute(
         sql`create type public.seat_kind as enum ('subscription-laptop', 'api-server', 'local-model')`,
       );
+      await old.execute(sql`create type public.api_token_scope as enum ('read', 'write')`);
       await migrate(url.href);
       // The baseline is skipped; only the migrations after it are applied.
       const applied = await old.execute<{ count: number }>(
@@ -133,9 +140,9 @@ describe('migrate', () => {
       const tables = await old.execute(
         sql`select 1 from information_schema.tables where table_schema = 'public'`,
       );
-      // The twelve above, and two_factors, skill_files, chat_messages and jira_authorizations,
+      // The fourteen above, and two_factors, skill_files, chat_messages and jira_authorizations,
       // which migrations after the baseline make.
-      expect(tables).toHaveLength(16);
+      expect(tables).toHaveLength(18);
     } finally {
       await old.$client.end();
     }

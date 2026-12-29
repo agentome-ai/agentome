@@ -1,16 +1,17 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Ask, Exec } from './system.js';
 import { Refusal } from './system.js';
+import { checkImages, type Release, releaseFiles } from './verify.js';
 
 // `agentome install`: the server on this machine with Docker Compose, as deploy/install.sh does it,
 // with a few questions on the way. The files are those of the release this program belongs to, so
 // a program of 0.2.0 installs 0.2.0; run again in the same folder, it keeps .env and updates.
 
-export interface InstallOptions {
+export interface InstallOptions extends Release {
   /** The folder the server's files go into. */
   dir: string;
   port?: number;
@@ -18,10 +19,6 @@ export interface InstallOptions {
   domain?: string;
   /** People's places on the server. */
   places?: boolean;
-  /** The release to install. */
-  version: string;
-  /** Where compose.yaml and its files are read from. */
-  base: string;
 }
 
 export interface Deps {
@@ -73,10 +70,74 @@ export function rememberServer(dir: string, configDir = join(homedir(), '.config
   writeFileSync(join(configDir, 'server.json'), `${JSON.stringify({ dir }, null, 2)}\n`);
 }
 
-async function download(deps: Deps, base: string, file: string, to: string) {
-  const answer = await deps.fetch(`${base}/${file}`).catch(() => undefined);
-  if (!answer?.ok) throw new Refusal(`cannot download ${base}/${file}`);
-  writeFileSync(to, await answer.text());
+/**
+ * Pulls the images of new files and checks them, before anything is started: where one does not
+ * pass, compose.yaml and .env are again what they were, and a first install has nothing to start.
+ */
+export async function pullImages(dir: string, release: Release, before: Before, deps: Deps) {
+  const putBack = () => {
+    for (const [file, text] of Object.entries(before)) {
+      if (text === undefined) rmSync(join(dir, file), { force: true });
+      else writeFileSync(join(dir, file), text, { mode: 0o600 });
+    }
+  };
+  if ((await deps.exec('docker', ['compose', 'pull'], { cwd: dir })).code !== 0) {
+    putBack();
+    throw new Refusal(
+      'cannot pull the images from Docker Hub; check that this machine reaches docker.io',
+    );
+  }
+  if (release.verify === false) {
+    deps.say('The signatures were not checked, as you chose.');
+    return;
+  }
+  try {
+    await checkImages(dir, release.version, deps);
+  } catch (error) {
+    putBack();
+    throw error;
+  }
+}
+
+/** compose.yaml and .env of a folder, to put back. */
+type Before = Record<'compose.yaml' | '.env', string | undefined>;
+export const filesOf = (dir: string): Before => {
+  const text = (file: string) =>
+    existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : undefined;
+  return { 'compose.yaml': text('compose.yaml'), '.env': text('.env') };
+};
+
+/** An address that only this machine opens, the default included. */
+const isLocal = (url: string | undefined) =>
+  url === undefined || /^http:\/\/(localhost|127\.[\d.]+|\[::1\])(:|\/|$)/.test(url);
+
+/**
+ * Who the port answers. Without HTTPS this machine only: passwords and sessions would cross the
+ * network as they are. A server that people open at an address of its own, with no proxy of ours,
+ * had its port open to them, or to a proxy of theirs, and keeps it.
+ */
+export function settlePort(env: string, port: number | undefined, say: Deps['say']): string {
+  const was = envValue(env, 'AGENTOME_HTTP_PORT');
+  const url = envValue(env, 'AGENTOME_PUBLIC_URL');
+  const proxied = envValue(env, 'AGENTOME_PROXY_HOST') !== undefined;
+  if (!isLocal(url) && !proxied) {
+    if (port !== undefined) return withEnv(env, 'AGENTOME_HTTP_PORT', `0.0.0.0:${port}`);
+    if (was !== undefined) return env;
+    say(
+      `Port 3000 stays open to the network, for ${url}: AGENTOME_HTTP_PORT=0.0.0.0:3000 in .env.`,
+    );
+    say('Where the HTTPS proxy runs on this machine, 127.0.0.1:3000 closes it.');
+    return withEnv(env, 'AGENTOME_HTTP_PORT', '0.0.0.0:3000');
+  }
+  const number = port ?? (was !== undefined && /^\d+$/.test(was) ? Number(was) : undefined);
+  if (number === undefined) return env;
+  if (port === undefined) {
+    say(
+      `Port ${number} answers this machine only now. To open it to the network: AGENTOME_HTTP_PORT=0.0.0.0:${number} in .env.`,
+    );
+  }
+  const closed = withEnv(env, 'AGENTOME_HTTP_PORT', `127.0.0.1:${number}`);
+  return proxied ? closed : withEnv(closed, 'AGENTOME_PUBLIC_URL', `http://localhost:${number}`);
 }
 
 /** Docker and its Compose plugin answer, and the daemon is reachable. */
@@ -91,6 +152,16 @@ export async function checkDocker(deps: Deps) {
   }
   if ((await deps.exec('docker', ['info'], { capture: true })).code !== 0) {
     throw new Refusal('cannot reach Docker: start it, or run this as a user of the docker group');
+  }
+  // Only from 28 on can a network be closed to the host as well: compose.yaml asks for it, and an
+  // older Docker either refuses it or, worse, says nothing and leaves the host open.
+  const engine = (
+    await deps.exec('docker', ['version', '--format', '{{.Server.Version}}'], { capture: true })
+  ).stdout.trim();
+  if (Number.parseInt(engine, 10) < 28) {
+    throw new Refusal(
+      `Docker Engine ${engine} is too old: Agentome needs 28 or later, which can close the agents' networks to this machine. Update Docker, then run this again; nothing was changed.`,
+    );
   }
 }
 
@@ -132,10 +203,12 @@ export async function install(options: InstallOptions, deps: Deps): Promise<void
   const dir = resolve(options.dir);
   mkdirSync(join(dir, 'deploy'), { recursive: true });
   deps.say(`Downloading Agentome ${options.version} into ${dir}`);
-  await download(deps, options.base, 'compose.yaml', join(dir, 'compose.yaml'));
-  await download(deps, options.base, '.env.example', join(dir, '.env.example'));
-  const caddyfile = join(dir, 'deploy', 'Caddyfile');
-  if (!existsSync(caddyfile)) await download(deps, options.base, 'deploy/Caddyfile', caddyfile);
+  const names = ['compose.yaml', '.env.example'];
+  if (!existsSync(join(dir, 'deploy', 'Caddyfile'))) names.push('deploy/Caddyfile');
+  const before = filesOf(dir);
+  for (const [name, body] of await releaseFiles(options, names, deps)) {
+    writeFileSync(join(dir, name), body);
+  }
 
   // .env as it is, or a new one from the example; then what this install says.
   const envFile = join(dir, '.env');
@@ -147,9 +220,8 @@ export async function install(options: InstallOptions, deps: Deps): Promise<void
     env = withEnv(env, 'AGENTOME_PROXY_HOST', options.domain);
     env = withEnv(env, 'AGENTOME_PUBLIC_URL', `https://${options.domain}`);
     env = withEnv(env, 'COMPOSE_PROFILES', withProfile(envValue(env, 'COMPOSE_PROFILES'), 'proxy'));
-  } else if (options.port !== undefined && options.port !== 3000) {
-    env = withEnv(env, 'AGENTOME_HTTP_PORT', String(options.port));
   }
+  env = settlePort(env, options.port === 3000 ? undefined : options.port, deps.say);
   if (options.places) {
     env = withEnv(env, 'AGENTOME_PLACE_LAUNCHER_URL', 'http://place-launcher:8080');
     env = withEnv(
@@ -171,11 +243,7 @@ export async function install(options: InstallOptions, deps: Deps): Promise<void
 
   const compose = (args: string[], capture = false) =>
     deps.exec('docker', ['compose', ...args], { cwd: dir, capture });
-  if ((await compose(['pull'])).code !== 0) {
-    throw new Refusal(
-      'cannot pull the images from Docker Hub; check that this machine reaches docker.io',
-    );
-  }
+  await pullImages(dir, options, before, deps);
   if ((await compose(['up', '-d', '--wait', '--wait-timeout', '180'])).code !== 0) {
     throw new Refusal(`not healthy after three minutes: see docker compose logs app, in ${dir}`);
   }

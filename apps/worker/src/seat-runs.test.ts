@@ -136,6 +136,16 @@ describe("a server seat's run containers", () => {
     }
   });
 
+  it('tells why the guard had stopped the run, as it ends it', async () => {
+    const seat = { serverUrl: 'http://app:3000', egress: undefined, owner: 'a1b2c3d4e5f6' };
+    const stopped = seatContainers({
+      ...seat,
+      guard: async () => ({ status: 404, body: { code: 'disk_full', message: 'It holds 21 GB' } }),
+    });
+    expect(await stopped.end(RUN)).toBe('It holds 21 GB');
+    expect(await seatContainers({ ...seat, guard: fakeGuard().guard }).end(RUN)).toBeUndefined();
+  });
+
   it('fails the run with what the guard said when it cannot make them', async () => {
     const { guard } = fakeGuard({ 'POST /agentome/seat-run': 409 });
     const made = seatContainers({

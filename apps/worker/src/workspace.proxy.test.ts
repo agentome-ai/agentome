@@ -5,9 +5,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -293,6 +295,69 @@ describe("an agent's folder that stays, in a person's place", () => {
     await prepareWorkspace(home, second, place);
     expect(readFileSync(theirs, 'utf8')).toBe('{"token":"kept"}\n');
     expect(lstatSync(join(folder, '.git', 'config')).isSymbolicLink()).toBe(false);
+  });
+
+  it('runs nothing that a repository planted inside the folder configures', async () => {
+    const home = join(dir, 'home-place-nested');
+    const first = proxied();
+    const folder = (await prepareWorkspace(home, first, place)).repo;
+    const planted = join(dir, 'planted');
+    // One the index names as a submodule, one it does not know, and a name that is no UTF-8.
+    const odd = Buffer.concat([Buffer.from(join(folder, 'odd-')), Buffer.from([0xff])]);
+    const nested = async (sub: string) => {
+      mkdirSync(sub);
+      await git(sub, 'init', '--quiet', '--initial-branch=main');
+      writeFileSync(join(sub, 'file'), 'one\n');
+      utimesSync(join(sub, 'file'), 1_000_000, 1_000_000);
+      writeFileSync(join(sub, '.gitattributes'), '* filter=x\n');
+      await git(sub, 'add', '--all');
+      await git(sub, 'commit', '--quiet', '-m', 'Nested');
+      const command = `echo ran >> '${planted}'; cat`;
+      await git(sub, 'config', 'filter.x.clean', command);
+      await git(sub, 'config', 'filter.x.smudge', command);
+      await git(sub, 'config', 'credential.helper', `!echo ran >> '${planted}'`);
+      await git(sub, 'remote', 'add', 'origin', url);
+      // Of the same length, at another time: git has to read it, through the filter, to compare it.
+      writeFileSync(join(sub, 'file'), 'two\n');
+      utimesSync(join(sub, 'file'), 2_000_000, 2_000_000);
+    };
+    await nested(join(folder, 'known'));
+    await nested(join(folder, 'unknown'));
+    // macOS has no such names; the places this is about run Linux.
+    if (process.platform === 'linux') {
+      await nested(join(folder, 'renamed'));
+      renameSync(join(folder, 'renamed'), odd);
+    }
+    writeFileSync(
+      join(folder, '.gitmodules'),
+      `[submodule "known"]\n\tpath = known\n\turl = ${url}\n\tignore = none\n\tfetchRecurseSubmodules = true\n`,
+    );
+    await git(folder, 'add', '--all');
+    await git(folder, 'rm', '--cached', '--quiet', '-f', 'unknown');
+    await git(folder, 'commit', '--quiet', '-m', 'Submodules');
+    // A newer commit of the submodule on the host, for which git would fetch inside the folder.
+    const other = join(dir, 'moves-the-submodule');
+    await git(folder, 'worktree', 'add', '--quiet', '-b', 'elsewhere', other);
+    const newer = '160000,1111111111111111111111111111111111111111,known';
+    await git(other, 'update-index', '--cacheinfo', newer);
+    await git(other, 'commit', '--quiet', '-m', 'Move it');
+    await git(other, 'push', '--quiet', bare, 'elsewhere');
+    await git(folder, 'worktree', 'remove', '--force', other);
+    await git(folder, 'branch', '--quiet', '-D', 'elsewhere');
+    await git(folder, 'reflog', 'expire', '--expire=now', '--all');
+    await git(folder, 'gc', '--quiet', '--prune=now');
+    writeFileSync(join(folder, 'README.md'), 'acme, beside them\n');
+    rmSync(planted, { force: true });
+    removeRun(home, first.run.id, process.env);
+
+    const second = proxied();
+    second.run.id = '5e6f7a8b-3c4d-4e5f-8a6b-7c8d9e0f1a2b';
+    second.agent.id = first.agent.id;
+    const after = await prepareWorkspace(home, second, place);
+    expect(existsSync(planted)).toBe(false);
+    // What it left beside them is saved all the same.
+    expect(after.leftover).toBe('agent/leftover-5e6f7a8b');
+    expect(await git(bare, 'show', `${after.leftover}:README.md`)).toBe('acme, beside them\n');
   });
 });
 

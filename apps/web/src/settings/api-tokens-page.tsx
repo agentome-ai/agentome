@@ -17,9 +17,9 @@ import { leadTile } from '../ui/tint';
 // A person's tokens for the management MCP and the API: named, shown once when made,
 // revoked here. The command for Claude Code stands next to a new token, so the one time the token
 // is in view is the time it is needed. A token is made for a time, up to a year, and may be made
-// to read only. A page of its own, as Linear's; New token is a composer.
+// to read only, or to approve agents' calls too, which no other token does. A page of its own, as Linear's; New token is a composer.
 
-type Scope = 'read' | 'write';
+type Scope = 'read' | 'write' | 'approve';
 type Token = {
   id: string;
   name: string;
@@ -42,6 +42,7 @@ const EXPIRY: { value: string; label: Key }[] = [
 const scopeKey: Record<Scope, Key> = {
   write: 'settings.tokens.write',
   read: 'settings.tokens.read',
+  approve: 'settings.tokens.approve',
 };
 const scopeLabel = (scope: Scope) => t(scopeKey[scope]);
 const expiryLabel = (value: string) => {
@@ -129,7 +130,7 @@ function Tokens(props: { tokens: Token[]; onRevoke: (id: string) => void }) {
     >
       <colgroup>
         <col />
-        <col className="w-36" />
+        <col className="w-52" />
         <col className="w-44" />
         <col className="w-40 max-lg:hidden" />
         <col className="w-12" />
@@ -310,8 +311,13 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
           <p className="text-title">{t('settings.tokens.ready', { name: made.name })}</p>
           <p className="text-ink-2">{t('settings.tokens.copyNow')}</p>
           <Copyable label={t('settings.tokens.copyToken')} value={made.token} />
-          <p className="mt-2 text-small text-ink-2">{t('settings.tokens.connect')}</p>
-          <Copyable label={t('settings.tokens.copyCommand')} value={command} />
+          {/* An assistant is not given a token that approves: what an agent wrote could steer it. */}
+          {made.scope !== 'approve' && (
+            <>
+              <p className="mt-2 text-small text-ink-2">{t('settings.tokens.connect')}</p>
+              <Copyable label={t('settings.tokens.copyCommand')} value={command} />
+            </>
+          )}
         </div>
         <div className="flex justify-end border-t border-line py-3 pr-4 pl-5 max-md:px-4">
           <D.DialogClose asChild>
@@ -395,6 +401,9 @@ function NewTokenForm(props: { onMade: (token: Made) => void }) {
               </SelectItem>
               <SelectItem value="read" description={t('settings.tokens.readHint')}>
                 {t('settings.tokens.read')}
+              </SelectItem>
+              <SelectItem value="approve" description={t('settings.tokens.approveHint')}>
+                {t('settings.tokens.approve')}
               </SelectItem>
             </SelectContent>
           </Select>

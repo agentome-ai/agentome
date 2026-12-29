@@ -19,7 +19,7 @@ import { normalizeUsage } from '@agentome/costs';
 import { RunEvent, foldRunStatus } from '@agentome/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { claudeSignIn, KILL_GRACE_MS, placeRefusal, probe, runClaude } from './launcher.js';
+import { claudeSignIn, KILL_GRACE_MS, versionRefusal, probe, runClaude } from './launcher.js';
 import type { ClaudeRunOptions, UsageTotals } from './launcher.js';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
@@ -704,14 +704,16 @@ describe('claudeSignIn', () => {
   });
 });
 
-describe('placeRefusal', () => {
-  it('runs in a place only a Claude Code whose file tools were checked against links', () => {
-    expect(placeRefusal('2.1.280')).toBeUndefined();
-    expect(placeRefusal('2.1.281')).toBeUndefined();
-    expect(placeRefusal('2.2.0')).toBeUndefined();
-    expect(placeRefusal('3.0.0')).toBeUndefined();
-    for (const old of ['2.1.279', '2.1.90', '1.9.999', undefined]) {
-      expect(placeRefusal(old)).toMatch(/older than 2\.1\.280/);
+describe('versionRefusal', () => {
+  it('runs only a Claude Code whose file tools were checked against links', () => {
+    for (const where of ['place', 'computer'] as const) {
+      for (const good of ['2.1.280', '2.1.281', '2.2.0', '3.0.0']) {
+        expect(versionRefusal(good, where)).toBeUndefined();
+      }
+      for (const old of ['2.1.279', '2.1.90', '1.9.999', undefined]) {
+        expect(versionRefusal(old, where)).toMatch(/older than 2\.1\.280/);
+      }
     }
+    expect(versionRefusal('2.1.90', 'computer')).toContain('claude update');
   });
 });

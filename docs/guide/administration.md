@@ -109,10 +109,11 @@ Open the person's menu and select **Disable**. Then:
 
 - they are signed out everywhere and cannot sign in;
 - a run going on their computer stops, and their computers take no more runs;
+- their API tokens are revoked and their computers disconnected for good;
 - invitations they created and nobody used stop working.
 
 Their agents are not touched: transfer them to someone else (below). Select **Enable** in the same
-menu to let the person back in. You cannot disable yourself, so the installation always keeps an
+menu to let the person back in: they make new API tokens and connect their computers again. You cannot disable yourself, so the installation always keeps an
 admin who can sign in.
 
 ### Transfer a leaving person's agents
@@ -189,12 +190,14 @@ See also [License](../../deploy/OPERATIONS.md#license) in the operator docs.
 Admin → Installation shows **Version**, the version the server runs and its build, such as "Agentome
 0.2.0, build 572776f". Name it when you ask for help.
 
-When a newer release is out, the row says so, and a line at the top of Admin links to what is new
-and to how to update. Otherwise the row says **Up to date**.
+Click **Check for updates** in the row to ask whether a newer release is out. If there is one, the
+row says so, and a line at the top of Admin links to what is new and to how to update. Otherwise the
+row says **Up to date**.
 
-The check is made by your browser, which asks GitHub for the latest release at most once a day; the
-server itself asks nobody. To turn the check off, for an installation whose people must not reach
-outside, set `AGENTOME_UPDATE_CHECK=false` for the server (see [Configuration](../../deploy/CONFIG.md)).
+Your browser asks GitHub, which learns your installation's address from the question; the server
+itself asks nobody. To have the browser ask by itself once a day, set `AGENTOME_UPDATE_CHECK=true`
+for the server; to take the button away, for an installation whose people must not reach outside,
+set `AGENTOME_UPDATE_CHECK=false` (see [Configuration](../../deploy/CONFIG.md)).
 
 To update:
 
@@ -334,10 +337,16 @@ the web app, or only read. Every person makes their own tokens; admins and membe
 2. Select **New token** and give it a name.
 3. Pick when it **Expires**: 7, 30 or 90 days, 1 year, a custom number of days, or **No expiry**.
 4. Pick the **Access**:
-   - **Read and write**: everything you can do here.
+   - **Read and write**: all you can do here but approving agents' calls. For Claude Code, Codex and
+     scripts.
    - **Read only**: sees everything, changes nothing.
+   - **Read, write and approve**: approves agents' calls as well, one at a time. For your own bot or an
+     n8n workflow that asks you in Slack or Telegram. Whoever holds this token approves as you, so do
+     not give it to an assistant.
 5. Select **Create token**.
 6. Copy the token at once: it is shown only once.
+
+A token made in 0.5.1 or before does not approve: make a new one for that.
 
 Tokens are made and revoked only in the browser, so a token that leaks cannot make more of itself.
 Revoke one with **Revoke** in its menu the moment it is not needed. Setting a new password with a
@@ -397,11 +406,14 @@ from n8n workflows, see [n8n](integrations.md#n8n).
 ### What it can do
 
 Claude Code or Codex can then manage Agentome for you, in your words: list and create agents, change
-their instructions, tool policies and budgets, hand agents over, create and run tasks, read runs and
-their transcripts, approve, deny and answer requests, manage skills, teams and project knowledge,
+their instructions and budgets, make their tool policies stricter, hand agents over, create and run tasks, read runs and
+their transcripts, deny and answer requests, manage skills, teams and project knowledge,
 read logs and the license. Every action is yours, with your permissions.
 
 With a **Read only** token, they get only the tools that read.
 
-Some things stay in the web app on purpose, because they carry secrets: adding or changing an MCP
-server, adding a model connection's key, and making tokens.
+Some things stay in the web app on purpose. Because they carry secrets: adding or changing an MCP
+server, adding a model connection's key, and making tokens. Because the assistant reads what your
+agents write, and a text could talk it into them: approving an agent's call, letting a tool run
+without asking, and importing a team file, which can do the same. The assistant's tools leave
+approving out with any token; a token made for approving does it over the [API](api.md#approve-deny-and-answer).

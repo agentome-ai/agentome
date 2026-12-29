@@ -1,6 +1,7 @@
 import type { Db } from '@agentome/db';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { browserOnly } from '../auth.js';
 import { AppError } from '../errors.js';
 import { IdParams } from '../protocol.js';
 import {
@@ -257,12 +258,15 @@ export const teamRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db })
       bodyLimit: 16 * 1024 * 1024,
       schema: {
         summary:
-          "New agents of the person from a team file, with the file's tool policies, and the team they make",
+          "New agents of the person from a team file, with the file's tool policies, and the team they make; in the browser only",
         body: TeamFile,
         response: { 201: TeamImportResult },
       },
     },
-    async (request, reply) =>
-      reply.code(201).send(await importTeam(db, request.user.id, request.body)),
+    async (request, reply) => {
+      // Unlike an agent's file, a team's sets its tools to run without asking.
+      browserOnly(request);
+      return reply.code(201).send(await importTeam(db, request.user.id, request.body));
+    },
   );
 };
