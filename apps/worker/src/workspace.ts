@@ -1292,15 +1292,16 @@ export function removeWorkspace(dir: string): void {
     rmSync(dir, { recursive: true, force: true });
   } catch {
     // A folder without write permission keeps its entries: the profile is one such folder.
-    writable(dir);
+    writable(Buffer.from(dir));
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-function writable(dir: string): void {
+// In bytes: a name the agent gave need not be UTF-8, and one read as text would name nothing.
+function writable(dir: Buffer): void {
   chmodSync(dir, 0o700);
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) writable(join(dir, entry.name));
+  for (const entry of readdirSync(dir, { withFileTypes: true, encoding: 'buffer' })) {
+    if (entry.isDirectory()) writable(Buffer.concat([dir, Buffer.from(sep), entry.name]));
   }
 }
 

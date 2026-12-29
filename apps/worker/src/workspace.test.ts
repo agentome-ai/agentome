@@ -75,6 +75,22 @@ afterEach(() => {
   removeWorkspace(dir);
 });
 
+describe('removeWorkspace', () => {
+  // macOS has no such names; root needs no permission, and removes the folder at the first try.
+  it.runIf(process.platform === 'linux')(
+    'removes a read-only folder whose name is no UTF-8',
+    () => {
+      const left = join(dir, 'left');
+      const odd = Buffer.concat([Buffer.from(`${left}/odd-`), Buffer.from([0xff])]);
+      mkdirSync(odd, { recursive: true });
+      writeFileSync(Buffer.concat([odd, Buffer.from('/file')]), 'kept\n');
+      chmodSync(odd, 0o500);
+      removeWorkspace(left);
+      expect(existsSync(left)).toBe(false);
+    },
+  );
+});
+
 describe('prepareWorkspace', () => {
   it('clones a local repository next to a read-only profile that keeps the agent away from the token', async () => {
     const launch = launchPackage({ repository: origin });
